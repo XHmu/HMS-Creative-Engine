@@ -20,6 +20,7 @@ class Effect(BaseModel):
     amount: FiniteFloat = Field(ge=-1e12, le=1e12)
     from_attribute_id: str | None = None
     source_id: str | None = None
+    instance_id: str | None = None
     rule_version: Title
     evidence_level: Title
     description: Title
@@ -61,7 +62,16 @@ def calculate(c, eid, request):
                  evidence_level=item.evidence_level, rule_version=None, description="明确提供的基础值",
                  input_status=item.status)
 
-    for item in character_growth.list_state(c, eid)["professions"]:
+    state = character_growth.list_state(c, eid)
+    possession_roles = {"equipment": "equipment", "skill": "skill", "perk": "perk"}
+    instances = {item["id"]: ("equipment", item) for item in state["equipment"] if item["active"]}
+    instances.update({item["id"]: (item["kind"], item) for item in state["skills"] if item["active"]})
+    referenced_instances = {effect.instance_id for effect in request.effects if effect.instance_id}
+    for key, (role, item) in instances.items():
+        if item["effect_ref"] and key not in referenced_instances:
+            global_notes.append(f"{possession_roles[role]} 实例 {key} 的效果引用尚未解析")
+
+    for item in state["professions"]:
         if not item["active"]:
             continue
         plan = mechanics.historical_plan(c, item["profession_id"], item["rule_revision"])
@@ -91,6 +101,9 @@ def calculate(c, eid, request):
                 raise StorageError("效果引用的属性或来源不存在")
             if effect.operation == "convert" and source not in attributes:
                 raise StorageError("转换效果需要有效的输入属性")
+            linked = instances.get(effect.instance_id) if effect.instance_id else None
+            if effect.instance_id and (linked is None or linked[0] != phase):
+                raise StorageError("效果必须引用该人物相同类型的有效实例")
             if effect.applies is False:
                 continue
             before = values.get(key)
@@ -104,7 +117,8 @@ def calculate(c, eid, request):
                 after = before + (operand * effect.amount if effect.operation == "convert" else operand)
             add_step(phase, key, after, amount=effect.amount, source_id=effect.source_id,
                      evidence_level=effect.evidence_level, rule_version=effect.rule_version,
-                     description=effect.description)
+                     description=effect.description, instance_id=effect.instance_id,
+                     effect_ref=linked[1]["effect_ref"] if linked else None)
 
     return {
         "phases": PHASES,

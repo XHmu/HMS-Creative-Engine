@@ -506,27 +506,51 @@ def get_character_snapshot(eid: str, snapshot_id: str):
                 "growth_context": json.loads(context["state_json"]) if context else None}
 
 
+def persist_character_snapshot(c, eid, request, captured_context=None):
+    if len({value.attribute_id for value in request.attributes}) != len(request.attributes):
+        fail("快照属性重复")
+    snapshot_id = uid("snapshot")
+    fields = request.model_dump(exclude={"attributes", "expected_version", "expected_revision"})
+    insert(c, "character_snapshots", dict(fields, id=snapshot_id, character_id=eid, created_at=now()))
+    for value in request.attributes:
+        insert(c, "snapshot_attribute_values", dict(value.model_dump(), snapshot_id=snapshot_id))
+    state = character_growth.list_state(c, eid)
+    # Capture current instances for new snapshots and preserve historical context when copying.
+    context = ({name: state[name] for name in ("professions", "skills", "equipment")}
+               if captured_context is None else json.loads(captured_context["state_json"]))
+    insert(c, "character_snapshot_context", {
+        "snapshot_id": snapshot_id, "growth_revision": state["revision"] if captured_context is None else captured_context["growth_revision"],
+        "state_json": json.dumps(context, ensure_ascii=False, allow_nan=False),
+    })
+    return {**fields, "id": snapshot_id, "character_id": eid,
+            "attributes": snapshot_values(c, snapshot_id), "growth_context": context}
+
+
 @app.post("/api/characters/{eid}/snapshots", status_code=201)
 def create_character_snapshot(eid: str, request: character_snapshots.CreateSnapshot):
     with transaction() as c:
         require_character(c, eid)
         require_version(entity(c, eid), request.expected_version, request.expected_revision)
-        if len({value.attribute_id for value in request.attributes}) != len(request.attributes):
-            fail("快照属性重复")
-        snapshot_id = uid("snapshot")
-        fields = request.model_dump(exclude={"attributes", "expected_version", "expected_revision"})
-        insert(c, "character_snapshots", dict(fields, id=snapshot_id, character_id=eid, created_at=now()))
-        for value in request.attributes:
-            insert(c, "snapshot_attribute_values", dict(value.model_dump(), snapshot_id=snapshot_id))
-        state = character_growth.list_state(c, eid)
-        # Current instances describe the moment of capture, not a reconstruction of the supplied chapter.
-        context = {name: state[name] for name in ("professions", "skills", "equipment")}
-        insert(c, "character_snapshot_context", {
-            "snapshot_id": snapshot_id, "growth_revision": state["revision"],
-            "state_json": json.dumps(context, ensure_ascii=False, allow_nan=False),
-        })
-        return {**fields, "id": snapshot_id, "character_id": eid,
-                "attributes": snapshot_values(c, snapshot_id), "growth_context": context}
+        return persist_character_snapshot(c, eid, request)
+
+
+@app.post("/api/characters/{eid}/snapshots/{snapshot_id}/copy", status_code=201)
+def copy_character_snapshot(eid: str, snapshot_id: str, request: character_snapshots.CopySnapshot):
+    with transaction() as c:
+        require_character(c, eid)
+        require_version(entity(c, eid), request.expected_version, request.expected_revision)
+        saved = one(c, "SELECT * FROM character_snapshots WHERE character_id=? AND id=?", (eid, snapshot_id))
+        if saved is None:
+            fail("快照不存在", 404)
+        context = one(c, "SELECT * FROM character_snapshot_context WHERE snapshot_id=?", (snapshot_id,))
+        values = snapshot_values(c, snapshot_id)
+        fields = {key: saved[key] for key in character_snapshots.Snapshot.model_fields if key in saved}
+        fields.update(name=request.name, chapter=request.chapter,
+                      attributes=[{k: v for k, v in value.items() if k != "snapshot_id"} for value in values])
+        copy = character_snapshots.Snapshot.model_validate(fields)
+        if context is None:
+            context = {"state_json": "null", "growth_revision": 0}
+        return persist_character_snapshot(c, eid, copy, context)
 
 
 @app.get("/api/characters/{eid}/growth")

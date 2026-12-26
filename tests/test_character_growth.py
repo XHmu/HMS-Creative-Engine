@@ -86,7 +86,7 @@ class CharacterGrowthTests(unittest.IsolatedAsyncioTestCase):
             "base":[{"attribute_id":aid,"status":"known","value":10},
                     {"attribute_id":unknown["id"],"status":"unknown"}],
             "effects":[{"phase":"perk","operation":"multiply","amount":2,"attribute_id":aid,
-                        "rule_version":"test-1","evidence_level":"测试","description":"测试专长"}],
+                        "instance_id":skill,"rule_version":"test-1","evidence_level":"测试","description":"测试专长"}],
         })
         calculated={x["attribute_id"]:x for x in result["attributes"]}
         self.assertEqual(calculated[aid]["value"],44)

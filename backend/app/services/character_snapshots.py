@@ -58,6 +58,15 @@ class CreateSnapshot(Snapshot):
     expected_revision: str
 
 
+class CopySnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter: Count
+    name: Title
+    expected_version: int
+    expected_revision: str
+
+
 def validate_database(conn):
     from pydantic import ValidationError
     from .storage import StorageError

@@ -1,0 +1,286 @@
+import {useEffect,useState} from 'react'
+
+export type Row = Record<string,any>
+export type Api = (path:string,method?:string,body?:unknown)=>Promise<any>
+const statusNames:Record<string,string>={known:'已知',explicit_zero:'明确为零',unknown:'未知',not_provided:'未提供',derived:'推导',temporary_unavailable:'暂不可得',not_applicable:'不适用'}
+const phaseNames:Record<string,string>={base:'基础值',profession:'职业',vigor:'气力',skill:'技能',perk:'专长',equipment:'装备',condition:'条件',final:'最终属性'}
+const events:Record<string,string>={
+ profession_acquired:'获得职业',profession_level_up:'职业升级',profession_stage_advancement:'职阶晋升',
+ profession_branch_selection:'选择分支',profession_removed:'移除职业',skill_acquired:'获得技能或专长',
+ skill_level_up:'技能升级',equipment_acquired:'获得装备',equipment_removed:'移除装备',
+ life_tier_advancement:'生命层次晋升',race_evolution:'种族进化',attribute_allocation:'属性点分配',manual_adjustment:'手动调整'
+}
+const number = (value:FormDataEntryValue|null)=>value===''||value===null?null:Number(value)
+const label = (items:Row[],id:string)=>items.find(x=>x.id===id)?.name||id
+const sourceLabel = (sources:Row[],id?:string)=>sources.find(x=>x.id===id)?.title||id||'未提供'
+const sourcesList = (sources:Row[])=><><option value="">未提供</option>{sources.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</>
+const attributeList = (attrs:Row[])=><><option value="">选择属性</option>{attrs.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</>
+const prefix = (id:string)=>'/characters/'+encodeURIComponent(id)
+const snapshotFields:Record<string,string>={
+ total_level:'人物总等级',experience:'经验',race:'种族',template:'模板',energy_level:'能级',
+ power_rank:'超能阶位',vigor_level:'气力等级',free_attribute_points:'自由属性点',potential_points:'潜能点',
+}
+const textFields=new Set(['race','template','power_rank'])
+
+function RecordedAttributes({title,values,attrs,sources}:{title:string,values:Row[],attrs:Row[],sources:Row[]}){
+ return <details open><summary>{title}</summary>
+  {values.length===0?<p>暂无记录</p>:<div className="tablewrap"><table><thead><tr><th>属性</th><th>记录</th><th>状态</th><th>来源与证据</th></tr></thead><tbody>
+   {values.map(v=><tr key={v.attribute_id}><td>{label(attrs,v.attribute_id)}</td><td>{v.value??(v.current_value!=null||v.maximum_value!=null?`${v.current_value??'未知'} / ${v.maximum_value??'未知'}`:'—')} {v.unit}</td>
+    <td>{statusNames[v.status]}</td><td>{sourceLabel(sources,v.source_id)} {v.evidence_level} {v.derivation}</td></tr>)}
+  </tbody></table></div>}
+ </details>
+}
+
+function ValueEditor({values,setValues,attrs,sources,resources=true}:{values:Row[],setValues:(v:Row[])=>void,attrs:Row[],sources:Row[],resources?:boolean}){
+ function update(i:number,key:string,value:unknown){setValues(values.map((v,j)=>i===j?{...v,[key]:value}:v))}
+ return <>
+  {values.map((v,i)=>{
+   const numeric=['known','derived','explicit_zero'].includes(v.status)
+   return <div className="inset" key={i}><div className="mech-row">
+    <label>属性<select aria-label="属性" required value={v.attribute_id} onChange={e=>update(i,'attribute_id',e.target.value)}>{attributeList(attrs)}</select></label>
+    <label>数值状态<select aria-label="数值状态" value={v.status} onChange={e=>setValues(values.map((x,j)=>j===i?{...x,status:e.target.value,value:e.target.value==='explicit_zero'?0:null,current_value:null,maximum_value:null}:x))}>
+     {Object.entries(statusNames).map(([k,n])=><option key={k} value={k}>{n}</option>)}
+    </select></label>
+    {numeric&& <label>数值<input type="number" step="any" value={v.value??''} onChange={e=>update(i,'value',e.target.value===''?null:e.target.valueAsNumber)}/></label>}
+    {numeric&&resources&&<><label>当前值<input type="number" step="any" value={v.current_value??''} onChange={e=>update(i,'current_value',e.target.value===''?null:e.target.valueAsNumber)}/></label>
+     <label>最大值<input type="number" step="any" value={v.maximum_value??''} onChange={e=>update(i,'maximum_value',e.target.value===''?null:e.target.valueAsNumber)}/></label></>}
+    <button type="button" className="light" onClick={()=>setValues(values.filter((_,j)=>j!==i))}>移除属性行</button>
+   </div><div className="mech-row">
+    <label>单位<input value={v.unit??''} onChange={e=>update(i,'unit',e.target.value||null)}/></label>
+    <label>属性来源<select value={v.source_id??''} onChange={e=>update(i,'source_id',e.target.value||null)}>{sourcesList(sources)}</select></label>
+    <label>证据等级<input value={v.evidence_level??''} onChange={e=>update(i,'evidence_level',e.target.value||null)}/></label>
+    {v.status==='derived'&&<label>推导说明<input required value={v.derivation??''} onChange={e=>update(i,'derivation',e.target.value)}/></label>}
+   </div></div>
+  })}
+  <button type="button" className="light" onClick={()=>setValues([...values,{attribute_id:'',status:'unknown'}])}>添加属性行</button>
+ </>
+}
+
+export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs:Row[],sources:Row[]}){
+ const url=prefix(entry.id)+'/snapshots'
+ const [list,setList]=useState<Row[]>([])
+ const [selected,setSelected]=useState('')
+ const [compare,setCompare]=useState('')
+ const [saved,setSaved]=useState<Row>()
+ const [reference,setReference]=useState<Row>()
+ const [values,setValues]=useState<Row[]>([])
+ const [feedback,setFeedback]=useState('')
+ const [busy,setBusy]=useState(false)
+ useEffect(()=>{let active=true;api(url).then(data=>{if(active){setList(data);setSelected(data[0]?.id||'')}}).catch(e=>{if(active)setFeedback(e.message)});return()=>{active=false}},[api,url])
+ useEffect(()=>{let active=true;setSaved(undefined);if(selected)api(url+'/'+selected).then(data=>{if(active)setSaved(data)}).catch(e=>{if(active)setFeedback(e.message)});return()=>{active=false}},[api,url,selected])
+ useEffect(()=>{let active=true;setReference(undefined);if(compare)api(url+'/'+compare).then(data=>{if(active)setReference(data)}).catch(e=>{if(active)setFeedback(e.message)});return()=>{active=false}},[api,url,compare])
+ const options=list.map(s=><option key={s.id} value={s.id}>第 {s.chapter} 章 · {s.name}</option>)
+ const recorded:Row[]=saved?.attributes??[]
+ async function save(form:HTMLFormElement){
+  setBusy(true);setFeedback('')
+  try{
+   const f=new FormData(form)
+   const fields=Object.fromEntries(Object.keys(snapshotFields).map(k=>[k,textFields.has(k)?f.get(k)||null:number(f.get(k))]))
+   const snapshot=await api(url,'POST',{...fields,chapter:number(f.get('chapter')),name:f.get('name'),source_id:f.get('source_id')||null,evidence:f.get('evidence')||null,attributes:values,expected_version:entry.current_version,expected_revision:entry.revision_token})
+   setList(current=>[snapshot,...current].sort((a,b)=>b.chapter-a.chapter))
+   setSelected(snapshot.id);setValues([]);form.reset();setFeedback('章节快照已保存')
+  }catch(e){setFeedback((e as Error).message)}finally{setBusy(false)}
+ }
+ const format=(v:Row|undefined)=>v?[statusNames[v.status],v.value,v.current_value!=null||v.maximum_value!=null?`${v.current_value??'未知'}/${v.maximum_value??'未知'}`:null,v.unit,sourceLabel(sources,v.source_id),v.evidence_level,v.derivation].filter(x=>x!=null).join(' · '):'无记录'
+ const diffs: [string,unknown,unknown][]=[]
+ if(saved&&reference){
+  for(const [key,name] of Object.entries(snapshotFields)) if(reference[key]!==saved[key])diffs.push([name,reference[key],saved[key]])
+  for(const key of new Set<string>([...recorded,...reference.attributes].map(r=>r.attribute_id))){
+   const before=format(reference.attributes.find((r:Row)=>r.attribute_id===key))
+   const after=format(recorded.find(r=>r.attribute_id===key))
+   if(before!==after)diffs.push([label(attrs,key),before,after])
+  }
+ }
+ return <section className="box form"><h2>人物总览与历史快照</h2>
+  <div className="mech-row"><label>查看章节<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">选择快照</option>{options}</select></label>
+   <label>对比章节<select value={compare} onChange={e=>setCompare(e.target.value)}><option value="">请选择</option>{options}</select></label></div>
+  {saved&&<>
+   <div className="twocol">{Object.entries(snapshotFields).map(([k,n])=><div key={k}>{n} {saved[k]??'未提供'}</div>)}</div>
+   <p>来源 {sourceLabel(sources,saved.source_id)}　{saved.evidence}</p>
+   {saved.growth_context&&<details><summary>记录时的职业、技能与装备</summary>
+    <p>此处显示保存快照时的实例状态。章节号用于标注面板记录。</p>
+    {Object.entries(saved.growth_context).map(([group,entries])=><div key={group}>
+     <h3>{({professions:'职业',skills:'技能与专长',equipment:'装备'} as Record<string,string>)[group]}</h3>
+     {!(entries as Row[]).length?<p>暂无记录</p>:(entries as Row[]).map(x=><p key={x.id}>
+      {x.profession_id??x.definition_id} · {x.active?'有效':'已移除'} · {x.path?.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')??('等级 '+(x.level??'未知'))}
+     </p>)}
+    </div>)}
+   </details>}
+   <RecordedAttributes title="基础属性" values={recorded.filter(v=>v.current_value==null&&v.maximum_value==null&&!attrs.find(a=>a.id===v.attribute_id)?.is_advanced)} attrs={attrs} sources={sources}/>
+   <RecordedAttributes title="高级属性" values={recorded.filter(v=>v.current_value==null&&v.maximum_value==null&&attrs.find(a=>a.id===v.attribute_id)?.is_advanced)} attrs={attrs} sources={sources}/>
+   <RecordedAttributes title="资源状态" values={recorded.filter(v=>v.current_value!=null||v.maximum_value!=null)} attrs={attrs} sources={sources}/>
+  </>}
+  {saved&&reference&&<details open><summary>快照差异</summary>{!diffs.length?<p>已比较的面板字段相同。</p>:<div className="tablewrap"><table><thead><tr><th>字段</th><th>对比快照</th><th>当前快照</th></tr></thead><tbody>
+   {diffs.map(([name,before,after],i)=><tr key={i}><td>{name}</td><td>{String(before??'未提供')}</td><td>{String(after??'未提供')}</td></tr>)}</tbody></table></div>}
+   <form className="mech-row" onSubmit={async e=>{
+    e.preventDefault()
+    if(!confirm('将对比快照复制为一条新记录？职业和装备的当前状态不变。'))return
+    const f=new FormData(e.currentTarget)
+    setBusy(true);setFeedback('')
+    try{
+     const copy=await api(url+'/'+reference.id+'/copy','POST',{chapter:number(f.get('copy_chapter')),name:f.get('copy_name'),expected_version:entry.current_version,expected_revision:entry.revision_token})
+     setList(current=>[copy,...current].sort((a,b)=>b.chapter-a.chapter));setSelected(copy.id);setFeedback('已从对比快照保存新记录')
+    }catch(err){setFeedback((err as Error).message)}finally{setBusy(false)}
+   }}>
+    <label>新记录章节<input name="copy_chapter" type="number" min={0} required/></label>
+    <label>新记录名称<input name="copy_name" required/></label><button disabled={busy||selected===compare}>从对比快照另存</button>
+   </form>
+  </details>}
+  <details><summary>记录新快照</summary><form onSubmit={e=>{e.preventDefault();void save(e.currentTarget)}}>
+   <div className="twocol"><label>章节<input name="chapter" type="number" min={0} required/></label><label>快照名称<input name="name" required/></label>
+    {Object.entries(snapshotFields).map(([k,n])=><label key={k}>{n}<input name={k} type={textFields.has(k)?'text':'number'} min={0}/></label>)}
+    <label>快照来源<select name="source_id">{sourcesList(sources)}</select></label><label>证据说明<input name="evidence"/></label>
+   </div><ValueEditor values={values} setValues={setValues} attrs={attrs} sources={sources}/>
+   <button disabled={busy}>保存章节快照</button>
+  </form></details>
+  {feedback&&<p role="status">{feedback}</p>}
+ </section>
+}
+
+export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,items:Row[],sources:Row[],onChanged:()=>void}){
+ const url=prefix(id)+'/growth'
+ const [state,setState]=useState<Row>()
+ const [kind,setKind]=useState('profession_acquired')
+ const [definition,setDefinition]=useState('')
+ const [instance,setInstance]=useState('')
+ const [stages,setStages]=useState<Row[]>([])
+ const [feedback,setFeedback]=useState('')
+ const [busy,setBusy]=useState(false)
+ useEffect(()=>{let live=true;api(url).then(d=>{if(live)setState(d)}).catch(e=>{if(live)setFeedback(e.message)});return()=>{live=false}},[url,api])
+ const isProfession=kind.startsWith('profession')
+ const isSkill=kind.startsWith('skill')
+ const acquired=kind.endsWith('_acquired')
+ const isAdvance=['profession_stage_advancement','profession_branch_selection'].includes(kind)
+ const current=(isProfession?state?.professions:isSkill?state?.skills:state?.equipment)?.find((x:Row)=>x.id===instance)
+ useEffect(()=>{
+  let live=true;setStages([])
+  const target=kind==='profession_acquired'?definition:isAdvance?current?.profession_id:''
+  if(target) {
+   const path='/professions/'+encodeURIComponent(target)+'/mechanics'
+   const endpoint=isAdvance?path+'/history/'+current.rule_revision:path
+   api(endpoint).then(data=>{
+    if(!live)return
+    const plan=data.plan??data
+    const last=current?.path.at(-1)
+    setStages(plan.stages.filter((s:Row)=>isAdvance
+      ?plan.transitions.some((edge:Row)=>edge.from_stage===last?.stage_key&&edge.to_stage===s.stage_key&&Boolean(edge.choice_group)===(kind==='profession_branch_selection'))
+      :!plan.transitions.some((edge:Row)=>edge.to_stage===s.stage_key)))
+   }).catch(e=>{if(live)setFeedback(e.message)})
+  }
+  return()=>{live=false}
+ },[api,kind,definition,isAdvance,current])
+ async function save(form:HTMLFormElement){
+  if(!state)return
+  setBusy(true);setFeedback('')
+  try{
+   const f=new FormData(form)
+   const manual=!kind.startsWith('profession_')&&!kind.startsWith('skill_')&&!kind.startsWith('equipment_')
+   setState(await api(url,'POST',{
+    kind,chapter:number(f.get('chapter')),expected_growth_revision:state.revision,expected_epoch:state.epoch,
+    source_id:f.get('source_id')||null,evidence:f.get('evidence')||null,
+    definition_id:acquired?definition:null,instance_id:acquired?null:instance||null,
+    role:f.get('role'),stage_key:f.get('stage_key'),level:number(f.get('level')),skill_kind:f.get('skill_kind')||'skill',
+    effect_ref:f.get('effect_ref')||null,
+    before:manual?{description:f.get('before')}:null,after:manual?{description:f.get('after')}:null,
+   }))
+   onChanged()
+   setFeedback('成长事件已记录')
+  }catch(e){setFeedback((e as Error).message)}finally{setBusy(false)}
+ }
+ const instances:Row[]=isProfession?state?.professions??[]:isSkill?state?.skills??[]:state?.equipment??[]
+ const definitions=items.filter(x=>x.status==='active'&&x.entity_type===(isProfession?'profession':isSkill?'skill':'equipment'))
+ const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=><div key={x.id} className="inset">
+  <strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得
+  {isJob?<p>{x.path.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')} · 累计 {x.cumulative_level} 级 · 规则版本 {x.rule_revision}</p>:<p>{x.kind==='perk'?'专长 ':''}等级 {x.level??'未知'} {x.effect_ref&&'· 效果引用 '+x.effect_ref}</p>}
+  <p>来源 {sourceLabel(sources,x.source_id)}</p>
+ </div>):<p>暂无记录</p>
+ return <section className="box form"><h2>职业与成长</h2>
+  <details open><summary>主职业</summary>{display((state?.professions??[]).filter((x:Row)=>x.role==='main'),true)}</details>
+  <details><summary>副职业</summary>{display((state?.professions??[]).filter((x:Row)=>x.role==='secondary'),true)}</details>
+  <details><summary>技能与专长</summary>{display(state?.skills??[])}</details>
+  <details><summary>装备</summary>{display(state?.equipment??[])}</details>
+  <details open><summary>记录成长事件</summary>
+   <form onSubmit={e=>{e.preventDefault();void save(e.currentTarget)}}>
+    <div className="twocol">
+     <label>事件类型<select value={kind} onChange={e=>{setKind(e.target.value);setDefinition('');setInstance('')}}>{Object.entries(events).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+     <label>发生章节<input name="chapter" type="number" min={0} required/></label>
+     {acquired&&<label>选择定义<select required value={definition} onChange={e=>setDefinition(e.target.value)}><option value="">请选择</option>{definitions.map(d=><option value={d.id} key={d.id}>{d.name}</option>)}</select></label>}
+     {kind==='profession_acquired'&&<label>职业角色<select name="role"><option value="main">主职业</option><option value="secondary">副职业</option></select></label>}
+     {!acquired&&(isProfession||isSkill||kind.startsWith('equipment'))&&<label>选择实例<select required value={instance} onChange={e=>setInstance(e.target.value)}><option value="">请选择</option>{instances.filter(x=>x.active).map(x=><option key={x.id} value={x.id}>{label(items,x.profession_id??x.definition_id)} · {x.id.slice(0,8)}</option>)}</select></label>}
+     {(kind==='profession_acquired'||isAdvance)&&<label>目标职阶<select name="stage_key" required><option value="">请选择</option>{stages.map(s=><option value={s.stage_key} key={s.stage_key}>{s.name}</option>)}</select></label>}
+     {kind==='skill_acquired'&&<label>类型<select name="skill_kind"><option value="skill">技能</option><option value="perk">专长</option></select></label>}
+     {acquired&&!isProfession&&<><label>获得时等级<input name="level" type="number" min={1}/></label><label>效果引用<input name="effect_ref"/></label></>}
+     {!isProfession&&!isSkill&&!kind.startsWith('equipment')&&<><label>变化前<input name="before" required/></label><label>变化后<input name="after" required/></label></>}
+     <label>事件来源<select name="source_id">{sourcesList(sources)}</select></label>
+     <label>事件证据<input name="evidence"/></label>
+    </div><button disabled={busy||!state}>保存成长事件</button>
+   </form>
+  </details>
+  <details><summary>成长事件时间线</summary>{(state?.events??[]).map((e:Row)=><details key={e.id}>
+   <summary>第 {e.chapter} 章 · {events[e.kind]} · {sourceLabel(sources,e.source_id)}</summary>
+   <p>{e.evidence}</p><div className="twocol"><div>变化前<pre>{JSON.stringify(e.before,null,2)}</pre></div><div>变化后<pre>{JSON.stringify(e.after,null,2)}</pre></div></div>
+  </details>)}</details>
+  {feedback&&<p role="status">{feedback}</p>}
+ </section>
+}
+
+export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:string,api:Api,attrs:Row[],sources:Row[],items:Row[],generation:number}){
+ const [base,setBase]=useState<Row[]>([])
+ const [effects,setEffects]=useState<Row[]>([])
+ const [result,setResult]=useState<Row>()
+ const [possessions,setPossessions]=useState<Row[]>([])
+ useEffect(()=>{
+  let live=true
+  setResult(undefined)
+  api(prefix(id)+'/growth').then(state=>{
+   if(live)setPossessions([...state.skills,...state.equipment.map((x:Row)=>({...x,kind:'equipment'}))].filter(x=>x.active))
+  }).catch(e=>{if(live)setError(e.message)})
+  return()=>{live=false}
+ },[id,api,generation])
+ const [error,setError]=useState('')
+ const [busy,setBusy]=useState(false)
+ const update=(i:number,key:string,value:unknown)=>{setEffects(effects.map((x,j)=>i===j?{...x,[key]:value}:x));setResult(undefined)}
+ return <details className="box"><summary>属性计算明细</summary><form className="form" onSubmit={async e=>{
+  e.preventDefault();setBusy(true);setError('');setResult(undefined)
+  try{setResult(await api(prefix(id)+'/calculate','POST',{base,effects}))}catch(err){setError((err as Error).message)}finally{setBusy(false)}
+ }}>
+  <p>填写角色获得加成前的基础值。章节快照记录的面板总值不会参与叠加。未核实的规则可保留为待核实状态。</p>
+  <ValueEditor values={base} setValues={v=>{setBase(v);setResult(undefined)}} attrs={attrs} sources={sources} resources={false}/>
+  {effects.map((effect,i)=><div key={i} className="inset twocol">
+   <label>效果阶段<select value={effect.phase} onChange={e=>(()=>{setEffects(effects.map((x,j)=>i===j?{...x,phase:e.target.value,instance_id:null}:x));setResult(undefined)})()}>{Object.entries(phaseNames).slice(2,-1).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
+   <label>目标属性<select required value={effect.attribute_id} onChange={e=>update(i,'attribute_id',e.target.value)}>{attributeList(attrs)}</select></label>
+   <label>运算<select value={effect.operation} onChange={e=>update(i,'operation',e.target.value)}><option value="add">固定增量</option><option value="multiply">乘以倍率</option><option value="convert">按其他属性转换</option></select></label>
+   {effect.operation==='convert'&&<label>输入属性<select required value={effect.from_attribute_id??''} onChange={e=>update(i,'from_attribute_id',e.target.value)}>{attributeList(attrs)}</select></label>}
+   <label>增量 / 倍率 / 转换系数<input required type="number" step="any" value={effect.amount??''} onChange={e=>update(i,'amount',e.target.value===''?null:e.target.valueAsNumber)}/></label>
+   <label>规则版本<input required value={effect.rule_version} onChange={e=>update(i,'rule_version',e.target.value)}/></label>
+   {['skill','perk','equipment'].includes(effect.phase)&&<label>关联人物实例<select value={effect.instance_id??''} onChange={e=>update(i,'instance_id',e.target.value||null)}>
+    <option value="">未关联实例</option>{possessions.filter(x=>x.kind===effect.phase).map(x=><option key={x.id} value={x.id}>{label(items,x.definition_id)} · {x.id.slice(0,8)}</option>)}
+   </select></label>}
+   <label>证据等级<input required value={effect.evidence_level} onChange={e=>update(i,'evidence_level',e.target.value)}/></label>
+   <label>效果说明<input required value={effect.description} onChange={e=>update(i,'description',e.target.value)}/></label>
+   <label>效果来源<select value={effect.source_id??''} onChange={e=>update(i,'source_id',e.target.value||null)}>{sourcesList(sources)}</select></label>
+   <label>适用情况<select value={String(effect.applies)} onChange={e=>update(i,'applies',e.target.value==='null'?null:e.target.value==='true')}><option value="true">适用</option><option value="false">不适用</option><option value="null">待核实</option></select></label>
+   <button type="button" className="light" onClick={()=>{setEffects(effects.filter((_,j)=>j!==i));setResult(undefined)}}>移除效果</button>
+  </div>)}
+  <button type="button" className="light" onClick={()=>{setEffects([...effects,{phase:'vigor',attribute_id:'',operation:'add',amount:null,rule_version:'',description:'',evidence_level:'',applies:true}]);setResult(undefined)}}>添加声明式效果</button>
+  <button disabled={busy}>预览属性计算</button>
+  {error&&<p role="alert">{error}</p>}
+  {result&&<><h3>计算结果</h3>{result.attributes.length===0&&<p>暂无可计算属性。请提供基础值或已核实效果。</p>}{result.attributes.map((a:Row)=><p key={a.attribute_id}>{label(attrs,a.attribute_id)} · {a.value??'未核实'} {a.value==null&&a.known_subtotal!=null&&`（已知小计 ${a.known_subtotal}）`} {a.reasons.join('、')}</p>)}
+   <div className="tablewrap"><table><thead><tr><th>步骤</th><th>属性</th><th>原值</th><th>修改量</th><th>结果</th><th>依据</th></tr></thead><tbody>
+    {result.trace.map((r:Row)=><tr key={r.order}><td>{r.order} · {phaseNames[r.phase]}</td><td>{label(attrs,r.attribute_id)}</td><td>{r.before??'未知'}</td><td>{r.delta??r.amount??'—'}</td><td>{r.after??'未知'}</td><td>{r.description} · {sourceLabel(sources,r.source_id)} · {r.rule_version??'—'} · {r.evidence_level??'待核实'}</td></tr>)}
+   </tbody></table></div></>}
+ </form></details>
+}
+
+export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api:Api,items:Row[],sources:Row[]}){
+ const [attrs,setAttrs]=useState<Row[]>([])
+ const [generation,setGeneration]=useState(0)
+ const [error,setError]=useState('')
+ useEffect(()=>{let live=true;api('/mechanics/attributes').then(data=>{if(live)setAttrs(data)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[api])
+ return <>
+  {error&&<p role="alert">{error}</p>}
+  <SnapshotPanel entry={entry} api={api} attrs={attrs} sources={sources}/>
+  <GrowthPanel id={entry.id} api={api} items={items} sources={sources} onChanged={()=>setGeneration(n=>n+1)}/>
+  <CalculationPanel id={entry.id} api={api} attrs={attrs} sources={sources} items={items} generation={generation}/>
+ </>
+}

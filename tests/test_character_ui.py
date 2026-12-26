@@ -1,0 +1,101 @@
+"""Windows Chromium smoke test for the character detail workflow."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "http://127.0.0.1:8000"
+
+
+def browser_workflow(page):
+    page.set_default_timeout(8000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    assert page.request.post(BASE + "/api/mechanics/attributes", data={"key":"strength","name":"测试力量"}).ok
+    page.goto(BASE)
+    page.get_by_role("button", name="人物", exact=True).click()
+    page.get_by_role("button", name="新增资料").click()
+    page.get_by_label("名称", exact=True).fill("浏览器人物")
+    page.get_by_role("button", name="保存资料").click()
+    page.get_by_role("heading", name="人物总览与历史快照").wait_for()
+    page.get_by_text("记录新快照", exact=True).click()
+    for chapter, total in (("232", "59"), ("233", "60")):
+        page.get_by_label("章节", exact=True).fill(chapter)
+        page.get_by_label("快照名称").fill("面板" + chapter)
+        page.get_by_label("人物总等级").fill(total)
+        snapshot = page.get_by_text("记录新快照", exact=True).locator("..")
+        snapshot.get_by_role("button", name="添加属性行").click()
+        snapshot.get_by_label("属性", exact=True).select_option(label="测试力量")
+        snapshot.get_by_label("数值状态").select_option("known")
+        snapshot.get_by_label("数值",exact=True).fill(total)
+        snapshot.get_by_label("证据等级").fill("测试证据")
+        page.get_by_role("button", name="保存章节快照").click()
+        page.get_by_text("人物总等级 " + total, exact=True).wait_for()
+    page.get_by_label("对比章节").select_option(label="第 232 章 · 面板232")
+    page.get_by_text("快照差异", exact=True).wait_for()
+    page.get_by_role("row").filter(has_text="人物总等级").get_by_text("59", exact=True).wait_for()
+    page.get_by_label("新记录章节").fill("234")
+    page.get_by_label("新记录名称").fill("对比另存")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button",name="从对比快照另存").click()
+    page.get_by_text("已从对比快照保存新记录").wait_for()
+    page.get_by_label("查看章节").select_option(label="第 232 章 · 面板232")
+    page.get_by_text("人物总等级 59", exact=True).wait_for()
+    page.get_by_label("事件类型").select_option("race_evolution")
+    page.get_by_label("发生章节").fill("233")
+    page.get_by_label("变化前", exact=True).fill("旧测试种族")
+    page.get_by_label("变化后", exact=True).fill("新测试种族")
+    page.get_by_role("button", name="保存成长事件").click()
+    page.get_by_text("成长事件已记录").wait_for()
+    page.get_by_text("成长事件时间线", exact=True).click()
+    page.get_by_text("第 233 章 · 种族进化", exact=False).click()
+    page.get_by_text("新测试种族", exact=False).last.wait_for()
+    page.get_by_text("属性计算明细", exact=True).click()
+    page.get_by_role("button", name="预览属性计算").click()
+    page.get_by_text("暂无可计算属性", exact=False).wait_for()
+    assert not errors, errors
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+
+    with socket.socket() as sock:
+        if sock.connect_ex(("127.0.0.1", 8000)) == 0:
+            raise RuntimeError("请先释放 8000 端口")
+    with tempfile.TemporaryDirectory() as temp:
+        env = {**os.environ, "HMS_DATA_DIR": temp, "PYTHONUTF8": "1"}
+        proc = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "backend.app.main:app",
+                                 "--host", "127.0.0.1", "--port", "8000"], cwd=ROOT, env=env)
+        try:
+            for _ in range(100):
+                if proc.poll() is not None:
+                    raise RuntimeError("测试服务启动失败")
+                try:
+                    with urlopen(BASE + "/api/health", timeout=.5) as response:
+                        health = json.load(response)
+                except OSError:
+                    time.sleep(.1)
+                    continue
+                assert health["data_mode"] == "custom"
+                assert Path(health["data_dir"]).resolve() == Path(temp).resolve()
+                assert health["version"] == "0.4.0"
+                break
+            else:
+                raise RuntimeError("测试服务未就绪")
+            with sync_playwright() as playwright:
+                with playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser:
+                    browser_workflow(browser.new_page())
+            print("PASS: character snapshots, comparison, growth timeline and calculation UI")
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()
