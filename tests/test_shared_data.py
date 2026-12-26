@@ -99,7 +99,7 @@ class SharedDataTests(unittest.TestCase):
                                   capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=30)
             self.assertEqual(result.returncode,expected,result.stdout+result.stderr)
             return result
-        boot="from fastapi.testclient import TestClient\nfrom backend.app.main import app\n"
+        boot="from fastapi.testclient import TestClient\nfrom backend.app.main import app, DATA\nfrom pathlib import Path\nassert DATA.resolve() == Path(%r).resolve()\n" % str(self.home / "data")
         missing=boot+"with TestClient(app): pass"
         result=subprocess.run([sys.executable,"-c",missing],cwd=self.install,env=env,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=30)
         self.assertNotEqual(result.returncode,0)

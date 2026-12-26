@@ -1,6 +1,7 @@
 """Regression tests. Every test uses an isolated temporary data directory."""
 import importlib, json, os, sqlite3, tempfile, unittest
 from pathlib import Path
+from contextlib import closing
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from backend.app.services import storage
@@ -14,8 +15,9 @@ class SafetyTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{"HMS_DATA_DIR":str(self.data)})
         self.env.start();self.addCleanup(self.env.stop)
         self.m=importlib.reload(importlib.import_module("backend.app.main"))
+        self.assertEqual(self.m.DB.resolve(), self.data.resolve() / "hms.db")
     def legacy(self, version=0):
-        with sqlite3.connect(self.m.DB) as db:
+        with closing(sqlite3.connect(self.m.DB)) as db, db:
             db.executescript(LEGACY)
             db.execute(f"PRAGMA user_version={version}")
             for eid,status in (("yCharacter-01","active"),("duplicate","archived")):
@@ -48,12 +50,12 @@ class SafetyTests(unittest.TestCase):
             self.assertEqual(self.export(c),original)
             self.assertEqual(len(list(self.m.BACKUPS.glob("*pre-upgrade*.db"))),1)
         old=next(self.m.BACKUPS.glob("*pre-upgrade*.db"))
-        with sqlite3.connect(old) as d:
+        with closing(sqlite3.connect(old)) as d, d:
             self.assertEqual(d.execute("PRAGMA user_version").fetchone()[0],2)
             self.assertEqual(d.execute("SELECT count(*) FROM character_profiles").fetchone()[0],0)
     def test_failed_migration_keeps_original(self):
         self.legacy()
-        with sqlite3.connect(self.m.DB) as d: d.execute("ALTER TABLE entities ADD COLUMN unknown_field TEXT")
+        with closing(sqlite3.connect(self.m.DB)) as d, d: d.execute("ALTER TABLE entities ADD COLUMN unknown_field TEXT")
         original=self.m.DB.read_bytes()
         with self.assertRaises(storage.StorageError):
             with self.client(): pass
@@ -148,7 +150,7 @@ class SafetyTests(unittest.TestCase):
             (self.m.BACKUPS/"bad.db").write_bytes(b"not sqlite")
             self.assertEqual(self.restore(c,"bad.db").status_code,400)
             storage.copy_database(self.m.BACKUPS/name,self.m.BACKUPS/"future.db")
-            with sqlite3.connect(self.m.BACKUPS/"future.db") as d: d.execute("PRAGMA user_version=999")
+            with closing(sqlite3.connect(self.m.BACKUPS/"future.db")) as d, d: d.execute("PRAGMA user_version=999")
             self.assertEqual(self.restore(c,"future.db").status_code,400)
             self.assertEqual(self.export(c),original)
             self.assertEqual(self.restore(c,name).status_code,200)
@@ -176,13 +178,13 @@ class SafetyTests(unittest.TestCase):
         (self.m.BACKUPS/"preserved.txt").write_text("backup")
         with tempfile.TemporaryDirectory() as target:
             dest=Path(target)/"data"
-            with sqlite3.connect(self.m.DB) as writer:
+            with closing(sqlite3.connect(self.m.DB)) as writer, writer:
                 writer.execute("PRAGMA journal_mode=WAL")
                 writer.execute("PRAGMA wal_autocheckpoint=0")
                 writer.execute("UPDATE entities SET description='WAL data' WHERE id='duplicate'")
                 writer.commit()
                 prepare(self.data,dest)
-                with sqlite3.connect(dest/"hms.db") as db:
+                with closing(sqlite3.connect(dest/"hms.db")) as db, db:
                     self.assertEqual(db.execute("SELECT description FROM entities WHERE id='duplicate'").fetchone()[0],"WAL data")
                     self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],0)
                     self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0],"delete")
@@ -194,7 +196,7 @@ class SafetyTests(unittest.TestCase):
             p=self.create(c)
             name=c.post("/api/backups").json()["name"]
             backup=self.m.BACKUPS/name
-            with sqlite3.connect(backup) as db:
+            with closing(sqlite3.connect(backup)) as db, db:
                 self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0],"delete")
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
             self.assertFalse(Path(str(backup)+"-wal").exists())
