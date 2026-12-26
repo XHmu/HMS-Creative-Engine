@@ -11,13 +11,18 @@ import os
 import tempfile
 import uuid
 
-SCHEMA_VERSION = 6
-SUPPORTED = {0, 1, 2, 3, 4, 5, 6}
+SCHEMA_VERSION = 8
+SUPPORTED = {0, 1, 2, 3, 4, 5, 6, 7, 8}
 V4_TABLES = ("profession_stages", "profession_stage_growth", "profession_stage_transitions")
 V5_TABLES = ("profession_mechanics_state", "profession_mechanics_versions")
 V6_TABLES = ("attribute_definition_metadata", "attribute_definition_sources")
-ALL_ADDED_TABLES = V4_TABLES + V5_TABLES + V6_TABLES
+V7_TABLES = ("character_snapshots", "snapshot_attribute_values")
+V8_TABLES = ("character_professions", "character_profession_stages", "growth_events",
+             "character_skill_instances", "character_equipment_instances", "character_snapshot_context")
+ALL_ADDED_TABLES = V4_TABLES + V5_TABLES + V6_TABLES + V7_TABLES + V8_TABLES
 TIME_COLUMNS = {
+    "growth_events": ("created_at",),
+    "character_snapshots": ("created_at",),
     "entities": ("created_at", "updated_at"),
     "source_references": ("created_at",),
     "entity_versions": ("created_at",),
@@ -128,9 +133,13 @@ def build_candidate(path, schema, tables, *, source=None, payload=None, repair, 
                 if version(src) < 4:
                     expected_source = expected - set(ALL_ADDED_TABLES)
                 elif version(src) < 5:
-                    expected_source = expected - set(V5_TABLES) - set(V6_TABLES)
+                    expected_source = expected - set(V5_TABLES) - set(V6_TABLES) - set(V7_TABLES) - set(V8_TABLES)
                 elif version(src) < 6:
-                    expected_source = expected - set(V6_TABLES)
+                    expected_source = expected - set(V6_TABLES) - set(V7_TABLES) - set(V8_TABLES)
+                elif version(src) < 7:
+                    expected_source = expected - set(V7_TABLES) - set(V8_TABLES)
+                elif version(src) < 8:
+                    expected_source = expected - set(V8_TABLES)
                 else:
                     expected_source = expected
                 if names != expected_source:
@@ -162,6 +171,7 @@ def build_candidate(path, schema, tables, *, source=None, payload=None, repair, 
             repair(dst)
             validate(dst)
             dst.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        structural_check(dst)
 
 def initialize(db, backups, schema, tables, *, repair, validate):
     """All noncanonical schemas are migrated on a disposable copy. Newer schema

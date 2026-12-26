@@ -4,7 +4,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WORKSPACE_NAME = "HMS-Creative-Engine"
-VERSION = "0.3.0"
+VERSION = "0.4.1"
 
 class DataLocationError(ValueError):
     pass

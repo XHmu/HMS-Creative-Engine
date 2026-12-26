@@ -1,0 +1,13 @@
+
+> hms-frontend@0.4.0 build
+> tsc -b && vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 1581 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.37 kB │ gzip:  0.27 kB
+dist/assets/index-2csqbHXi.css    6.75 kB │ gzip:  2.09 kB
+dist/assets/index-69PwhA8F.js   260.20 kB │ gzip: 79.18 kB
+✓ built in 1.90s

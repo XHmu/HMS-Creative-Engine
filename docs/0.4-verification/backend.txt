@@ -1,0 +1,62 @@
+test_workflow (test_api.FoundationTests.test_workflow) ... ok
+test_archiving_attribute_does_not_remove_growth_reference (test_attributes.AttributeDictionaryTests.test_archiving_attribute_does_not_remove_growth_reference) ... Executing <Task pending name='Task-7' coro=<AttributeDictionaryTests.test_archiving_attribute_does_not_remove_growth_reference() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_attributes.py:151> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.500 seconds
+ok
+test_attribute_key_cannot_change_after_growth_reference (test_attributes.AttributeDictionaryTests.test_attribute_key_cannot_change_after_growth_reference) ... Executing <Task pending name='Task-13' coro=<AttributeDictionaryTests.test_attribute_key_cannot_change_after_growth_reference() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_attributes.py:173> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.516 seconds
+ok
+test_create_update_archive_and_evidence (test_attributes.AttributeDictionaryTests.test_create_update_archive_and_evidence) ... Executing <Task pending name='Task-19' coro=<AttributeDictionaryTests.test_create_update_archive_and_evidence() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_attributes.py:36> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.562 seconds
+ok
+test_default_policy_and_validation (test_attributes.AttributeDictionaryTests.test_default_policy_and_validation) ... Executing <Task pending name='Task-25' coro=<AttributeDictionaryTests.test_default_policy_and_validation() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_attributes.py:67> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.531 seconds
+ok
+test_json_exchange_v2_v3_v4_v5_compatibility (test_attributes.AttributeDictionaryTests.test_json_exchange_v2_v3_v4_v5_compatibility) ... Executing <Task pending name='Task-31' coro=<AttributeDictionaryTests.test_json_exchange_v2_v3_v4_v5_compatibility() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_attributes.py:115> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.515 seconds
+ok
+test_schema_v5_migration_preserves_existing_attribute_and_growth (test_attributes.AttributeDictionaryTests.test_schema_v5_migration_preserves_existing_attribute_and_growth) ... Executing <Task pending name='Task-37' coro=<AttributeDictionaryTests.test_schema_v5_migration_preserves_existing_attribute_and_growth() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_attributes.py:94> wait_for=<Task cancelling name='Task-38' coro=<auto_loop() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\backend\app\main.py:187> cb=[Task.task_wakeup()] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\tasks.py:420> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.938 seconds
+ok
+test_character_progression (test_character_growth.CharacterGrowthTests.test_character_progression) ... Executing <Task pending name='Task-43' coro=<CharacterGrowthTests.test_character_progression() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_character_growth.py:20> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.500 seconds
+ok
+test_schema6_migration_and_snapshot_round_trip (test_character_snapshots.CharacterSnapshotTests.test_schema6_migration_and_snapshot_round_trip) ... Executing <Task pending name='Task-49' coro=<CharacterSnapshotTests.test_schema6_migration_and_snapshot_round_trip() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_character_snapshots.py:25> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.860 seconds
+ok
+test_history_without_matching_state_is_rejected (test_mechanics.MechanicsTests.test_history_without_matching_state_is_rejected) ... ok
+test_migration_growth_and_branch_selection (test_mechanics.MechanicsTests.test_migration_growth_and_branch_selection) ... Executing <Task pending name='Task-59' coro=<MechanicsTests.test_migration_growth_and_branch_selection() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_mechanics.py:57> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 0.766 seconds
+ok
+test_profession_profile_edit_and_rollback_preserve_mechanics (test_mechanics.MechanicsTests.test_profession_profile_edit_and_rollback_preserve_mechanics) ... ok
+test_schema_v4_migrates_to_v8_with_empty_mechanics_history (test_mechanics.MechanicsTests.test_schema_v4_migrates_to_v8_with_empty_mechanics_history) ... Executing <Task pending name='Task-70' coro=<MechanicsTests.test_schema_v4_migrates_to_v8_with_empty_mechanics_history() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\tests\test_mechanics.py:141> wait_for=<Task cancelling name='Task-71' coro=<auto_loop() running at D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.3.0-B1-Windows-Fix\backend\app\main.py:187> cb=[Task.task_wakeup()] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\tasks.py:420> cb=[_run_until_complete_cb() at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py:181] created at C:\Users\XHmu\AppData\Local\Programs\Python\Python312\Lib\asyncio\runners.py:100> took 1.000 seconds
+ok
+test_restart (test_restart.RestartTests.test_restart) ... ok
+test_backup_is_standalone_and_failure_preserves_live (test_safety.SafetyTests.test_backup_is_standalone_and_failure_preserves_live) ... ok
+test_copy_upgrade_with_wal_and_no_overwrite (test_safety.SafetyTests.test_copy_upgrade_with_wal_and_no_overwrite) ... ok
+test_failed_migration_keeps_original (test_safety.SafetyTests.test_failed_migration_keeps_original) ... ok
+test_failed_publish_keeps_original (test_safety.SafetyTests.test_failed_publish_keeps_original) ... ok
+test_full_rollback_can_clear_and_stale_preview_rejected (test_safety.SafetyTests.test_full_rollback_can_clear_and_stale_preview_rejected) ... ok
+test_future_database_rejected (test_safety.SafetyTests.test_future_database_rejected) ... ok
+test_invalid_imports_do_not_replace (test_safety.SafetyTests.test_invalid_imports_do_not_replace) ... ok
+test_legacy_rollback_preserves_omissions (test_safety.SafetyTests.test_legacy_rollback_preserves_omissions) ... ok
+test_lock_and_legacy_restore (test_safety.SafetyTests.test_lock_and_legacy_restore) ... ok
+test_migration_versions_and_idempotence (test_safety.SafetyTests.test_migration_versions_and_idempotence) ... ok
+test_profession_references_and_cycles (test_safety.SafetyTests.test_profession_references_and_cycles) ... ok
+test_restore_corrupt_and_future_and_revision_epoch (test_safety.SafetyTests.test_restore_corrupt_and_future_and_revision_epoch) ... ok
+test_copy_into_empty_directory_no_overwrite (test_shared_data.SharedDataTests.test_copy_into_empty_directory_no_overwrite) ... ok
+test_explicit_fresh_project (test_shared_data.SharedDataTests.test_explicit_fresh_project) ... ok
+test_flat_nested_override_and_unrecognized_root (test_shared_data.SharedDataTests.test_flat_nested_override_and_unrecognized_root) ... ok
+test_nonempty_or_wrong_source_rejected (test_shared_data.SharedDataTests.test_nonempty_or_wrong_source_rejected) ... ok
+test_real_app_two_installations_same_data (test_shared_data.SharedDataTests.test_real_app_two_installations_same_data) ... ok
+
+----------------------------------------------------------------------
+Ran 31 tests in 38.362s
+
+OK
+Source schema version: 0
+Source entity count: 2
+Copied data to C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmph2lfxms_\data
+Original database not upgraded. Keep the old program stopped.
+Source schema version: 0
+Source entity count: 1
+Copied data to C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmpojhqkyux\HMS-Creative-Engine\data
+Original database not upgraded. Keep the old program stopped.
+Shared data directory: C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmpojhqkyux\HMS-Creative-Engine\data
+Created a new EMPTY database at C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmpuktmsx7w\HMS-Creative-Engine\data
+Shared data directory: C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmpuktmsx7w\HMS-Creative-Engine\data
+Source schema version: 0
+Source entity count: 1
+Copied data to C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmps3tad8s8\HMS-Creative-Engine\data
+Original database not upgraded. Keep the old program stopped.
+Shared data directory: C:\Users\XHmu\AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\AC\#!sandbox.{e7427e70-fb89-49a5-8e6d-7847bc95d790}\Temp\tmps3tad8s8\HMS-Creative-Engine\data
