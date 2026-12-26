@@ -57,7 +57,9 @@ def browser_workflow(page):
     page.get_by_text("第 233 章 · 种族进化", exact=False).click()
     page.get_by_text("新测试种族", exact=False).last.wait_for()
     page.get_by_text("属性计算明细", exact=True).click()
-    page.get_by_role("button", name="预览属性计算").click()
+    with page.expect_request(lambda request: request.url.endswith("/calculate")) as capture:
+        page.get_by_role("button", name="预览属性计算").click()
+    assert capture.value.post_data_json["confirmed_secondary_ids"] == []
     page.get_by_text("暂无可计算属性", exact=False).wait_for()
     assert not errors, errors
 

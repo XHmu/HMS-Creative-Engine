@@ -86,6 +86,37 @@ class IntegrityTests(unittest.TestCase):
         self.event("skill_removed", instance_id=key)
         self.calculate(effect, error=True)
 
+    def test_distinct_targets_and_sources(self):
+        state = self.event("equipment_acquired", definition_id="gear", effect_ref="armor")
+        armor = dict(self.effect, phase="equipment", instance_id=state["equipment"][0]["id"],
+                     effect_ref="armor")
+        result = self.calculate(armor, dict(armor, attribute_id=self.z))
+        self.assertEqual([row["value"] for row in result["attributes"]], [7, None, 2])
+        self.calculate(armor, dict(armor, amount=3), error=True)
+
+        effects = [dict(self.effect, source_id=self.post("/api/sources", title=title)["id"])
+                   for title in ("来源一", "来源二")]
+        self.assertEqual(self.calculate(*effects)["attributes"][0]["value"], 9)
+
+    def test_secondary_compatibility_and_selection(self):
+        for job, amount in (("job", 2), ("second", 3)):
+            if job != "job":
+                self.post("/api/entities", id=job, entity_type="profession", name=job)
+            plan = dict(revision=0, stages=[dict(stage_key="root", name="起点", max_level=1,
+                        growth=[dict(level=1, attribute_id=self.a, amount=amount)])], transitions=[])
+            self.assertEqual(self.client.put(f"/api/professions/{job}/mechanics", json=plan).status_code, 200)
+            state = self.event("profession_acquired", role="secondary", definition_id=job, stage_key="root")
+        first, second = [row["id"] for row in state["professions"]]
+        legacy = self.calculate()
+        self.assertEqual(legacy["attributes"][0]["value"], 10)
+        self.assertTrue(any("兼容旧请求" in note for note in legacy["notes"]))
+        for ids, value in (([], 5), ([first], 7), ([second], 8), ([first, second], 10)):
+            with self.subTest(ids=ids):
+                result = self.calculate(confirmed_secondary_ids=ids)
+                self.assertEqual(result["attributes"][0]["value"], value)
+                self.assertFalse(any("兼容旧请求" in note for note in result["notes"]))
+        self.calculate(confirmed_secondary_ids=["missing"], error=True)
+
     def test_pinned_roles_and_snapshot(self):
         plan = dict(revision=0, stages=[dict(stage_key="root", name="起点", max_level=2,
                     growth=[dict(level=i, attribute_id=self.a, amount=1) for i in (1, 2)])], transitions=[])
@@ -94,6 +125,7 @@ class IntegrityTests(unittest.TestCase):
         for role in ("main", "secondary"):
             state = self.event("profession_acquired", role=role, definition_id="job", stage_key="root")
         self.event("profession_acquired", role="secondary", definition_id="job", stage_key="root", error=True)
+        gear = self.event("equipment_acquired", definition_id="gear")["equipment"][0]["id"]
         snapshot = self.post(self.url+"snapshots", chapter=5, name="面板", total_level=30,
                              expected_version=self.person["current_version"], expected_revision=self.person["revision_token"],
                              attributes=[dict(attribute_id=self.a, status="known", value=80)])
@@ -101,7 +133,7 @@ class IntegrityTests(unittest.TestCase):
             change = self.event("profession_level_up", instance_id=job["id"])["events"][0]
             self.assertEqual(change["before"]["path"][0]["level"], 1)
             self.assertEqual(change["after"]["path"][0]["level"], 2)
-        self.event("equipment_acquired", definition_id="gear")
+        self.event("equipment_removed", instance_id=gear)
         self.event("skill_acquired", definition_id="skill")
         self.assertEqual(self.client.put(url, json=dict(revision=1, stages=[], transitions=[])).status_code, 200)
         for ids, expected in (([], 7), ([state["professions"][1]["id"]], 9)):
@@ -109,7 +141,9 @@ class IntegrityTests(unittest.TestCase):
         saved = self.client.get(self.url+"snapshots/"+snapshot["id"]).json()
         self.assertEqual(saved["total_level"], 30)
         self.assertEqual(saved["growth_context"], snapshot["growth_context"])
+        self.assertEqual(len(saved["attributes"]), 1)
         self.assertEqual(saved["attributes"][0]["value"], 80)
+        self.assertEqual(saved["attributes"][0]["status"], "known")
 
     def test_promotion_and_exclusive_route(self):
         stages = [dict(stage_key=k, name=k, max_level=1) for k in ("root", "next", "left", "right")]
@@ -124,7 +158,13 @@ class IntegrityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         state = self.event("profession_acquired", role="main", definition_id="job", stage_key="root")
         job = state["professions"][0]["id"]
+        snapshot = self.post(self.url+"snapshots", chapter=5, name="晋升前",
+                             expected_version=self.person["current_version"],
+                             expected_revision=self.person["revision_token"])
         self.event("profession_stage_advancement", instance_id=job, stage_key="next")
+        saved = self.client.get(self.url+"snapshots/"+snapshot["id"]).json()
+        self.assertEqual(saved["growth_context"], snapshot["growth_context"])
+        self.assertEqual(saved["attributes"], [])
         selected = self.event("profession_branch_selection", instance_id=job, stage_key="left")
         self.event("profession_branch_selection", instance_id=job, stage_key="right", error=True)
         self.assertEqual(self.client.get(self.url+"growth").json(), selected)
@@ -133,6 +173,9 @@ class IntegrityTests(unittest.TestCase):
         event = self.event("manual_adjustment", after={"description":"原文"}, evidence="待核实")["events"][0]
         self.assertIsNone(event["before"])
         self.assertEqual(event["evidence"], "待核实")
+        event = self.event("manual_adjustment", before={"description":"原文"})["events"][0]
+        self.assertEqual(event["before"], {"description":"原文"})
+        self.assertIsNone(event["after"])
 
 
 class UpgradeTests(unittest.TestCase):
