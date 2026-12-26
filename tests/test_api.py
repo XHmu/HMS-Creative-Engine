@@ -10,7 +10,7 @@ class FoundationTests(unittest.TestCase):
     def setUpClass(cls):
         # simulate an old SQLite database with a pre-existing entry
         with sqlite3.connect(DB) as c:
-            legacy=(Path(__file__).parent/"fixtures/schema_0_2_0.sql").read_text()
+            legacy=(Path(__file__).parent/"fixtures/schema_0_2_0.sql").read_text(encoding="utf-8-sig")
             # 0.1.1 ORM had Python-side defaults rather than SQL server-side defaults.
             legacy=re.sub(r"DEFAULT (?:'[^']*'|CURRENT_TIMESTAMP|[0-9]+)", "", legacy)
             c.executescript(legacy)
@@ -64,8 +64,19 @@ class FoundationTests(unittest.TestCase):
         call("POST","/api/import?confirm=true",before)
         self.assertEqual(call("GET","/api/export"),before)
         self.assertTrue(call("GET","/api/integrity")["ok"])
-        self.assertEqual(c.get("/").status_code,200)
-        for f in (Path(__file__).resolve().parents[1]/"frontend/dist/assets").iterdir():
-            self.assertEqual(c.get("/assets/"+f.name).status_code,200)
+        dist=Path(__file__).resolve().parents[1]/"frontend/dist"
+        if (dist/"index.html").is_file():
+            self.assertEqual(c.get("/").status_code,200)
+            assets=dist/"assets"
+            if assets.is_dir():
+                for f in assets.iterdir():
+                    if f.is_file():
+                        self.assertEqual(c.get("/assets/"+f.name).status_code,200)
+        else:
+            # Python-only test runs do not implicitly build the frontend.
+            # The API must report the actionable missing-build state, not crash.
+            response=c.get("/")
+            self.assertEqual(response.status_code,503)
+            self.assertIn("前端尚未构建",response.text)
         self.assertEqual(c.get("/api/health",headers={"host":"evil.example"}).status_code,403)
 if __name__=="__main__": unittest.main()

@@ -96,12 +96,12 @@ class SharedDataTests(unittest.TestCase):
         env["PYTHONUTF8"]="1"
         def run(loc,code,expected=0):
             result=subprocess.run([sys.executable,"-c",code],cwd=loc,env=env,
-                                  capture_output=True,text=True,timeout=30)
+                                  capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=30)
             self.assertEqual(result.returncode,expected,result.stdout+result.stderr)
             return result
         boot="from fastapi.testclient import TestClient\nfrom backend.app.main import app\n"
         missing=boot+"with TestClient(app): pass"
-        result=subprocess.run([sys.executable,"-c",missing],cwd=self.install,env=env,capture_output=True,text=True,timeout=30)
+        result=subprocess.run([sys.executable,"-c",missing],cwd=self.install,env=env,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=30)
         self.assertNotEqual(result.returncode,0)
         self.assertIn("公共数据库尚未准备",result.stderr)
         self.assertFalse((self.home/"data").exists())
@@ -125,7 +125,7 @@ class SharedDataTests(unittest.TestCase):
         self.assertTrue(list((self.home/"data/backups").glob("*pre-upgrade*.db")))
         # Future schema still rejected by the real app.
         with closing(sqlite3.connect(self.home/"data/hms.db")) as c, c: c.execute("PRAGMA user_version=99")
-        result=subprocess.run([sys.executable,"-c",missing],cwd=other,env=env,capture_output=True,text=True,timeout=30)
+        result=subprocess.run([sys.executable,"-c",missing],cwd=other,env=env,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=30)
         self.assertNotEqual(result.returncode,0)
         self.assertIn("不支持的数据库版本",result.stderr)
 if __name__=="__main__": unittest.main()

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from backend.app.services import storage
 
-LEGACY=(Path(__file__).parent/"fixtures/schema_0_2_0.sql").read_text()
+LEGACY=(Path(__file__).parent/"fixtures/schema_0_2_0.sql").read_text(encoding="utf-8-sig")
 class SafetyTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -186,7 +186,7 @@ class SafetyTests(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT description FROM entities WHERE id='duplicate'").fetchone()[0],"WAL data")
                     self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],0)
                     self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0],"delete")
-                self.assertEqual((dest/"backups/preserved.txt").read_text(),"backup")
+                self.assertEqual((dest/"backups/preserved.txt").read_text(encoding="utf-8-sig"),"backup")
                 with self.assertRaises(ValueError): prepare(self.data,dest)
                 self.assertEqual(writer.execute("PRAGMA user_version").fetchone()[0],0)
     def test_backup_is_standalone_and_failure_preserves_live(self):
