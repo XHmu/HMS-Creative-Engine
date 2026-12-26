@@ -25,6 +25,18 @@ class FoundationTests(unittest.TestCase):
             c.execute("INSERT INTO entities(id,entity_type,name,source_type,canon_status,status,current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",('old_character','character','旧版资料','fanmade','proposed','active',1,'{}','2025-01-01','2025-01-01'))
         cls.client = cls.enterClassContext(TestClient(main.app))
 
+    def test_manual_calculation_with_ordinary_source(self):
+        source = self.client.post("/api/sources", json={"title":"普通测试出处"}).json()
+        attr = self.client.post("/api/mechanics/attributes", json={"key":"manual_test","name":"手动测试"}).json()
+        response = self.client.post("/api/characters/old_character/calculate", json={"base":[{
+            "attribute_id":attr["id"], "status":"known", "value":12, "source_id":source["id"],
+            "evidence_level":"手工测试",
+        }]})
+        self.assertEqual(response.status_code, 200, response.text)
+        trace = response.json()["trace"][0]
+        self.assertEqual((trace["after"],trace["input_kind"],trace["source_id"],trace["evidence_level"]),
+                         (12,"manual",source["id"],"手工测试"))
+
     def test_workflow(self):
         c=self.client
         def call(method,path,body=None):

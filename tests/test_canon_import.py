@@ -33,6 +33,16 @@ class CanonImportTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def snapshot_reference(self, key, *, chapter=233, component="value"):
+        snapshots = self.client.get("/api/characters/canon_han_xiao/snapshots").json()
+        snapshot_id = next(row["id"] for row in snapshots if row["chapter"] == chapter)
+        attrs = self.client.get("/api/mechanics/attributes").json()
+        attribute_id = next(row["id"] for row in attrs if row["key"] == key)
+        return {"snapshot_id":snapshot_id, "attribute_id":attribute_id, "component":component}
+
+    def calculate(self, **body):
+        return self.client.post("/api/characters/canon_han_xiao/calculate", json=body)
+
     def test_preview_commit_history_and_duplicate(self):
         report = self.submit()
         self.assertEqual(report["counts"], dict(new=1, updated=0, duplicate=0, conflict=0, invalid=0))
@@ -131,9 +141,9 @@ class CanonImportTests(unittest.TestCase):
         candidate["source"]["verification_status"] = "verified"
         self.assertTrue(self.submit(commit=True)["committed"])
         source = candidate["source"]["id"]
-        attr = next(row["id"] for row in self.client.get("/api/mechanics/attributes").json()
-                    if row["key"] == "strength")
-        body = {"base":[{"attribute_id":attr,"value":83,"status":"known","source_id":source}]}
+        reference = self.snapshot_reference("strength")
+        attr = reference["attribute_id"]
+        body = {"snapshot_inputs":[reference]}
         path = "/api/characters/canon_han_xiao/calculate"
         self.assertEqual(self.client.post(path,json=body).status_code, 200)
         # Simulate a rejection in a previously saved evidence archive.
@@ -142,10 +152,92 @@ class CanonImportTests(unittest.TestCase):
         response = self.client.post(path,json=body)
         self.assertEqual(response.status_code, 400)
         self.assertIn("已否决", response.json()["detail"])
-        body["base"][0].pop("source_id")
+        body = {"base":[{"attribute_id":attr,"value":83,"status":"known"}]}
         body["effects"] = [{"phase":"condition","attribute_id":attr,"operation":"add","amount":1,
                             "source_id":source,"rule_version":"1","evidence_level":"A","description":"合成效果"}]
         self.assertEqual(self.client.post(path,json=body).status_code, 400)
+
+    def test_verified_mixed_grades_are_resolved_from_snapshot(self):
+        candidate = self.batch["records"][0]
+        candidate["source"]["verification_status"] = "verified"
+        attrs = {row["attribute_id"]:row for row in candidate["snapshot"]["attributes"]}
+        attrs["stamina"].update(status="derived", evidence_level="B", derivation="合成计算前提")
+        for key, grade in (("mystery", "C"), ("luck", "D")):
+            attrs[key].update(status="unknown", evidence_level=grade, value=None)
+        self.assertTrue(self.submit(commit=True)["committed"])
+        references = [self.snapshot_reference(key, component=component) for key, component in
+                      (("strength","value"),("stamina","maximum_value"),("mystery","value"),("luck","value"))]
+        response = self.calculate(snapshot_inputs=references)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual([r["value"] for r in result["attributes"]], [83,4245,None,None])
+        self.assertEqual([r["evidence_level"] for r in result["trace"]], ["A","B","C","D"])
+        self.assertEqual([r["input_kind"] for r in result["trace"]],
+                         ["canon_recorded","canon_derived","canon_unresolved","canon_unresolved"])
+        self.assertEqual(result["trace"][1]["derivation"], "合成计算前提")
+        self.assertEqual(result["trace"][1]["snapshot_id"], references[1]["snapshot_id"])
+        self.assertEqual(result["attributes"][1]["evidence_steps"], [2])
+        self.assertEqual({r["source_id"] for r in result["trace"]}, {candidate["source"]["id"]})
+        strength_id = references[0]["attribute_id"]
+        profession = candidate["professions"][0]["id"]
+        plan = {"revision":0,"stages":[{"stage_key":"starter","name":"测试职阶","max_level":1,
+                "growth":[{"level":1,"attribute_id":strength_id,"amount":5}]}],"transitions":[]}
+        self.assertEqual(self.client.put(f"/api/professions/{profession}/mechanics",json=plan).status_code, 200)
+        growth = "/api/characters/canon_han_xiao/growth"
+        state = self.client.get(growth).json()
+        joined = self.client.post(growth,json={"kind":"profession_acquired","chapter":234,
+            "expected_growth_revision":state["revision"],"expected_epoch":state["epoch"],
+            "role":"main","definition_id":profession,"stage_key":"starter"})
+        self.assertEqual(joined.status_code, 201, joined.text)
+        self.assertEqual(self.calculate(snapshot_inputs=[references[0]]).json()["attributes"][0]["value"], 83)
+        manual = self.calculate(base=[{"attribute_id":strength_id,"status":"known","value":83}])
+        self.assertEqual(manual.json()["attributes"][0]["value"], 88)
+        forged = {"attribute_id":references[1]["attribute_id"],"source_id":candidate["source"]["id"],
+                  "status":"known","evidence_level":"A","value":4245}
+        self.assertEqual(self.calculate(base=[forged]).status_code, 400)
+        self.assertEqual(self.calculate(snapshot_inputs=[dict(references[1],evidence_level="A")]).status_code, 422)
+
+    def test_unverified_and_conflict_inputs_blocked(self):
+        self.assertTrue(self.submit(commit=True)["committed"])
+        reference = self.snapshot_reference("strength")
+        self.assertEqual(self.calculate(snapshot_inputs=[reference]).status_code, 400)
+
+        # Model a conflicting observation loaded from an older saved archive.
+        with closing(storage.connect(self.db)) as conn, conn:
+            row = conn.execute("SELECT state_json FROM character_snapshot_context").fetchone()
+            context = json.loads(row["state_json"])
+            context["canon"]["source"]["verification_status"] = "verified"
+            context["canon"]["snapshot"]["attributes"][0].update(status="unknown", evidence_level="E", value=None)
+            conn.execute("UPDATE character_snapshot_context SET state_json=?", (json.dumps(context),))
+            conn.execute("UPDATE source_references SET notes=json_set(notes, '$.canon_evidence.verification_status', 'verified')")
+            conn.execute("UPDATE snapshot_attribute_values SET evidence_level='E',status='unknown',value=NULL WHERE attribute_id=?",
+                         (reference["attribute_id"],))
+        response = self.calculate(snapshot_inputs=[reference])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("冲突的字段", response.json()["detail"])
+
+    def test_independent_sources_and_tampered_snapshot_rejected(self):
+        first = self.batch["records"][0]
+        first["source"]["verification_status"] = "verified"
+        second = deepcopy(first)
+        second["data_id"] = "other_card"
+        second["source"].update(id="other_verified_source", chapter=234, source_type="novel_text")
+        second["snapshot"]["chapter"] = 234
+        self.assertTrue(self.submit({"records":[first,second]}, commit=True)["committed"])
+        strength = self.snapshot_reference("strength")
+        agility = self.snapshot_reference("agility", chapter=234)
+        result = self.calculate(snapshot_inputs=[strength,agility])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual([r["source_id"] for r in result.json()["trace"]],
+                         [first["source"]["id"],second["source"]["id"]])
+        self.assertEqual([r["chapter"] for r in result.json()["trace"]], [233,234])
+        self.assertEqual(self.calculate(snapshot_inputs=[strength,strength]).status_code, 400)
+        with closing(storage.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE snapshot_attribute_values SET value=99 WHERE snapshot_id=? AND attribute_id=?",
+                         (strength["snapshot_id"], strength["attribute_id"]))
+        response = self.calculate(snapshot_inputs=[strength])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("原始记录不一致", response.json()["detail"])
 
     def test_first_round_payload_and_stored_summary_are_compatible(self):
         candidate = self.batch["records"][0]

@@ -84,6 +84,29 @@ def browser_workflow(page):
     page.get_by_text("已提交 · 新增 1", exact=False).wait_for()
     page.get_by_role("button", name="预览导入").click()
     page.get_by_text("重复 1", exact=False).wait_for()
+    candidate = verified["records"][0]
+    candidate.update(data_id="browser_verified", character_id="browser_verified", original_name="核验测试人物")
+    candidate["source"]["id"] = "browser_verified_source"
+    stamina = next(row for row in candidate["snapshot"]["attributes"] if row["attribute_id"]=="stamina")
+    stamina.update(status="derived", evidence_level="B", derivation="合成计算前提")
+    page.get_by_label("候选 JSON").set_input_files({
+        "name":"verified-input-test.json", "mimeType":"application/json",
+        "buffer":json.dumps(verified).encode("utf8"),
+    })
+    page.get_by_role("button", name="预览导入").click()
+    page.get_by_text("预览结果 · 新增 1", exact=False).wait_for()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="确认写入").click()
+    page.get_by_text("已提交 · 新增 1", exact=False).wait_for()
+    page.get_by_role("button", name="人物", exact=True).click()
+    page.get_by_role("row").filter(has_text="核验测试人物").get_by_role("button", name="查看 / 编辑").click()
+    page.get_by_role("row").filter(has_text="测试力量").get_by_role("button", name="引用属性值").click()
+    page.get_by_role("row").filter(has_text="体力").get_by_role("button", name="引用最大值").click()
+    page.get_by_text("属性计算明细", exact=True).click()
+    page.get_by_role("button", name="预览属性计算").click()
+    page.get_by_text("A 级 · 原著明确记载 · 原著输入", exact=False).wait_for()
+    page.get_by_text("B 级 · 数学推导 · 推导输入", exact=False).wait_for()
+    page.get_by_text("合成计算前提", exact=False).last.wait_for()
     assert not errors, errors
 
 

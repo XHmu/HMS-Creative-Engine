@@ -1,4 +1,4 @@
-import {EvidenceDetails} from './CanonEvidence'
+import {EvidenceDetails, fieldEvidenceLabel} from './CanonEvidence'
 import {useEffect,useState} from 'react'
 
 export type Row = Record<string,any>
@@ -23,11 +23,21 @@ const snapshotFields:Record<string,string>={
 }
 const textFields=new Set(['race','template','power_rank'])
 
-function RecordedAttributes({title,values,attrs,sources}:{title:string,values:Row[],attrs:Row[],sources:Row[]}){
+type SnapshotInput = {snapshot_id:string; attribute_id:string; component:'value'|'current_value'|'maximum_value'};
+type SnapshotSelection = SnapshotInput & {chapter:number};
+
+function RecordedAttributes({title,values,attrs,sources,onUse}:{title:string,values:Row[],attrs:Row[],sources:Row[],
+ onUse?:(id:string,component:SnapshotInput['component'])=>void}){
  return <details open><summary>{title}</summary>
   {values.length===0?<p>暂无记录</p>:<div className="tablewrap"><table><thead><tr><th>属性</th><th>记录</th><th>状态</th><th>来源与证据</th></tr></thead><tbody>
    {values.map(v=><tr key={v.attribute_id}><td>{label(attrs,v.attribute_id)}</td><td>{v.value??(v.current_value!=null||v.maximum_value!=null?`${v.current_value??'未知'} / ${v.maximum_value??'未知'}`:'—')} {v.unit}</td>
-    <td>{statusNames[v.status]}</td><td>{sourceLabel(sources,v.source_id)} {v.evidence_level} {v.derivation}</td></tr>)}
+    <td>{statusNames[v.status]}</td><td>{sourceLabel(sources,v.source_id)} · {fieldEvidenceLabel(v.evidence_level)} {v.derivation}
+     {onUse&&['A','B','C','D'].includes(v.evidence_level)&&<div>
+      {v.current_value!=null||v.maximum_value!=null?<>{v.current_value!=null&&<button type="button" className="light" onClick={()=>onUse(v.attribute_id,'current_value')}>引用当前值</button>}
+       {v.maximum_value!=null&&<button type="button" className="light" onClick={()=>onUse(v.attribute_id,'maximum_value')}>引用最大值</button>}</>:
+       <button type="button" className="light" onClick={()=>onUse(v.attribute_id,'value')}>引用属性值</button>}
+     </div>}
+    </td></tr>)}
   </tbody></table></div>}
  </details>
 }
@@ -57,7 +67,8 @@ function ValueEditor({values,setValues,attrs,sources,resources=true}:{values:Row
  </>
 }
 
-export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs:Row[],sources:Row[]}){
+export function SnapshotPanel({entry,api,attrs,sources,onUse}:{entry:Row,api:Api,attrs:Row[],sources:Row[],
+ onUse:(input:SnapshotSelection)=>void}){
  const url=prefix(entry.id)+'/snapshots'
  const [list,setList]=useState<Row[]>([])
  const [selected,setSelected]=useState('')
@@ -72,6 +83,11 @@ export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs
  useEffect(()=>{let active=true;setReference(undefined);if(compare)api(url+'/'+compare).then(data=>{if(active)setReference(data)}).catch(e=>{if(active)setFeedback(e.message)});return()=>{active=false}},[api,url,compare])
  const options=list.map(s=><option key={s.id} value={s.id}>第 {s.chapter} 章 · {s.name}</option>)
  const recorded:Row[]=saved?.attributes??[]
+ const savedSource=sources.find(source=>source.id===saved?.source_id)
+ const useAttribute = saved?.growth_context?.canon?.source?.verification_status==='verified'
+  && savedSource?.canon_evidence?.verification_status==='verified'
+  ? (attribute_id:string,component:SnapshotInput['component'])=>onUse({snapshot_id:saved.id,chapter:saved.chapter,attribute_id,component})
+  : undefined
  async function save(form:HTMLFormElement){
   setBusy(true);setFeedback('')
   try{
@@ -99,7 +115,8 @@ export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs
    <div className="twocol">{Object.entries(snapshotFields).map(([k,n])=><div key={k}>{n} {saved[k]??'未提供'}</div>)}</div>
    <p>来源 {sourceLabel(sources,saved.source_id)}　{saved.evidence}</p>
    {saved.growth_context?.canon && <details open><summary>原著时点证据</summary>
-    <EvidenceDetails source={saved.growth_context.canon.source} confirmed={saved.growth_context.canon.confirmed_fact}/>
+    <EvidenceDetails source={savedSource?.canon_evidence??saved.growth_context.canon.source}
+     confirmed={Boolean(saved.growth_context.canon.confirmed_fact&&savedSource?.confirmed_fact)}/>
     {saved.growth_context.canon.snapshot.attributes.filter((row:Row)=>row.formula_status==='unverified')
       .map((row:Row)=><p key={row.attribute_id}>{row.original_name}公式待核实 · 保留原始记录</p>)}
     {saved.growth_context.canon.professions.map((job:Row)=><p key={job.id}>
@@ -117,9 +134,9 @@ export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs
      </p>)}
     </div>)}
    </details>}
-   <RecordedAttributes title="基础属性" values={recorded.filter(v=>v.current_value==null&&v.maximum_value==null&&!attrs.find(a=>a.id===v.attribute_id)?.is_advanced)} attrs={attrs} sources={sources}/>
-   <RecordedAttributes title="高级属性" values={recorded.filter(v=>v.current_value==null&&v.maximum_value==null&&attrs.find(a=>a.id===v.attribute_id)?.is_advanced)} attrs={attrs} sources={sources}/>
-   <RecordedAttributes title="资源状态" values={recorded.filter(v=>v.current_value!=null||v.maximum_value!=null)} attrs={attrs} sources={sources}/>
+   <RecordedAttributes title="基础属性" values={recorded.filter(v=>v.current_value==null&&v.maximum_value==null&&!attrs.find(a=>a.id===v.attribute_id)?.is_advanced)} attrs={attrs} sources={sources} onUse={useAttribute}/>
+   <RecordedAttributes title="高级属性" values={recorded.filter(v=>v.current_value==null&&v.maximum_value==null&&attrs.find(a=>a.id===v.attribute_id)?.is_advanced)} attrs={attrs} sources={sources} onUse={useAttribute}/>
+   <RecordedAttributes title="资源状态" values={recorded.filter(v=>v.current_value!=null||v.maximum_value!=null)} attrs={attrs} sources={sources} onUse={useAttribute}/>
   </>}
   {saved&&reference&&<details open><summary>快照差异</summary>{!diffs.length?<p>已比较的面板字段相同。</p>:<div className="tablewrap"><table><thead><tr><th>字段</th><th>对比快照</th><th>当前快照</th></tr></thead><tbody>
    {diffs.map(([name,before,after],i)=><tr key={i}><td>{name}</td><td>{String(before??'未提供')}</td><td>{String(after??'未提供')}</td></tr>)}</tbody></table></div>}
@@ -236,8 +253,12 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
  </section>
 }
 
-export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:string,api:Api,attrs:Row[],sources:Row[],items:Row[],generation:number}){
+export function CalculationPanel({id,api,attrs,sources,items,generation,snapshotInputs,onRemoveInput}:{
+ id:string;api:Api;attrs:Row[];sources:Row[];items:Row[];generation:number;
+ snapshotInputs:SnapshotSelection[];onRemoveInput:(id:string)=>void;
+}){
  const [base,setBase]=useState<Row[]>([])
+ const manualSources=sources.filter(source=>!source.canon_evidence)
  const [effects,setEffects]=useState<Row[]>([])
  const [result,setResult]=useState<Row>()
  const [secondary,setSecondary]=useState<Row[]>([])
@@ -256,6 +277,7 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
  },[id,api,generation])
  const [error,setError]=useState('')
  const [busy,setBusy]=useState(false)
+ useEffect(()=>setResult(undefined),[snapshotInputs])
  const update=(i:number,key:string,value:unknown)=>{setEffects(effects.map((x,j)=>i===j?{...x,[key]:value}:x));setResult(undefined)}
  return <details className="box"><summary>属性计算明细</summary><form className="form" onSubmit={async e=>{
   e.preventDefault();setBusy(true);setError('');setResult(undefined)
@@ -263,10 +285,14 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
    const linked=possessions.find(item=>item.id===effect.instance_id)
    return {...effect,effect_ref:linked?.effect_ref,from_attribute_id:effect.operation==='convert'?effect.from_attribute_id:null}
   })
-  try{setResult(await api(prefix(id)+'/calculate','POST',{base,effects:declarations,confirmed_secondary_ids:confirmed}))}catch(err){setError((err as Error).message)}finally{setBusy(false)}
+  try{setResult(await api(prefix(id)+'/calculate','POST',{base,snapshot_inputs:snapshotInputs.map(({snapshot_id,attribute_id,component})=>({snapshot_id,attribute_id,component})),effects:declarations,confirmed_secondary_ids:confirmed}))}catch(err){setError((err as Error).message)}finally{setBusy(false)}
  }}>
-  <p>填写角色获得加成前的基础值。章节快照记录的面板总值不会参与叠加。未核实的规则可保留为待核实状态。</p>
-  <ValueEditor values={base} setValues={v=>{setBase(v);setResult(undefined)}} attrs={attrs} sources={sources} resources={false}/>
+  <p>手动基础值请填写加成前的数值。引用的历史快照字段不会自动叠加当前职业成长。</p>
+  <ValueEditor values={base} setValues={v=>{setBase(v);setResult(undefined)}} attrs={attrs} sources={manualSources} resources={false}/>
+  {snapshotInputs.length>0&&<ul aria-label="已引用快照字段">{snapshotInputs.map(input=><li key={input.attribute_id}>
+   第 {input.chapter} 章 · {label(attrs,input.attribute_id)} · {({value:'数值',current_value:'当前值',maximum_value:'最大值'})[input.component]}
+   <button type="button" className="light" onClick={()=>onRemoveInput(input.attribute_id)}>撤销引用</button>
+  </li>)}</ul>}
   {secondary.map(job=><label key={job.id}><input type="checkbox" checked={confirmed.includes(job.id)}
     onChange={e=>{setConfirmed(e.target.checked?[...confirmed,job.id]:confirmed.filter(id=>id!==job.id));setResult(undefined)}}/>
     确认副职业 {label(items,job.profession_id)} 的规则版本 {job.rule_revision} 适用并计入成长</label>)}
@@ -282,7 +308,7 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
    </select></label>}
    <label>证据等级<input required value={effect.evidence_level} onChange={e=>update(i,'evidence_level',e.target.value)}/></label>
    <label>效果说明<input required value={effect.description} onChange={e=>update(i,'description',e.target.value)}/></label>
-   <label>效果来源<select value={effect.source_id??''} onChange={e=>update(i,'source_id',e.target.value||null)}>{sourcesList(sources)}</select></label>
+   <label>效果来源<select value={effect.source_id??''} onChange={e=>update(i,'source_id',e.target.value||null)}>{sourcesList(manualSources)}</select></label>
    <label>适用情况<select value={String(effect.applies)} onChange={e=>update(i,'applies',e.target.value==='null'?null:e.target.value==='true')}><option value="true">适用</option><option value="false">不适用</option><option value="null">待核实</option></select></label>
    <button type="button" className="light" onClick={()=>{setEffects(effects.filter((_,j)=>j!==i));setResult(undefined)}}>移除效果</button>
   </div>)}
@@ -291,20 +317,26 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
   {error&&<p role="alert">{error}</p>}
   {result&&<><h3>计算结果</h3>{result.notes.map((note:string,i:number)=><p key={i}>{note}</p>)}{result.attributes.length===0&&<p>暂无可计算属性。请提供基础值或已核实效果。</p>}{result.attributes.map((a:Row)=><p key={a.attribute_id}>{label(attrs,a.attribute_id)} · {a.value??'未核实'} {a.value==null&&a.known_subtotal!=null&&`（已知小计 ${a.known_subtotal}）`} {a.reasons.join('、')}</p>)}
    <div className="tablewrap"><table><thead><tr><th>步骤</th><th>属性</th><th>原值</th><th>修改量</th><th>结果</th><th>依据</th></tr></thead><tbody>
-    {result.trace.map((r:Row)=><tr key={r.order}><td>{r.order} · {phaseNames[r.phase]}</td><td>{label(attrs,r.attribute_id)}</td><td>{r.before??'未知'}</td><td>{r.delta??r.amount??'—'}</td><td>{r.after??'未知'}</td><td>{r.description} · {sourceLabel(sources,r.source_id)} · {r.rule_version??'—'} · {r.evidence_level??'待核实'}</td></tr>)}
+    {result.trace.map((r:Row)=><tr key={r.order}><td>{r.order} · {phaseNames[r.phase]}</td><td>{label(attrs,r.attribute_id)}</td><td>{r.before??'未知'}</td><td>{r.delta??r.amount??'—'}</td><td>{r.after??'未知'}</td><td>{r.description} · {sourceLabel(sources,r.source_id)} · {r.input_kind==='manual'?(r.evidence_level?'自填证据 '+r.evidence_level:'等级未提供'):fieldEvidenceLabel(r.evidence_level)}
+      {r.input_kind==='canon_recorded'?' · 原著输入':r.input_kind==='canon_derived'?' · 推导输入':
+       r.input_kind==='canon_unresolved'?' · 待核实输入':r.input_kind==='manual'?' · 手动输入':''}
+      {r.chapter!=null&&' · 第 '+r.chapter+' 章'} {r.derivation} {r.rule_version}</td></tr>)}
    </tbody></table></div></>}
  </form></details>
 }
 
 export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api:Api,items:Row[],sources:Row[]}){
  const [attrs,setAttrs]=useState<Row[]>([])
+ const [snapshotInputs,setSnapshotInputs]=useState<SnapshotSelection[]>([])
  const [generation,setGeneration]=useState(0)
  const [error,setError]=useState('')
  useEffect(()=>{let live=true;api('/mechanics/attributes').then(data=>{if(live)setAttrs(data)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[api])
  return <>
   {error&&<p role="alert">{error}</p>}
-  <SnapshotPanel entry={entry} api={api} attrs={attrs} sources={sources}/>
+  <SnapshotPanel entry={entry} api={api} attrs={attrs} sources={sources}
+   onUse={input=>setSnapshotInputs(current=>[...current.filter(row=>row.attribute_id!==input.attribute_id),input])}/>
   <GrowthPanel id={entry.id} api={api} items={items} sources={sources} onChanged={()=>setGeneration(n=>n+1)}/>
-  <CalculationPanel id={entry.id} api={api} attrs={attrs} sources={sources} items={items} generation={generation}/>
+  <CalculationPanel id={entry.id} api={api} attrs={attrs} sources={sources} items={items} generation={generation} snapshotInputs={snapshotInputs}
+   onRemoveInput={id=>setSnapshotInputs(current=>current.filter(row=>row.attribute_id!==id))}/>
  </>
 }

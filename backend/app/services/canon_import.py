@@ -147,12 +147,25 @@ def source_fields(source):
     }
 
 
+def source_metadata(row):
+    try:
+        notes = json.loads(row["notes"] or "null")
+    except (ValueError, TypeError):
+        return {}
+    return notes if isinstance(notes, dict) else {}
+
+
+def is_managed_source(row):
+    notes = source_metadata(row)
+    return "canon_evidence" in notes or (
+        set(notes) == {"kind", "grade"} and notes["kind"] in tuple(LEGACY_TYPES)
+    )
+
+
 def stored_evidence(row):
     """Read managed evidence and conservatively classify first-round records."""
     try:
-        notes = json.loads(row["notes"] or "null")
-        if not isinstance(notes, dict):
-            return None
+        notes = source_metadata(row)
         fields = notes.get("canon_evidence")
         quote = row["quote"]
         if fields is None and set(notes) == {"kind", "grade"} and notes["kind"] in LEGACY_TYPES:

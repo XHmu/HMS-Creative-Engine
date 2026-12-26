@@ -1,8 +1,9 @@
 """Read-only calculation from explicit base values and declared effects."""
 from collections import defaultdict
+import json
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
 
 from . import canon_import, character_growth, mechanics
 from .character_snapshots import AttributeValue, Title
@@ -28,26 +29,90 @@ class Effect(BaseModel):
     applies: bool | None = True
 
 
+class SnapshotInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: Title
+    attribute_id: Title
+    component: Literal["value", "current_value", "maximum_value"] = "value"
+
+
 class Calculation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirmed_secondary_ids: set[Title] | None = None
     base: list[AttributeValue] = Field(default_factory=list, max_length=10000)
+    snapshot_inputs: list[SnapshotInput] = Field(default_factory=list, max_length=100)
     effects: list[Effect] = Field(default_factory=list, max_length=10000)
+
+
+def snapshot_input(c, eid, reference, source_check):
+    saved = c.execute("""
+        SELECT s.chapter, s.source_id AS snapshot_source, a.key, v.*, x.state_json
+        FROM character_snapshots s
+        JOIN character_snapshot_context x ON x.snapshot_id=s.id
+        JOIN snapshot_attribute_values v ON v.snapshot_id=s.id
+        JOIN attribute_definitions a ON a.id=v.attribute_id
+        WHERE s.id=? AND s.character_id=? AND v.attribute_id=?""",
+        (reference.snapshot_id, eid, reference.attribute_id)).fetchone()
+    if saved is None:
+        raise StorageError("未找到该人物的快照属性")
+    evidence = source_check(saved["source_id"])
+    if evidence is None:
+        raise StorageError("快照属性缺少受管原著来源")
+    try:
+        context = json.loads(saved["state_json"])
+        candidate = canon_import.Candidate.model_validate(context["canon"])
+        value = AttributeValue.model_validate({key: saved[key] for key in AttributeValue.model_fields})
+    except (ValidationError, ValueError, TypeError, KeyError) as exc:
+        raise StorageError("快照原著证据格式无效") from exc
+    observation = next((row for row in candidate.snapshot.attributes if row.attribute_id == saved["key"]), None)
+    if (observation is None or candidate.character_id != eid or candidate.snapshot.chapter != saved["chapter"]
+            or candidate.source != evidence or saved["snapshot_source"] != evidence.id):
+        raise StorageError("快照字段与原始证据的身份、时点或来源不一致")
+    supplied = observation.model_dump(include=set(AttributeValue.model_fields))
+    supplied.update(attribute_id=reference.attribute_id, source_id=evidence.id)
+    if supplied != value.model_dump():
+        raise StorageError("快照字段数值、状态或证据等级与原始记录不一致")
+
+    grade = value.evidence_level
+    operand = getattr(value, reference.component)
+    if grade == "E":
+        raise StorageError("存在冲突的字段不能参与计算")
+    if operand is None or grade in ("C", "D"):
+        kind = "canon_unresolved"
+        operand = None
+    elif grade == "A" and value.status in ("known", "explicit_zero") and evidence.confirmed_fact:
+        kind = "canon_recorded"
+    elif grade == "B" and value.status == "derived" and value.derivation and evidence.grade in ("A", "B"):
+        kind = "canon_derived"
+    else:
+        raise StorageError("该字段不具备确定性原著输入资格")
+    return operand, {
+        "input_kind": kind, "input_status": value.status, "source_id": evidence.id,
+        "source_type": evidence.source_type, "source_grade": evidence.grade,
+        "verification_status": evidence.verification_status, "evidence_level": grade,
+        "derivation": value.derivation, "snapshot_id": reference.snapshot_id,
+        "chapter": saved["chapter"], "component": reference.component,
+    }
 
 
 def calculate(c, eid, request):
     attributes = {r["id"] for r in c.execute("SELECT id FROM attribute_definitions")}
-    sources = {r["id"]: canon_import.stored_evidence(r) for r in c.execute("SELECT * FROM source_references")}
+    sources = {r["id"]: r for r in c.execute("SELECT * FROM source_references")}
 
     def check_source(source_id):
         if source_id is None:
             return
         if source_id not in sources:
             raise StorageError("计算引用的来源不存在")
-        evidence = sources[source_id]
+        row = sources[source_id]
+        evidence = canon_import.stored_evidence(row)
+        if evidence is None and canon_import.is_managed_source(row):
+            raise StorageError("计算引用的受管来源元数据无效")
         if evidence is not None and (evidence.verification_status != "verified" or evidence.grade == "E"):
             raise StorageError("计算引用的原著来源未核验、存在争议或已否决")
+        return evidence
 
     values = {}
     trace = []
@@ -66,12 +131,24 @@ def calculate(c, eid, request):
     for item in request.base:
         if item.attribute_id not in attributes or item.attribute_id in values:
             raise StorageError("基础属性不存在或重复")
-        check_source(item.source_id)
+        if check_source(item.source_id) is not None:
+            raise StorageError("受管原著基础值必须通过快照字段引用提交")
         if item.value is None:
             uncertainties[item.attribute_id].append(f"基础值缺失（{item.status}）")
         add_step("base", item.attribute_id, item.value, source_id=item.source_id,
                  evidence_level=item.evidence_level, rule_version=None, description="明确提供的基础值",
-                 input_status=item.status)
+                 input_status=item.status, input_kind="manual", derivation=item.derivation)
+
+    historical_keys = set()
+    for reference in request.snapshot_inputs:
+        key = reference.attribute_id
+        if key in values:
+            raise StorageError("基础属性不存在或重复")
+        operand, evidence = snapshot_input(c, eid, reference, check_source)
+        if operand is None:
+            uncertainties[key].append("快照字段没有可用于确定性计算的值")
+        historical_keys.add(key)
+        add_step("base", key, operand, rule_version=None, description="引用原著快照字段", **evidence)
 
     state = character_growth.list_state(c, eid)
     possession_roles = {"equipment": "equipment", "skill": "skill", "perk": "perk"}
@@ -125,8 +202,11 @@ def calculate(c, eid, request):
         if result["levels_without_growth_data"]:
             global_notes.append(f"职业 {item['profession_id']} 有缺少成长记录的等级")
         for effect in result["trace"]:
-            check_source(effect["source_id"])
             key = effect["attribute_id"]
+            if key in historical_keys:
+                continue
+            if check_source(effect["source_id"]) is not None:
+                raise StorageError("受管原著职业增量缺少独立规则字段证据")
             before = values.get(key)
             if before is None:
                 uncertainties[key].append("缺少基础值，职业增量保留在明细")
@@ -145,7 +225,8 @@ def calculate(c, eid, request):
             source = effect.from_attribute_id
             if key not in attributes:
                 raise StorageError("效果引用的属性不存在")
-            check_source(effect.source_id)
+            if check_source(effect.source_id) is not None:
+                raise StorageError("受管原著效果缺少独立规则字段证据")
             if effect.operation == "convert" and source not in attributes:
                 raise StorageError("转换效果需要有效的输入属性")
             linked = instances.get(effect.instance_id) if effect.instance_id else None
@@ -163,7 +244,12 @@ def calculate(c, eid, request):
             add_step(phase, key, after, amount=effect.amount, source_id=effect.source_id,
                      evidence_level=effect.evidence_level, rule_version=effect.rule_version,
                      description=effect.description, instance_id=effect.instance_id,
+                     from_attribute_id=source,
                      effect_ref=linked[1]["effect_ref"] if linked else effect.effect_ref)
+
+    steps_by_attribute = defaultdict(list)
+    for step in trace:
+        steps_by_attribute[step["attribute_id"]].append(step["order"])
 
     return {
         "phases": PHASES,
@@ -171,7 +257,7 @@ def calculate(c, eid, request):
             {"attribute_id": key, "known_subtotal": value,
              "value": value if not uncertainties[key] else None,
              "status": "unknown" if value is None or uncertainties[key] else "derived",
-             "reasons": uncertainties[key]}
+             "reasons": uncertainties[key], "evidence_steps": steps_by_attribute[key]}
             for key, value in values.items()
         ],
         "notes": global_notes,

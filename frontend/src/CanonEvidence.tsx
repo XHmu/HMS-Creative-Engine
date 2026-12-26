@@ -29,3 +29,12 @@ export function EvidenceDetails({source,confirmed}: {source: EvidenceSource; con
     {source.summary&&<p>摘要 {source.summary}</p>}
   </>;
 }
+
+
+const fieldGrades: Record<string,string> = {
+  A:'原著明确记载', B:'数学推导', C:'机制推测', D:'未知或缺少证据', E:'存在冲突',
+};
+
+export function fieldEvidenceLabel(grade?: string|null){
+  return grade ? (fieldGrades[grade] ? grade+' 级 · '+fieldGrades[grade] : grade) : '等级未提供';
+}
