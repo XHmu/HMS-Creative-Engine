@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, profession_routes, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -421,8 +421,67 @@ def put_profession_mechanics(profession_id: str, plan: mechanics.Plan):
         current = mechanics.read(c, profession_id)
         if plan.revision != current.revision:
             fail(f"职业成长配置已更新：当前 V{current.revision}，你的页面为 V{plan.revision}。请重新加载后再保存。", 409)
-        mechanics.replace(c, profession_id, plan)
+        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": current.route_graph}))
         return mechanics.read(c, profession_id)
+
+
+@app.get("/api/professions/{profession_id}/route")
+def get_profession_route(profession_id: str):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        plan = mechanics.read(c, profession_id)
+        graph = plan.route_graph
+        if graph is None:
+            profession = entity(c, profession_id)
+            graph = profession_routes.RouteGraph(
+                system=profession["name"],
+                nodes=[profession_routes.RouteNode(
+                    id=stage.stage_key, name=stage.name, max_level=stage.max_level,
+                    source_type="unknown", x=60+index%5*220, y=80+index//5*125,
+                ) for index, stage in enumerate(plan.stages)],
+                links=[profession_routes.RouteLink(
+                    id=f"link_{index}", source=edge.from_stage, target=edge.to_stage,
+                    kind="progression", condition=f"前置职阶达到 Lv.{edge.required_level}",
+                ) for index, edge in enumerate(plan.transitions)],
+            )
+        return profession_routes.RouteDocument(revision=plan.revision, graph=graph)
+
+
+def check_profession_route_sources(c, graph):
+    for node in graph.nodes:
+        if node.source_id and not one(c, "SELECT id FROM source_references WHERE id=?", (node.source_id,)):
+            fail("路线职阶引用了不存在的来源")
+
+
+@app.post("/api/professions/{profession_id}/route/preview")
+def preview_profession_route(profession_id: str, route: profession_routes.RouteDocument):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        check_profession_route_sources(c, route.graph)
+        return route
+
+
+@app.put("/api/professions/{profession_id}/route")
+def save_profession_route(profession_id: str, route: profession_routes.RouteDocument):
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        require_profession(c, profession_id)
+        if entity(c, profession_id)["source_type"] == "canon":
+            fail("原著职业路线保留为基准，请复制到创作职业后编辑", 409)
+        plan = mechanics.read(c, profession_id)
+        if route.revision != plan.revision:
+            fail("路线版本已更新，请刷新后重新编辑", 409)
+        previous = {node.id: node for node in plan.route_graph.nodes} if plan.route_graph else {}
+        timestamp = now()
+        check_profession_route_sources(c, route.graph)
+        for node in route.graph.nodes:
+            original = previous.get(node.id)
+            node.created_at = original.created_at if original else timestamp
+            unchanged = original and node.model_dump(exclude={"created_at", "updated_at"}) == original.model_dump(
+                exclude={"created_at", "updated_at"})
+            node.updated_at = original.updated_at if unchanged else timestamp
+        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": route.graph}), change_note="保存职业路线")
+        return profession_routes.RouteDocument(revision=plan.revision+1, graph=route.graph)
 
 
 @app.get("/api/professions/{profession_id}/mechanics/history")
@@ -446,6 +505,8 @@ def restore_profession_mechanics(profession_id: str, request: MechanicsRestore):
             fail(f"职业成长配置已更新：当前 V{current.revision}，请重新加载后再恢复。", 409)
         restored = mechanics.historical_plan(c, profession_id, request.revision)
         restored.revision = request.expected_revision
+        if entity(c, profession_id)["source_type"] == "canon":
+            restored.route_graph = current.route_graph
         mechanics.replace(c, profession_id, restored, change_note=f"恢复至成长配置 V{request.revision}")
         return mechanics.read(c, profession_id)
 

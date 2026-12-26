@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Any
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from .storage import StorageError
+from .profession_routes import RouteGraph
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 Level = Annotated[int, Field(strict=True, ge=1, le=10000)]
@@ -124,6 +125,7 @@ class Plan(Model):
     stages: list[Stage]
     transitions: list[Transition] = Field(default_factory=list)
     revision: int = Field(default=0, ge=0)
+    route_graph: RouteGraph | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Progress(Model):
@@ -195,8 +197,13 @@ def read(conn, profession_id):
                ORDER BY from_stage, to_stage""", (profession_id,),
         )
     ]
-    state = conn.execute("SELECT revision FROM profession_mechanics_state WHERE profession_id=?", (profession_id,)).fetchone()
-    return Plan(stages=stages, transitions=transitions, revision=state["revision"] if state else 0)
+    state = conn.execute("""
+        SELECT s.revision, v.plan_json FROM profession_mechanics_state s
+        LEFT JOIN profession_mechanics_versions v ON v.profession_id=s.profession_id AND v.revision=s.revision
+        WHERE s.profession_id=?""", (profession_id,)).fetchone()
+    graph = json.loads(state["plan_json"]).get("route_graph") if state and state["plan_json"] else None
+    return Plan(stages=stages, transitions=transitions, revision=state["revision"] if state else 0,
+                route_graph=graph)
 
 
 def validate_database(conn):
@@ -260,10 +267,10 @@ def replace(conn, profession_id, plan, *, change_note="更新职业成长配置"
         "ON CONFLICT(profession_id) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at",
         (profession_id, next_revision, timestamp),
     )
-    saved = Plan(stages=plan.stages, transitions=plan.transitions, revision=next_revision)
+    saved = plan.model_copy(update={"revision": next_revision})
     conn.execute(
         "INSERT INTO profession_mechanics_versions(profession_id,revision,plan_json,change_note,created_at) VALUES(?,?,?,?,?)",
-        (profession_id, next_revision, saved.model_dump_json(), change_note, timestamp),
+        (profession_id, next_revision, saved.model_dump_json(exclude={"route_graph"} if saved.route_graph is None else None), change_note, timestamp),
     )
 
 

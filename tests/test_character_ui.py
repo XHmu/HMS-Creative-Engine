@@ -110,7 +110,7 @@ def browser_workflow(page):
     assert not errors, errors
 
 
-def main():
+def main(workflow=browser_workflow):
     from playwright.sync_api import sync_playwright
 
     with socket.socket() as sock:
@@ -138,7 +138,7 @@ def main():
                 raise RuntimeError("测试服务未就绪")
             with sync_playwright() as playwright:
                 with playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser:
-                    browser_workflow(browser.new_page())
+                    workflow(browser.new_page())
             print("PASS: character snapshots, comparison, growth timeline and calculation UI")
         finally:
             proc.terminate()
