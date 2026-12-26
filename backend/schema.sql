@@ -98,3 +98,26 @@ CREATE INDEX IF NOT EXISTS ix_attribute_definition_sources_attribute
 ON attribute_definition_sources(attribute_id);
 CREATE INDEX IF NOT EXISTS ix_attribute_definition_sources_source
 ON attribute_definition_sources(source_id);
+CREATE TABLE IF NOT EXISTS character_snapshots (
+    id TEXT PRIMARY KEY NOT NULL,
+    character_id TEXT NOT NULL REFERENCES character_profiles(entity_id),
+    chapter INTEGER NOT NULL CHECK(chapter >= 0),
+    name TEXT NOT NULL,
+    total_level INTEGER, experience INTEGER, race TEXT, template TEXT,
+    energy_level INTEGER, power_rank TEXT, vigor_level INTEGER,
+    free_attribute_points INTEGER, potential_points INTEGER,
+    source_id TEXT REFERENCES source_references(id),
+    evidence TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_character_snapshots_chapter ON character_snapshots(character_id,chapter,id);
+CREATE TABLE IF NOT EXISTS snapshot_attribute_values (
+    snapshot_id TEXT NOT NULL REFERENCES character_snapshots(id),
+    attribute_id TEXT NOT NULL REFERENCES attribute_definitions(id),
+    value REAL, current_value REAL, maximum_value REAL,
+    status TEXT NOT NULL CHECK(status IN ('known','explicit_zero','unknown','not_provided','derived','temporary_unavailable','not_applicable')),
+    unit TEXT,
+    source_id TEXT REFERENCES source_references(id),
+    evidence_level TEXT, derivation TEXT,
+    PRIMARY KEY(snapshot_id,attribute_id)
+);

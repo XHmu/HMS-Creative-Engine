@@ -19,7 +19,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
             db = data / "hms.db"
             with closing(storage.connect(db)) as c, c:
                 c.executescript(main.SCHEMA)
-                c.execute("PRAGMA user_version=6")
+                c.execute("PRAGMA user_version=7")
                 c.execute("INSERT INTO source_references(id,source_type,title,chapter_number) VALUES ('s1','canon','第233章人物卡',233)")
             with patch.multiple(main, DATA=data, DB=db, BACKUPS=data/"backups", DATA_MODE="custom"):
                 with patch.object(main, "connect", lambda path=db: storage.connect(path)):
@@ -59,7 +59,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
             data=Path(directory); db=data/"hms.db"
             with closing(storage.connect(db)) as c, c:
                 c.executescript(main.SCHEMA)
-                c.execute("PRAGMA user_version=6")
+                c.execute("PRAGMA user_version=7")
             with patch.multiple(main,DATA=data,DB=db,BACKUPS=data/"backups",DATA_MODE="custom"):
                 with patch.object(main,"connect",lambda path=db: storage.connect(path)):
                     async with main.app.router.lifespan_context(main.app):
@@ -82,6 +82,8 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
                 c.execute("INSERT INTO attribute_definitions(id,key,name) VALUES ('a','power','力量')")
                 c.execute("INSERT INTO profession_stages VALUES ('p','root','起始',5)")
                 c.execute("INSERT INTO profession_stage_growth VALUES ('p','root',1,'a',2.0,NULL)")
+                c.execute("DROP TABLE snapshot_attribute_values")
+                c.execute("DROP TABLE character_snapshots")
                 c.execute("DROP TABLE attribute_definition_sources")
                 c.execute("DROP TABLE attribute_definition_metadata")
                 c.execute("PRAGMA user_version=5")
@@ -89,7 +91,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(main,"connect",lambda path=db: storage.connect(path)):
                     async with main.app.router.lifespan_context(main.app):
                         with closing(storage.connect(db,readonly=True)) as c:
-                            self.assertEqual(storage.version(c),6)
+                            self.assertEqual(storage.version(c),7)
                             self.assertEqual(c.execute("SELECT name FROM attribute_definitions WHERE id='a'").fetchone()[0],"力量")
                             self.assertEqual(c.execute("SELECT amount FROM profession_stage_growth WHERE attribute_id='a'").fetchone()[0],2.0)
                             self.assertEqual(c.execute("SELECT status FROM attribute_definition_metadata WHERE attribute_id='a'").fetchone()[0],"active")
@@ -100,7 +102,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
             data=Path(directory); db=data/"hms.db"
             with closing(storage.connect(db)) as c, c:
                 c.executescript(main.SCHEMA)
-                c.execute("PRAGMA user_version=6")
+                c.execute("PRAGMA user_version=7")
                 c.execute("INSERT INTO source_references(id,source_type,title) VALUES ('src','canon','测试来源')")
                 c.execute("INSERT INTO attribute_definitions(id,key,name) VALUES ('a','strength','力量')")
                 c.execute("INSERT INTO attribute_definition_metadata(attribute_id,default_policy) VALUES ('a','no_default')")
@@ -109,7 +111,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(main,"connect",lambda path=db: storage.connect(path)):
                     async with main.app.router.lifespan_context(main.app):
                         code, exported=await request("GET","/api/export")
-                        self.assertEqual((code,exported["version"]),(200,5))
+                        self.assertEqual((code,exported["version"]),(200,6))
                         version_tables={
                             2: set(main.TABLES)-set(storage.V4_TABLES)-set(storage.V5_TABLES)-set(storage.V6_TABLES),
                             3: set(main.TABLES)-set(storage.V5_TABLES)-set(storage.V6_TABLES),
@@ -118,11 +120,11 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
                         }
                         for version,tables in version_tables.items():
                             legacy={"format":"hms-foundation","version":version,
-                                    "tables":{k:v for k,v in exported["tables"].items() if k in tables}}
+                                    "tables":{k:v for k,v in exported["tables"].items() if k in tables and k not in storage.V7_TABLES}}
                             code,result=await request("POST","/api/import",legacy,query=b"confirm=true")
                             self.assertEqual(code,200,(version,result))
                             with closing(storage.connect(db,readonly=True)) as c:
-                                self.assertEqual(storage.version(c),6)
+                                self.assertEqual(storage.version(c),7)
                                 self.assertEqual(c.execute("SELECT COUNT(*) FROM attribute_definitions").fetchone()[0],1)
                                 # Older formats legitimately omit the v6 evidence link.
                                 expected=1 if version==5 else 0
@@ -133,7 +135,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
             data=Path(directory); db=data/"hms.db"
             with closing(storage.connect(db)) as c, c:
                 c.executescript(main.SCHEMA)
-                c.execute("PRAGMA user_version=6")
+                c.execute("PRAGMA user_version=7")
                 c.execute("INSERT INTO entities(id,entity_type,name) VALUES ('p','profession','测试职业')")
                 c.execute("INSERT INTO professions(entity_id) VALUES ('p')")
                 main.baseline(c,"p")
@@ -155,7 +157,7 @@ class AttributeDictionaryTests(unittest.IsolatedAsyncioTestCase):
             data=Path(directory); db=data/"hms.db"
             with closing(storage.connect(db)) as c, c:
                 c.executescript(main.SCHEMA)
-                c.execute("PRAGMA user_version=6")
+                c.execute("PRAGMA user_version=7")
                 c.execute("INSERT INTO entities(id,entity_type,name) VALUES ('p','profession','测试职业')")
                 c.execute("INSERT INTO professions(entity_id) VALUES ('p')")
                 main.baseline(c,"p")
