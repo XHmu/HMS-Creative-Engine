@@ -121,3 +121,64 @@ CREATE TABLE IF NOT EXISTS snapshot_attribute_values (
     evidence_level TEXT, derivation TEXT,
     PRIMARY KEY(snapshot_id,attribute_id)
 );
+
+CREATE TABLE IF NOT EXISTS character_professions (
+    id TEXT PRIMARY KEY NOT NULL,
+    character_id TEXT NOT NULL REFERENCES character_profiles(entity_id),
+    profession_id TEXT NOT NULL REFERENCES professions(entity_id),
+    rule_revision INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('main','secondary')),
+    acquired_chapter INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK(active IN (0,1)),
+    sort_order INTEGER NOT NULL,
+    source_id TEXT REFERENCES source_references(id),
+    FOREIGN KEY(profession_id,rule_revision) REFERENCES profession_mechanics_versions(profession_id,revision)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_character_main_profession ON character_professions(character_id) WHERE role='main' AND active=1;
+CREATE TABLE IF NOT EXISTS character_profession_stages (
+    instance_id TEXT NOT NULL REFERENCES character_professions(id),
+    position INTEGER NOT NULL,
+    stage_key TEXT NOT NULL,
+    level INTEGER NOT NULL CHECK(level >= 1),
+    PRIMARY KEY(instance_id,position),
+    UNIQUE(instance_id,stage_key)
+);
+CREATE TABLE IF NOT EXISTS growth_events (
+    id TEXT PRIMARY KEY NOT NULL,
+    character_id TEXT NOT NULL REFERENCES character_profiles(entity_id),
+    revision INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    chapter INTEGER NOT NULL CHECK(chapter >= 0),
+    source_id TEXT REFERENCES source_references(id),
+    evidence TEXT,
+    before_json TEXT NOT NULL,
+    after_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(character_id,revision)
+);
+CREATE TABLE IF NOT EXISTS character_skill_instances (
+    id TEXT PRIMARY KEY NOT NULL,
+    character_id TEXT NOT NULL REFERENCES character_profiles(entity_id),
+    definition_id TEXT NOT NULL REFERENCES skills(entity_id),
+    kind TEXT NOT NULL CHECK(kind IN ('skill','perk')),
+    level INTEGER CHECK(level >= 1),
+    acquired_chapter INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK(active IN (0,1)),
+    effect_ref TEXT,
+    source_id TEXT REFERENCES source_references(id)
+);
+CREATE TABLE IF NOT EXISTS character_equipment_instances (
+    id TEXT PRIMARY KEY NOT NULL,
+    character_id TEXT NOT NULL REFERENCES character_profiles(entity_id),
+    definition_id TEXT NOT NULL REFERENCES equipment(entity_id),
+    level INTEGER CHECK(level >= 1),
+    acquired_chapter INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK(active IN (0,1)),
+    effect_ref TEXT,
+    source_id TEXT REFERENCES source_references(id)
+);
+CREATE TABLE IF NOT EXISTS character_snapshot_context (
+    snapshot_id TEXT PRIMARY KEY NOT NULL REFERENCES character_snapshots(id),
+    growth_revision INTEGER NOT NULL,
+    state_json TEXT NOT NULL
+);

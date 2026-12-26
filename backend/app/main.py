@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import character_snapshots, mechanics, storage
+from backend.app.services import character_calculation, character_growth, character_snapshots, mechanics, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -27,7 +27,7 @@ BACKUPS = DATA / "backups"
 LOCK = threading.RLock()
 SCHEMA = (PROJECT_ROOT / "backend/schema.sql").read_text(encoding="utf-8")
 TYPES = {"character":"character_profiles","profession":"professions","skill":"skills","equipment":"equipment"}
-TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES) + list(storage.V5_TABLES) + list(storage.V6_TABLES) + list(storage.V7_TABLES)
+TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES) + list(storage.V5_TABLES) + list(storage.V6_TABLES) + list(storage.V7_TABLES) + list(storage.V8_TABLES)
 SOURCE_TYPES = {"canon","derived","fanmade","modified"}
 STATUS = {"verified","inferred","proposed","disputed","deprecated"}
 FIELDS = {
@@ -468,6 +468,14 @@ def create_source(p:Source):
         if not p.title.strip(): fail("来源名称不能为空")
         d=p.model_dump();d["id"]=d["id"] or uid("source");d["created_at"]=now()
         insert(c,"source_references",d);return d
+@app.get("/api/professions/{profession_id}/mechanics/history/{revision}")
+def get_historical_mechanics_plan(profession_id: str, revision: int):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        plan = mechanics.historical_plan(c, profession_id, revision)
+        return plan.model_copy(update={"revision": revision})
+
+
 def require_character(c, eid):
     if entity(c, eid)["entity_type"] != "character":
         fail("资料不是人物", 404)
@@ -493,7 +501,9 @@ def get_character_snapshot(eid: str, snapshot_id: str):
         saved = one(c, "SELECT * FROM character_snapshots WHERE character_id = ? AND id = ?", (eid, snapshot_id))
         if saved is None:
             fail("快照不存在", 404)
-        return {**saved, "attributes": snapshot_values(c, snapshot_id)}
+        context = one(c, "SELECT * FROM character_snapshot_context WHERE snapshot_id = ?", (snapshot_id,))
+        return {**saved, "attributes": snapshot_values(c, snapshot_id),
+                "growth_context": json.loads(context["state_json"]) if context else None}
 
 
 @app.post("/api/characters/{eid}/snapshots", status_code=201)
@@ -508,12 +518,47 @@ def create_character_snapshot(eid: str, request: character_snapshots.CreateSnaps
         insert(c, "character_snapshots", dict(fields, id=snapshot_id, character_id=eid, created_at=now()))
         for value in request.attributes:
             insert(c, "snapshot_attribute_values", dict(value.model_dump(), snapshot_id=snapshot_id))
-        return {**fields, "id": snapshot_id, "character_id": eid, "attributes": snapshot_values(c, snapshot_id)}
+        state = character_growth.list_state(c, eid)
+        # Current instances describe the moment of capture, not a reconstruction of the supplied chapter.
+        context = {name: state[name] for name in ("professions", "skills", "equipment")}
+        insert(c, "character_snapshot_context", {
+            "snapshot_id": snapshot_id, "growth_revision": state["revision"],
+            "state_json": json.dumps(context, ensure_ascii=False, allow_nan=False),
+        })
+        return {**fields, "id": snapshot_id, "character_id": eid,
+                "attributes": snapshot_values(c, snapshot_id), "growth_context": context}
+
+
+@app.get("/api/characters/{eid}/growth")
+def get_character_growth(eid: str):
+    with transaction() as c:
+        require_character(c, eid)
+        return dict(character_growth.list_state(c, eid), epoch=REVISION_EPOCH)
+
+
+@app.post("/api/characters/{eid}/growth", status_code=201)
+def append_character_growth(eid: str, command: character_growth.Command):
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        require_character(c, eid)
+        if entity(c, eid)["status"] != "active":
+            fail("已归档人物不能记录成长", 409)
+        if command.expected_epoch != REVISION_EPOCH or command.expected_growth_revision != character_growth.revision(c, eid):
+            fail("人物成长已变更，请刷新", 409)
+        character_growth.apply(c, eid, command, now())
+        return dict(character_growth.list_state(c, eid), epoch=REVISION_EPOCH)
+
+
+@app.post("/api/characters/{eid}/calculate")
+def calculate_character(eid: str, request: character_calculation.Calculation):
+    with transaction() as c:
+        require_character(c, eid)
+        return character_calculation.calculate(c, eid, request)
 
 
 @app.get("/api/export")
 def export():
-    with transaction() as c: return {"format":"hms-foundation","version":6,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
+    with transaction() as c: return {"format":"hms-foundation","version":7,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
 ENTRY_FIELDS = ("entity_type","name","description","source_type","canon_status","detail","aliases","sources","provenance","relations")
 def require_version(current,expected,revision):
     if expected is None or revision is None: fail("缺少当前资料版本，请刷新后重试",409)
@@ -589,6 +634,7 @@ def check(c):
     storage.structural_check(c)
     mechanics.validate_database(c)
     character_snapshots.validate_database(c)
+    character_growth.validate_database(c)
     entries={r["id"]:r for r in rows(c,"SELECT * FROM entities")}
     for r in rows(c,"SELECT * FROM source_references"):
         if not isinstance(r["id"],str) or not r["id"].strip() or r["source_type"] not in SOURCE_TYPES or not isinstance(r["title"],str) or not r["title"].strip(): fail("来源档案无效")
@@ -665,11 +711,15 @@ def import_data(payload:dict,confirm:bool=False):
     global REVISION_EPOCH
     if not confirm: fail("需要确认整库替换")
     exchange_version = payload.get("version")
-    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3, 4, 5, 6):
+    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3, 4, 5, 6, 7):
         fail("不支持的导出文件格式")
     tables = payload.get("tables")
     if not isinstance(tables, dict):
         fail("缺少导入表")
+    if exchange_version <= 6:
+        if set(tables) & set(storage.V8_TABLES):
+            fail("旧版交换格式不能包含人物成长表")
+        tables = {**tables, **dict.fromkeys(storage.V8_TABLES, [])}
     if exchange_version <= 5:
         if set(tables) & set(storage.V7_TABLES):
             fail("旧版交换格式不能包含人物快照表")

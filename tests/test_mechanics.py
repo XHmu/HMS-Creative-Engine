@@ -119,7 +119,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 
-    async def test_schema_v4_migrates_to_v7_with_empty_mechanics_history(self):
+    async def test_schema_v4_migrates_to_v8_with_empty_mechanics_history(self):
         with tempfile.TemporaryDirectory() as directory:
             data=Path(directory); db=data/"hms.db"
             with closing(storage.connect(db)) as c, c:
@@ -127,6 +127,8 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 c.execute("INSERT INTO entities(id,entity_type,name) VALUES ('p','profession','旧职业')")
                 c.execute("INSERT INTO professions(entity_id) VALUES ('p')")
                 c.execute("INSERT INTO profession_stages VALUES ('p','root','起始职阶',5)")
+                for table in reversed(storage.V8_TABLES):
+                    c.execute(f"DROP TABLE {table}")
                 c.execute("DROP TABLE snapshot_attribute_values")
                 c.execute("DROP TABLE character_snapshots")
                 c.execute("DROP TABLE profession_mechanics_versions")
@@ -138,7 +140,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(main, "connect", lambda path=db: storage.connect(path)):
                     async with main.lifespan(main.app):
                         with closing(storage.connect(db, readonly=True)) as c:
-                            self.assertEqual(storage.version(c),7)
+                            self.assertEqual(storage.version(c),8)
                             self.assertEqual(c.execute("SELECT COUNT(*) FROM profession_stages").fetchone()[0],1)
                             self.assertEqual(c.execute("SELECT COUNT(*) FROM profession_mechanics_versions").fetchone()[0],0)
 
@@ -157,7 +159,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
 
     async def verify_mechanics(self):
         path = "/api/professions/p/mechanics"
-        self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 7)
+        self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 8)
         self.assertEqual(await request("GET", path), (200, {"stages": [], "transitions": [], "revision": 0}))
         code, attribute = await request("POST", "/api/mechanics/attributes", {
             "name": "测试属性", "key": "test_power",
@@ -211,7 +213,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await request("GET", path))[1]["revision"], 2)
 
         code, exported = await request("GET", "/api/export")
-        self.assertEqual((code, exported["version"]), (200, 6))
+        self.assertEqual((code, exported["version"]), (200, 7))
         code, result = await request("POST", "/api/import", exported, b"confirm=true")
         self.assertEqual(code, 200, result)
         self.assertEqual((await request("GET", path))[1]["revision"], 2)

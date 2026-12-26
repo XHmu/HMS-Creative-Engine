@@ -22,7 +22,7 @@ class CharacterSnapshotTests(unittest.IsolatedAsyncioTestCase):
             with patch.multiple(main, DATA=data, DB=db, BACKUPS=data/"backups",
                                 DATA_MODE="custom", connect=lambda path=db: storage.connect(path)):
                 async with main.app.router.lifespan_context(main.app):
-                    self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 7)
+                    self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 8)
                     with closing(storage.connect(db)) as c, c:
                         c.execute("INSERT INTO attribute_definitions(id,key,name) VALUES ('str','strength','力量')")
                         c.execute("INSERT INTO attribute_definitions(id,key,name) VALUES ('luck','luck','幸运')")
