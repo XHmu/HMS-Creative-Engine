@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import character_calculation, character_growth, character_snapshots, mechanics, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -525,6 +525,64 @@ def persist_character_snapshot(c, eid, request, captured_context=None):
     })
     return {**fields, "id": snapshot_id, "character_id": eid,
             "attributes": snapshot_values(c, snapshot_id), "growth_context": context}
+
+
+@app.post("/api/canon/import")
+def import_canon(batch: canon_import.Batch, commit: bool = False):
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE" if commit else "BEGIN")
+        report, candidates = canon_import.plan(c, batch)
+        report["committed"] = False
+        if not commit or report["counts"]["conflict"] or report["counts"]["invalid"]:
+            return report
+        for item in candidates:
+            persist_canon_candidate(c, item)
+        check(c)
+        report["committed"] = True
+        return report
+
+
+def persist_canon_candidate(c, item):
+    source = canon_import.source_fields(item.source)
+    if not one(c, "SELECT id FROM source_references WHERE id=?", (source["id"],)):
+        insert(c, "source_references", {**source, "created_at": now()})
+    identities = [(item.character_id, item.original_name, "character")]
+    identities.extend((job.id, job.original_name, "profession") for job in item.professions)
+    for eid, name, kind in identities:
+        if one(c, "SELECT id FROM entities WHERE id=?", (eid,)):
+            continue
+        entry = Entry(entity_type=kind, name=name, source_type="canon",
+                      sources=[SourceLink(source_id=item.source.id,
+                                          evidence_type="explicit" if item.source.grade == "A" else "supplement")])
+        insert(c, "entities", {"id": eid, "name": name, "entity_type": kind,
+                               "source_type": "canon", "created_at": now(), "updated_at": now()})
+        apply(c, eid, entry)
+        record(c, eid, "原著候选资料导入")
+
+    values = []
+    for observation in item.snapshot.attributes:
+        key = observation.attribute_id
+        attribute = one(c, "SELECT id FROM attribute_definitions WHERE key=?", (key,))
+        if attribute is None:
+            aid = uid("attribute")
+            insert(c, "attribute_definitions", {"id": aid, "key": key,
+                   "name": observation.original_name, "category": observation.kind, "default_value": None})
+            insert(c, "attribute_definition_metadata", {"attribute_id": aid,
+                   "original_labels_json": json.dumps([observation.original_name], ensure_ascii=False),
+                   "is_resource": int(observation.kind == "resource"),
+                   "has_current_max": int(observation.kind == "resource")})
+            attribute = {"id": aid}
+        values.append(character_snapshots.AttributeValue.model_validate({
+            **observation.model_dump(exclude={"original_name", "kind"}),
+            "attribute_id": attribute["id"], "source_id": item.source.id,
+        }))
+    snapshot = character_snapshots.Snapshot.model_validate({
+        **item.snapshot.model_dump(exclude={"attributes"}),
+        "source_id": item.source.id, "evidence": item.source.grade, "attributes": values,
+    })
+    context = {"professions": [], "skills": [], "equipment": [], "canon": item.model_dump(mode="json")}
+    persist_character_snapshot(c, item.character_id, snapshot,
+                               {"growth_revision": 0, "state_json": json.dumps(context, ensure_ascii=False)})
 
 
 @app.post("/api/characters/{eid}/snapshots", status_code=201)

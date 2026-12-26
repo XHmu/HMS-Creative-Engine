@@ -61,6 +61,17 @@ def browser_workflow(page):
         page.get_by_role("button", name="预览属性计算").click()
     assert capture.value.post_data_json["confirmed_secondary_ids"] == []
     page.get_by_text("暂无可计算属性", exact=False).wait_for()
+    page.get_by_role("button", name="原著资料导入").click()
+    page.get_by_label("候选 JSON").set_input_files(ROOT / "docs/canon/han-xiao-233.json")
+    page.get_by_role("button", name="预览导入").click()
+    page.get_by_text("预览结果 · 新增 1", exact=False).wait_for()
+    page.get_by_text("作品卡 · 主角人物卡", exact=False).wait_for()
+    page.get_by_text("力量 83 · A 级", exact=True).wait_for()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="确认写入").click()
+    page.get_by_text("已提交 · 新增 1", exact=False).wait_for()
+    page.get_by_role("button", name="预览导入").click()
+    page.get_by_text("重复 1", exact=False).wait_for()
     assert not errors, errors
 
 
@@ -86,7 +97,7 @@ def main():
                     continue
                 assert health["data_mode"] == "custom"
                 assert Path(health["data_dir"]).resolve() == Path(temp).resolve()
-                assert health["version"] == "0.4.1"
+                assert health["version"] == "0.5.0-dev"
                 break
             else:
                 raise RuntimeError("测试服务未就绪")

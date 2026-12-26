@@ -109,7 +109,7 @@ class SharedDataTests(unittest.TestCase):
         initialize_shared(self.install,source=self.source)
         run(self.install,boot+"""with TestClient(app) as c:
  h=c.get('/api/health').json()
- assert h['version']=='0.4.1' and h['schema_version']==8 and h['data_mode']=='shared',h
+ assert h['version']=='0.5.0-dev' and h['schema_version']==8 and h['data_mode']=='shared',h
  assert c.get('/api/entities/legacy').status_code==200
  assert c.post('/api/entities',json={'id':'persisted','entity_type':'character','name':'persisted'}).status_code==200
  assert c.post('/api/backups').status_code==200

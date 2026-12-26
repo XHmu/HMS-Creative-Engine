@@ -1,0 +1,147 @@
+{
+  "records": [
+    {
+      "data_id": "han_xiao_work_card_233",
+      "character_id": "canon_han_xiao",
+      "original_name": "韩萧",
+      "source": {
+        "id": "qidian_work_card_233",
+        "kind": "work_card",
+        "title": "主角人物卡（截止233章）",
+        "chapter": 233,
+        "location": "起点作品相关 · 截止233章作品卡",
+        "summary": "候选数据据本阶段任务提供的作品卡转录。待与来源原页复核。",
+        "grade": "A"
+      },
+      "snapshot": {
+        "chapter": 233,
+        "name": "截止233章作品卡",
+        "total_level": 60,
+        "experience": 198000000,
+        "energy_level": 2140,
+        "power_rank": "C级超能者",
+        "vigor_level": 7,
+        "free_attribute_points": 0,
+        "potential_points": 56,
+        "attributes": [
+          {
+            "attribute_id": "strength",
+            "original_name": "力量",
+            "status": "known",
+            "value": 83,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "agility",
+            "original_name": "敏捷",
+            "status": "known",
+            "value": 134,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "endurance",
+            "original_name": "耐力",
+            "status": "known",
+            "value": 109,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "intellect",
+            "original_name": "智力",
+            "status": "known",
+            "value": 272,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "mystery",
+            "original_name": "神秘",
+            "status": "known",
+            "value": 11,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "charm",
+            "original_name": "魅力",
+            "status": "known",
+            "value": 6,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "luck",
+            "original_name": "幸运",
+            "status": "known",
+            "value": 1,
+            "evidence_level": "A"
+          },
+          {
+            "attribute_id": "health",
+            "original_name": "生命",
+            "status": "known",
+            "current_value": 4306,
+            "maximum_value": 4306,
+            "evidence_level": "A",
+            "kind": "resource"
+          },
+          {
+            "attribute_id": "stamina",
+            "original_name": "体力",
+            "status": "known",
+            "current_value": 4245,
+            "maximum_value": 4245,
+            "evidence_level": "A",
+            "kind": "resource"
+          },
+          {
+            "attribute_id": "vigor",
+            "original_name": "气力",
+            "status": "known",
+            "current_value": 1900,
+            "maximum_value": 1900,
+            "evidence_level": "A",
+            "kind": "resource"
+          }
+        ]
+      },
+      "professions": [
+        {
+          "id": "mechanic_beginner",
+          "original_name": "机械入门者",
+          "role": "main",
+          "level": 10
+        },
+        {
+          "id": "mechanic_apprentice",
+          "original_name": "机械师学徒",
+          "role": "main",
+          "level": 10
+        },
+        {
+          "id": "mechanic_trainee",
+          "original_name": "见习机械师",
+          "role": "main",
+          "level": 15
+        },
+        {
+          "id": "magnetic_ring_mechanic",
+          "original_name": "磁环机械师",
+          "role": "main",
+          "level": 5
+        },
+        {
+          "id": "agent",
+          "original_name": "特工",
+          "role": "secondary",
+          "level": 10
+        },
+        {
+          "id": "night_stalker",
+          "original_name": "黑夜潜行者",
+          "role": "secondary",
+          "level": 10
+        }
+      ],
+      "vigor_trait": "磁",
+      "equipment_note": "作品卡装备栏待补完，未导入装备。"
+    }
+  ]
+}

@@ -97,7 +97,16 @@ export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs
   {saved&&<>
    <div className="twocol">{Object.entries(snapshotFields).map(([k,n])=><div key={k}>{n} {saved[k]??'未提供'}</div>)}</div>
    <p>来源 {sourceLabel(sources,saved.source_id)}　{saved.evidence}</p>
-   {saved.growth_context&&<details><summary>记录时的职业、技能与装备</summary>
+   {saved.growth_context?.canon && <details open><summary>原著时点证据</summary>
+    <p>{saved.growth_context.canon.source.kind==='work_card'?'作品卡截止时点':'章节正文'} · {saved.growth_context.canon.source.title}</p>
+    <p>{saved.growth_context.canon.source.summary}</p>
+    {saved.growth_context.canon.professions.map((job:Row)=><p key={job.id}>
+     {job.role==='main'?'主职业':'副职业'} · {job.original_name} Lv.{job.level}
+    </p>)}
+    {saved.growth_context.canon.vigor_trait&&<p>气力属性 {saved.growth_context.canon.vigor_trait}</p>}
+    {saved.growth_context.canon.equipment_note&&<p>{saved.growth_context.canon.equipment_note}</p>}
+   </details>}
+   {saved.growth_context&&!saved.growth_context.canon&&<details><summary>记录时的职业、技能与装备</summary>
     <p>此处显示保存快照时的实例状态。章节号用于标注面板记录。</p>
     {Object.entries(saved.growth_context).map(([group,entries])=><div key={group}>
      <h3>{({professions:'职业',skills:'技能与专长',equipment:'装备'} as Record<string,string>)[group]}</h3>

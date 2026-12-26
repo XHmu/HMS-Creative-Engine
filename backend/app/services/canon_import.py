@@ -1,0 +1,195 @@
+"""Validated, append-only canon snapshot import planning for Schema 8."""
+import json
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints, ValidationError, model_validator
+
+from .character_snapshots import AttributeValue, Snapshot, Title
+from .mechanics import Key, Level, Model
+
+Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{2,64}$")]
+Grade = Literal["A", "B", "C", "D", "E"]
+Chapter = Annotated[int, Field(strict=True, ge=1, le=2**63-1)]
+
+
+class Evidence(Model):
+    id: Identifier
+    kind: Literal["work_card", "chapter_text"]
+    title: Title
+    chapter: Chapter
+    location: Title
+    summary: Title
+    grade: Grade
+
+
+class ObservedProfession(Model):
+    id: Identifier
+    original_name: Title
+    role: Literal["main", "secondary"]
+    level: Level
+
+
+class Observation(AttributeValue):
+    attribute_id: Key  # Stable attribute dictionary key in the import format.
+    original_name: Title
+    evidence_level: Grade
+    kind: Literal["base", "resource"] = "base"
+    source_id: None = None
+
+    @model_validator(mode="after")
+    def validate_grade(self):
+        if self.status == "derived" and self.evidence_level != "B":
+            raise ValueError("推导值须标记为 B 级")
+        if self.evidence_level in ("B", "C", "D", "E") and self.status in ("known", "explicit_zero"):
+            raise ValueError("非 A 级证据不能作为原著明确数值")
+        if self.status == "known":
+            numbers = (self.value, self.current_value, self.maximum_value)
+            if all(value in (None, 0) for value in numbers):
+                raise ValueError("明确为零的属性须标记 explicit_zero")
+        return self
+
+
+class Panel(Snapshot):
+    chapter: Chapter
+    source_id: None = None
+    evidence: None = None
+    attributes: list[Observation] = Field(min_length=1, max_length=100)
+
+
+class Candidate(Model):
+    data_id: Identifier
+    character_id: Identifier
+    original_name: Title
+    source: Evidence
+    snapshot: Panel
+    professions: list[ObservedProfession] = Field(default_factory=list, max_length=50)
+    vigor_trait: Title | None = None
+    equipment_note: Title | None = None
+
+    @model_validator(mode="after")
+    def validate_links(self):
+        if self.snapshot.chapter != self.source.chapter:
+            raise ValueError("快照章节必须与来源时点一致")
+        if self.source.grade != "A":
+            fields = self.snapshot.model_dump(exclude={"name", "chapter", "attributes"})
+            if self.professions or self.vigor_trait or any(value is not None for value in fields.values()):
+                raise ValueError("非 A 级来源不能写入无独立证据等级的面板字段")
+            if any(row.evidence_level == "A" for row in self.snapshot.attributes):
+                raise ValueError("属性证据等级不能高于来源声明")
+        for keys in ([row.attribute_id for row in self.snapshot.attributes],
+                     [row.id for row in self.professions]):
+            if len(set(keys)) != len(keys):
+                raise ValueError("快照内属性或职业标识重复")
+        if self.character_id in {row.id for row in self.professions}:
+            raise ValueError("人物与职业标识重叠")
+        return self
+
+
+class Batch(Model):
+    records: list[dict] = Field(min_length=1, max_length=100)
+
+
+def source_fields(source):
+    return {
+        "id": source.id, "source_type": "canon", "title": source.title,
+        "chapter_number": source.chapter, "location": source.location, "quote": source.summary,
+        "notes": json.dumps({"kind": source.kind, "grade": source.grade}, ensure_ascii=False),
+    }
+
+
+def same_evidence(previous, incoming):
+    return {key: value for key, value in previous.items() if key != "data_id"} == {
+        key: value for key, value in incoming.items() if key != "data_id"
+    }
+
+
+def plan(conn, batch):
+    """Return a read-only report and the records eligible for append."""
+    report = {"counts": dict.fromkeys(("new", "updated", "duplicate", "conflict", "invalid"), 0),
+              "records": []}
+    ready = []
+    by_point = {}
+    by_id = {}
+    identities = {}
+    sources = {}
+    attribute_kinds = {}
+
+    def add(status, **details):
+        report["counts"][status] += 1
+        report["records"].append({"status": status, **details})
+
+    for index, raw in enumerate(batch.records, 1):
+        try:
+            item = Candidate.model_validate(raw)
+        except ValidationError as exc:
+            add("invalid", index=index, errors=exc.errors(include_context=False, include_input=False, include_url=False))
+            continue
+        incoming = item.model_dump(mode="json")
+        point = (item.character_id, item.snapshot.chapter)
+        saved = conn.execute("""
+            SELECT s.id, c.state_json FROM character_snapshots s
+            LEFT JOIN character_snapshot_context c ON c.snapshot_id=s.id
+            WHERE s.character_id=? AND s.chapter=?""", point).fetchall()
+        prior = []
+        for row in saved:
+            context = json.loads(row["state_json"] or "null")
+            canon = context.get("canon") if isinstance(context, dict) else None
+            if canon:
+                prior.append(canon)
+            else:
+                prior.append({
+                    "snapshot": dict(conn.execute("SELECT * FROM character_snapshots WHERE id=?", (row["id"],)).fetchone()),
+                    "attributes": [dict(value) for value in conn.execute(
+                        "SELECT * FROM snapshot_attribute_values WHERE snapshot_id=?", (row["id"],))],
+                    "source": dict(source) if (source := conn.execute(
+                        "SELECT r.* FROM source_references r JOIN character_snapshots s ON s.source_id=r.id WHERE s.id=?",
+                        (row["id"],)).fetchone()) else None,
+                })
+        if point in by_point:
+            prior.append(by_point[point])
+        reused = conn.execute("""
+            SELECT json_extract(state_json, '$.canon') FROM character_snapshot_context
+            WHERE json_valid(state_json) AND json_extract(state_json, '$.canon.data_id')=?""",
+            (item.data_id,)).fetchall()
+        prior.extend(json.loads(row[0]) for row in reused)
+        if item.data_id in by_id:
+            prior.append(by_id[item.data_id])
+
+        errors = []
+        for eid, name, kind in [(item.character_id, item.original_name, "character"),
+                                *((row.id, row.original_name, "profession") for row in item.professions)]:
+            existing = conn.execute("SELECT name, entity_type, status FROM entities WHERE id=?", (eid,)).fetchone()
+            if ((existing and tuple(existing) != (name, kind, "active"))
+                    or (eid in identities and identities[eid] != (name, kind))):
+                errors.append(f"实体标识或原文名冲突：{eid}")
+        source = source_fields(item.source)
+        existing_source = conn.execute("SELECT * FROM source_references WHERE id=?", (item.source.id,)).fetchone()
+        if ((existing_source and any(existing_source[k] != v for k, v in source.items()))
+                or (item.source.id in sources and sources[item.source.id] != source)):
+            errors.append(f"来源标识冲突：{item.source.id}")
+        if any(row.evidence_level == "E" for row in item.snapshot.attributes) or item.source.grade == "E":
+            errors.append("证据含未裁决冲突")
+        for row in item.snapshot.attributes:
+            existing = conn.execute("SELECT category, data_type FROM attribute_definitions WHERE key=?",
+                                    (row.attribute_id,)).fetchone()
+            if ((existing and (existing["data_type"] not in ("integer", "number", "decimal")
+                               or (existing["category"] == "resource") != (row.kind == "resource")))
+                    or (row.attribute_id in attribute_kinds and attribute_kinds[row.attribute_id] != row.kind)):
+                errors.append(f"属性字典类型不符：{row.attribute_id}")
+        if errors or any(not same_evidence(previous, incoming) for previous in prior):
+            add("conflict", index=index, incoming=incoming, existing=prior, errors=errors)
+        elif prior:
+            add("duplicate", index=index, incoming=incoming)
+            by_id[item.data_id] = incoming
+        else:
+            add("new", index=index, incoming=incoming,
+                relationships={"character": item.character_id, "source": item.source.id,
+                               "professions": [row.id for row in item.professions],
+                               "attributes": [row.attribute_id for row in item.snapshot.attributes]})
+            by_point[point] = by_id[item.data_id] = incoming
+            identities[item.character_id] = (item.original_name, "character")
+            identities.update({row.id: (row.original_name, "profession") for row in item.professions})
+            sources[item.source.id] = source
+            attribute_kinds.update({row.attribute_id: row.kind for row in item.snapshot.attributes})
+            ready.append(item)
+    return report, ready
