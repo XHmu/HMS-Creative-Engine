@@ -6,12 +6,14 @@
       "original_name": "韩萧",
       "source": {
         "id": "qidian_work_card_233",
-        "kind": "work_card",
         "title": "主角人物卡（截止233章）",
         "chapter": 233,
-        "location": "起点作品相关 · 截止233章作品卡",
         "summary": "候选数据据本阶段任务提供的作品卡转录。待与来源原页复核。",
-        "grade": "A"
+        "grade": "A",
+        "source_type": "author_character_card",
+        "source_locator": "起点作品相关 · 截止233章作品卡",
+        "verification_status": "transcribed",
+        "quote": null
       },
       "snapshot": {
         "chapter": 233,
@@ -80,7 +82,8 @@
             "current_value": 4306,
             "maximum_value": 4306,
             "evidence_level": "A",
-            "kind": "resource"
+            "kind": "resource",
+            "formula_status": "unverified"
           },
           {
             "attribute_id": "stamina",
@@ -89,7 +92,8 @@
             "current_value": 4245,
             "maximum_value": 4245,
             "evidence_level": "A",
-            "kind": "resource"
+            "kind": "resource",
+            "formula_status": "unverified"
           },
           {
             "attribute_id": "vigor",

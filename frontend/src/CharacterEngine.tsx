@@ -1,3 +1,4 @@
+import {EvidenceDetails} from './CanonEvidence'
 import {useEffect,useState} from 'react'
 
 export type Row = Record<string,any>
@@ -98,8 +99,9 @@ export function SnapshotPanel({entry,api,attrs,sources}:{entry:Row,api:Api,attrs
    <div className="twocol">{Object.entries(snapshotFields).map(([k,n])=><div key={k}>{n} {saved[k]??'未提供'}</div>)}</div>
    <p>来源 {sourceLabel(sources,saved.source_id)}　{saved.evidence}</p>
    {saved.growth_context?.canon && <details open><summary>原著时点证据</summary>
-    <p>{saved.growth_context.canon.source.kind==='work_card'?'作品卡截止时点':'章节正文'} · {saved.growth_context.canon.source.title}</p>
-    <p>{saved.growth_context.canon.source.summary}</p>
+    <EvidenceDetails source={saved.growth_context.canon.source} confirmed={saved.growth_context.canon.confirmed_fact}/>
+    {saved.growth_context.canon.snapshot.attributes.filter((row:Row)=>row.formula_status==='unverified')
+      .map((row:Row)=><p key={row.attribute_id}>{row.original_name}公式待核实 · 保留原始记录</p>)}
     {saved.growth_context.canon.professions.map((job:Row)=><p key={job.id}>
      {job.role==='main'?'主职业':'副职业'} · {job.original_name} Lv.{job.level}
     </p>)}

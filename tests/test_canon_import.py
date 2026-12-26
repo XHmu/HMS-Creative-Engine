@@ -1,4 +1,5 @@
 """Canon candidate acceptance on disposable application databases."""
+from contextlib import closing
 from copy import deepcopy
 import csv
 import json
@@ -20,7 +21,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "docs/canon"
 class CanonImportTests(unittest.TestCase):
     def setUp(self):
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        db = data / "hms.db"
+        db = self.db = data / "hms.db"
         self.enterContext(patch.multiple(main, DATA=data, DB=db, BACKUPS=data / "backups",
                                          DATA_MODE="custom", connect=lambda path=db: storage.connect(path)))
         self.client = self.enterContext(TestClient(main.app))
@@ -52,7 +53,13 @@ class CanonImportTests(unittest.TestCase):
             row = observed[values[label][0]]
             self.assertEqual((row["current_value"],row["maximum_value"],row["status"]), (value,value,"known"))
         context = snapshot["growth_context"]
-        self.assertEqual(context["canon"]["source"]["kind"], "work_card")
+        self.assertEqual(context["canon"]["source"]["source_type"], "author_character_card")
+        self.assertEqual(context["canon"]["source"]["verification_status"], "transcribed")
+        self.assertFalse(context["canon"]["confirmed_fact"])
+        attributes = {row["attribute_id"]: row for row in context["canon"]["snapshot"]["attributes"]}
+        self.assertEqual(attributes["stamina"]["formula_status"], "unverified")
+        self.assertEqual(attributes["health"]["formula_status"], "unverified")
+        self.assertIn("待补完", context["canon"]["equipment_note"])
         self.assertEqual(sum(job["level"] for job in context["canon"]["professions"]), 60)
         self.assertFalse(context["equipment"])
         live = self.client.get("/api/characters/canon_han_xiao/growth").json()
@@ -63,6 +70,101 @@ class CanonImportTests(unittest.TestCase):
         self.assertEqual(self.submit(duplicate, commit=True)["counts"]["duplicate"], 1)
         self.assertEqual(len(self.client.get(path).json()), 1)
         self.assertEqual(self.client.get(f"{path}/{sid}").json(), snapshot)
+
+    def test_evidence_grade_and_verification_are_independent(self):
+        source = self.batch["records"][0]["source"]
+        for status in ("unverified", "transcribed", "verified", "disputed", "rejected"):
+            with self.subTest(status=status):
+                source["verification_status"] = status
+                item = self.submit()["records"][0]
+                self.assertEqual(item["incoming"]["source"]["grade"], "A")
+                self.assertEqual(item["incoming"]["source"]["verification_status"], status)
+                self.assertEqual(item["incoming"]["confirmed_fact"], status == "verified")
+                if status in ("disputed", "rejected"):
+                    self.assertEqual(item["status"], "conflict" if status == "disputed" else "invalid")
+                    self.assertFalse(self.submit(commit=True)["committed"])
+        self.assertEqual(self.client.get("/api/entities").json(), [])
+        source["verification_status"] = "unverified"
+        self.assertTrue(self.submit(commit=True)["committed"])
+
+    def test_source_fields_and_missing_chapter_remain_distinct(self):
+        source = self.batch["records"][0]["source"]
+        source.pop("chapter")
+        source["source_type"] = "novel_text"
+        source["quote"] = ""
+        self.assertTrue(self.submit(commit=True)["committed"])
+        stored = self.client.get("/api/sources").json()[0]
+        self.assertEqual(stored["canon_evidence"]["source_type"], "novel_text")
+        self.assertEqual(stored["canon_evidence"]["summary"], source["summary"])
+        self.assertIsNone(stored["chapter_number"])
+        self.assertIsNone(stored["quote"])
+        raw = self.client.get("/api/export").json()
+        self.assertEqual(raw["version"], 7)
+        raw_source = raw["tables"]["source_references"][0]
+        self.assertIsNone(raw_source["quote"])
+        self.assertNotIn("canon_evidence", raw_source)
+        response = self.client.post("/api/import?confirm=true", json=raw)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.submit()["counts"]["duplicate"], 1)
+
+    def test_unverified_conflict_does_not_override_verified_evidence(self):
+        candidate = self.batch["records"][0]
+        candidate["source"]["verification_status"] = "verified"
+        candidate["source"]["quote"] = "合成测试引用"
+        self.assertTrue(self.submit(commit=True)["committed"])
+        changed = deepcopy(self.batch)
+        changed_candidate = changed["records"][0]
+        changed_candidate["source"]["verification_status"] = "unverified"
+        changed_candidate["snapshot"]["attributes"][0]["value"] = 84
+        report = self.submit(changed, commit=True)
+        self.assertFalse(report["committed"])
+        conflict = report["records"][0]
+        self.assertEqual(conflict["existing"][0]["source"]["verification_status"], "verified")
+        self.assertEqual(conflict["existing"][0]["snapshot"]["attributes"][0]["value"], 83)
+        self.assertEqual(conflict["incoming"]["snapshot"]["attributes"][0]["value"], 84)
+        source = self.client.get("/api/sources").json()[0]
+        self.assertEqual(source["quote"], "合成测试引用")
+        self.assertTrue(source["confirmed_fact"])
+
+    def test_rejected_stored_source_is_ineligible_for_calculation(self):
+        candidate = self.batch["records"][0]
+        candidate["source"]["verification_status"] = "verified"
+        self.assertTrue(self.submit(commit=True)["committed"])
+        source = candidate["source"]["id"]
+        attr = next(row["id"] for row in self.client.get("/api/mechanics/attributes").json()
+                    if row["key"] == "strength")
+        body = {"base":[{"attribute_id":attr,"value":83,"status":"known","source_id":source}]}
+        path = "/api/characters/canon_han_xiao/calculate"
+        self.assertEqual(self.client.post(path,json=body).status_code, 200)
+        # Simulate a rejection in a previously saved evidence archive.
+        with closing(storage.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE source_references SET notes=json_set(notes, '$.canon_evidence.verification_status', 'rejected') WHERE id=?", (source,))
+        response = self.client.post(path,json=body)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("已否决", response.json()["detail"])
+        body["base"][0].pop("source_id")
+        body["effects"] = [{"phase":"condition","attribute_id":attr,"operation":"add","amount":1,
+                            "source_id":source,"rule_version":"1","evidence_level":"A","description":"合成效果"}]
+        self.assertEqual(self.client.post(path,json=body).status_code, 400)
+
+    def test_first_round_payload_and_stored_summary_are_compatible(self):
+        candidate = self.batch["records"][0]
+        source = candidate["source"]
+        source["kind"] = "work_card"
+        source["location"] = source.pop("source_locator")
+        for key in ("source_type","verification_status","quote"):
+            source.pop(key)
+        self.assertTrue(self.submit(commit=True)["committed"])
+        with closing(storage.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE source_references SET notes=?, quote=? WHERE id=?",
+                         (json.dumps({"kind":"work_card","grade":"A"}),source["summary"],source["id"]))
+            context = {"canon":candidate,"professions":[],"skills":[],"equipment":[]}
+            conn.execute("UPDATE character_snapshot_context SET state_json=?", (json.dumps(context),))
+        self.assertEqual(self.submit()["counts"]["duplicate"], 1)
+        stored = self.client.get("/api/sources").json()[0]
+        self.assertIsNone(stored["quote"])
+        self.assertEqual(stored["canon_evidence"]["summary"], source["summary"])
+        self.assertEqual(stored["canon_evidence"]["verification_status"], "unverified")
 
     def test_conflict_and_invalid_batch_write_nothing(self):
         self.submit(commit=True)
@@ -90,7 +192,8 @@ class CanonImportTests(unittest.TestCase):
         path = "/api/characters/canon_han_xiao/snapshots"
         sid = self.client.get(path).json()[0]["id"]
         snapshot = self.client.get(f"{path}/{sid}").json()
-        self.assertTrue(any(row["status"]=="unknown" and row["value"] is None for row in snapshot["attributes"]))
+        self.assertTrue(any(row["status"]=="unknown" and row["value"] is None and row["evidence_level"]=="D"
+                            for row in snapshot["attributes"]))
 
 
 class CandidateRuleTests(unittest.TestCase):

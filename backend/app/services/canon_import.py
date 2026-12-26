@@ -12,14 +12,58 @@ Grade = Literal["A", "B", "C", "D", "E"]
 Chapter = Annotated[int, Field(strict=True, ge=1, le=2**63-1)]
 
 
+SourceType = Literal["novel_text", "author_character_card", "official_material",
+                     "fan_work", "manual_research", "derived"]
+VerificationStatus = Literal["unverified", "transcribed", "verified", "disputed", "rejected"]
+LEGACY_TYPES = {"work_card": "author_character_card", "chapter_text": "novel_text"}
+FACT_TYPES = {"novel_text", "author_character_card", "official_material"}
+
+
 class Evidence(Model):
     id: Identifier
-    kind: Literal["work_card", "chapter_text"]
+    source_type: SourceType
     title: Title
-    chapter: Chapter
-    location: Title
-    summary: Title
+    chapter: Chapter | None = None
+    source_locator: Title | None = None
+    quote: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    summary: Annotated[str, StringConstraints(max_length=2000)] | None = None
     grade: Grade
+    verification_status: VerificationStatus = "unverified"
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_source(cls, raw):
+        if not isinstance(raw, dict):
+            return raw
+        fields = dict(raw)
+        if "kind" in fields:
+            legacy_kind = fields.pop("kind")
+            legacy_type = LEGACY_TYPES.get(legacy_kind) if isinstance(legacy_kind, str) else None
+            if not legacy_type or fields.get("source_type", legacy_type) != legacy_type:
+                raise ValueError("来源类型无效或冲突")
+            fields["source_type"] = legacy_type
+        if "location" in fields:
+            locator = fields.pop("location")
+            if fields.get("source_locator", locator) != locator:
+                raise ValueError("来源定位冲突")
+            fields["source_locator"] = locator
+        for key in ("quote", "summary", "source_locator"):
+            if isinstance(fields.get(key), str) and not fields[key].strip():
+                fields[key] = None
+        return fields
+
+    @model_validator(mode="after")
+    def validate_quote(self):
+        if self.quote and self.quote == self.summary:
+            raise ValueError("原文引用与摘要必须分别提供")
+        if (self.quote or self.verification_status == "verified") and not self.source_locator:
+            raise ValueError("原文引用或已核验来源须提供来源定位")
+        return self
+
+    @property
+    def confirmed_fact(self):
+        return (self.grade == "A" and self.verification_status == "verified"
+                and self.source_type in FACT_TYPES)
 
 
 class ObservedProfession(Model):
@@ -35,6 +79,7 @@ class Observation(AttributeValue):
     evidence_level: Grade
     kind: Literal["base", "resource"] = "base"
     source_id: None = None
+    formula_status: Literal["unverified"] | None = None
 
     @model_validator(mode="after")
     def validate_grade(self):
@@ -68,7 +113,7 @@ class Candidate(Model):
 
     @model_validator(mode="after")
     def validate_links(self):
-        if self.snapshot.chapter != self.source.chapter:
+        if self.source.chapter is not None and self.snapshot.chapter != self.source.chapter:
             raise ValueError("快照章节必须与来源时点一致")
         if self.source.grade != "A":
             fields = self.snapshot.model_dump(exclude={"name", "chapter", "attributes"})
@@ -90,15 +135,62 @@ class Batch(Model):
 
 
 def source_fields(source):
+    family = {"fan_work": "fanmade", "derived": "derived"}.get(source.source_type, "canon")
     return {
-        "id": source.id, "source_type": "canon", "title": source.title,
-        "chapter_number": source.chapter, "location": source.location, "quote": source.summary,
-        "notes": json.dumps({"kind": source.kind, "grade": source.grade}, ensure_ascii=False),
+        "id": source.id, "source_type": family, "title": source.title,
+        "chapter_number": source.chapter, "location": source.source_locator, "quote": source.quote,
+        "notes": json.dumps({
+            "canon_evidence": {"source_type": source.source_type,
+                               "verification_status": source.verification_status,
+                               "grade": source.grade, "summary": source.summary}
+        }, ensure_ascii=False),
     }
 
 
+def stored_evidence(row):
+    """Read managed evidence and conservatively classify first-round records."""
+    try:
+        notes = json.loads(row["notes"] or "null")
+        if not isinstance(notes, dict):
+            return None
+        fields = notes.get("canon_evidence")
+        quote = row["quote"]
+        if fields is None and set(notes) == {"kind", "grade"} and notes["kind"] in LEGACY_TYPES:
+            fields = {"source_type": LEGACY_TYPES[notes["kind"]], "grade": notes["grade"],
+                      "verification_status": "unverified", "summary": quote}
+            quote = None
+        if fields is None:
+            return None
+        return Evidence.model_validate({
+            **fields, "id": row["id"], "title": row["title"], "chapter": row["chapter_number"],
+            "source_locator": row["location"], "quote": quote,
+        })
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def source_view(row):
+    evidence = stored_evidence(row)
+    if evidence is None:
+        return row
+    return {**row, "quote": evidence.quote, "canon_evidence": evidence.model_dump(),
+            "confirmed_fact": evidence.confirmed_fact}
+
+
+def candidate_view(candidate):
+    """Keep raw stored records intact while projecting the current API shape."""
+    incoming = candidate.model_dump(mode="json")
+    observation_conflict = any(row.evidence_level == "E" for row in candidate.snapshot.attributes)
+    incoming["confirmed_fact"] = candidate.source.confirmed_fact and not observation_conflict
+    return incoming
+
+
 def same_evidence(previous, incoming):
-    return {key: value for key, value in previous.items() if key != "data_id"} == {
+    try:
+        normalized = candidate_view(Candidate.model_validate(previous))
+    except ValidationError:
+        return False
+    return {key: value for key, value in normalized.items() if key != "data_id"} == {
         key: value for key, value in incoming.items() if key != "data_id"
     }
 
@@ -124,7 +216,7 @@ def plan(conn, batch):
         except ValidationError as exc:
             add("invalid", index=index, errors=exc.errors(include_context=False, include_input=False, include_url=False))
             continue
-        incoming = item.model_dump(mode="json")
+        incoming = candidate_view(item)
         point = (item.character_id, item.snapshot.chapter)
         saved = conn.execute("""
             SELECT s.id, c.state_json FROM character_snapshots s
@@ -135,7 +227,10 @@ def plan(conn, batch):
             context = json.loads(row["state_json"] or "null")
             canon = context.get("canon") if isinstance(context, dict) else None
             if canon:
-                prior.append(canon)
+                try:
+                    prior.append(Candidate.model_validate(canon).model_dump(mode="json"))
+                except ValidationError:
+                    prior.append(canon)
             else:
                 prior.append({
                     "snapshot": dict(conn.execute("SELECT * FROM character_snapshots WHERE id=?", (row["id"],)).fetchone()),
@@ -164,9 +259,16 @@ def plan(conn, batch):
                 errors.append(f"实体标识或原文名冲突：{eid}")
         source = source_fields(item.source)
         existing_source = conn.execute("SELECT * FROM source_references WHERE id=?", (item.source.id,)).fetchone()
-        if ((existing_source and any(existing_source[k] != v for k, v in source.items()))
+        if ((existing_source and stored_evidence(existing_source) != item.source)
                 or (item.source.id in sources and sources[item.source.id] != source)):
             errors.append(f"来源标识冲突：{item.source.id}")
+            if existing_source:
+                prior.append({"source": source_view(dict(existing_source))})
+        if item.source.verification_status == "rejected":
+            add("invalid", index=index, incoming=incoming, errors=["来源已否决，禁止写入"])
+            continue
+        if item.source.verification_status == "disputed":
+            errors.append("来源有争议，等待人工裁决")
         if any(row.evidence_level == "E" for row in item.snapshot.attributes) or item.source.grade == "E":
             errors.append("证据含未裁决冲突")
         for row in item.snapshot.attributes:

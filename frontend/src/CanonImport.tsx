@@ -1,13 +1,15 @@
 import {useState} from 'react';
+import {EvidenceDetails, type EvidenceSource} from './CanonEvidence';
 
 type ImportRecord = {
   index: number;
   status: string;
   incoming?: {
     original_name: string;
-    source: {title: string; kind: string; chapter: number; grade: string; location: string; summary: string};
-    snapshot: {attributes: {attribute_id: string; original_name: string; value: number|null;
-      current_value: number|null; maximum_value: number|null; evidence_level: string}[]};
+    source: EvidenceSource;
+    confirmed_fact: boolean;
+    snapshot: {chapter: number; name: string; total_level?: number|null; attributes: {attribute_id: string; original_name: string; value: number|null;
+      current_value: number|null; maximum_value: number|null; evidence_level: string; status: string; formula_status?: string|null}[]};
   };
   existing?: unknown[];
   errors?: unknown[];
@@ -64,11 +66,13 @@ export default function CanonImport({api,onImport}:{
       {report.records.map(record=><details key={record.index} open={record.status==='new'||record.status==='conflict'}>
         <summary>第 {record.index} 条 · {labels[record.status]} {record.incoming?.original_name}</summary>
         {record.incoming&&<>
-          <p>{record.incoming.source.kind==='work_card'?'作品卡':'正文'} · {record.incoming.source.title} · 第 {record.incoming.source.chapter} 章 · {record.incoming.source.grade} 级</p>
-          <p>{record.incoming.source.location} · {record.incoming.source.summary}</p>
+          <p>人物快照 · {record.incoming.snapshot.name} · 面板时点 {record.incoming.snapshot.chapter} 章</p>
+          <p>人物总等级 {record.incoming.snapshot.total_level??'未知'}</p>
+          <EvidenceDetails source={record.incoming.source} confirmed={record.incoming.confirmed_fact}/>
           <ul>{record.incoming.snapshot.attributes.map(a=><li key={a.attribute_id}>
             {a.original_name} {a.current_value!=null||a.maximum_value!=null
-              ? [a.current_value??'未知',a.maximum_value??'未知'].join('/') : (a.value??'未知')} · {a.evidence_level} 级
+              ? [a.current_value??'未知',a.maximum_value??'未知'].join('/') : (a.value??'未知')} · {a.evidence_level} 级 · {a.status==='derived'?'计算推导值':a.status==='known'||a.status==='explicit_zero'?'原始记录':'数值待核实'}
+            {a.formula_status==='unverified'&&' · 公式待核实'}
           </li>)}</ul>
         </>}
         {record.relationships&&<pre>{JSON.stringify(record.relationships,null,2)}</pre>}

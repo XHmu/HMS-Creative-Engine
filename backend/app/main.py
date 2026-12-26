@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
 from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, storage
 from contextlib import closing
@@ -462,7 +462,9 @@ def preview_profession_mechanics(profession_id: str, request: mechanics.Preview)
 
 @app.get("/api/sources")
 def sources():
-    with transaction() as c: return rows(c,"SELECT * FROM source_references ORDER BY chapter_number,title")
+    with transaction() as c:
+        return [canon_import.source_view(row) for row in
+                rows(c, "SELECT * FROM source_references ORDER BY chapter_number,title")]
 @app.post("/api/sources")
 def create_source(p:Source):
     with transaction() as c:
@@ -503,8 +505,13 @@ def get_character_snapshot(eid: str, snapshot_id: str):
         if saved is None:
             fail("快照不存在", 404)
         context = one(c, "SELECT * FROM character_snapshot_context WHERE snapshot_id = ?", (snapshot_id,))
-        return {**saved, "attributes": snapshot_values(c, snapshot_id),
-                "growth_context": json.loads(context["state_json"]) if context else None}
+        growth = json.loads(context["state_json"]) if context else None
+        if isinstance(growth, dict) and "canon" in growth:
+            try:
+                growth["canon"] = canon_import.candidate_view(canon_import.Candidate.model_validate(growth["canon"]))
+            except ValidationError:
+                pass  # Preserve historical context outside the current candidate format.
+        return {**saved, "attributes": snapshot_values(c, snapshot_id), "growth_context": growth}
 
 
 def persist_character_snapshot(c, eid, request, captured_context=None):
@@ -551,11 +558,11 @@ def persist_canon_candidate(c, item):
     for eid, name, kind in identities:
         if one(c, "SELECT id FROM entities WHERE id=?", (eid,)):
             continue
-        entry = Entry(entity_type=kind, name=name, source_type="canon",
+        entry = Entry(entity_type=kind, name=name, source_type=source["source_type"],
                       sources=[SourceLink(source_id=item.source.id,
-                                          evidence_type="explicit" if item.source.grade == "A" else "supplement")])
+                                          evidence_type="explicit" if item.source.confirmed_fact else "supplement")])
         insert(c, "entities", {"id": eid, "name": name, "entity_type": kind,
-                               "source_type": "canon", "created_at": now(), "updated_at": now()})
+                               "source_type": source["source_type"], "created_at": now(), "updated_at": now()})
         apply(c, eid, entry)
         record(c, eid, "原著候选资料导入")
 
@@ -573,7 +580,7 @@ def persist_canon_candidate(c, item):
                    "has_current_max": int(observation.kind == "resource")})
             attribute = {"id": aid}
         values.append(character_snapshots.AttributeValue.model_validate({
-            **observation.model_dump(exclude={"original_name", "kind"}),
+            **observation.model_dump(exclude={"original_name", "kind", "formula_status"}),
             "attribute_id": attribute["id"], "source_id": item.source.id,
         }))
     snapshot = character_snapshots.Snapshot.model_validate({

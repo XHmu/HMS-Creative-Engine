@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
-from . import character_growth, mechanics
+from . import canon_import, character_growth, mechanics
 from .character_snapshots import AttributeValue, Title
 from .storage import StorageError
 
@@ -38,7 +38,17 @@ class Calculation(BaseModel):
 
 def calculate(c, eid, request):
     attributes = {r["id"] for r in c.execute("SELECT id FROM attribute_definitions")}
-    sources = {r["id"] for r in c.execute("SELECT id FROM source_references")}
+    sources = {r["id"]: canon_import.stored_evidence(r) for r in c.execute("SELECT * FROM source_references")}
+
+    def check_source(source_id):
+        if source_id is None:
+            return
+        if source_id not in sources:
+            raise StorageError("计算引用的来源不存在")
+        evidence = sources[source_id]
+        if evidence is not None and (evidence.verification_status != "verified" or evidence.grade == "E"):
+            raise StorageError("计算引用的原著来源未核验、存在争议或已否决")
+
     values = {}
     trace = []
     uncertainties = defaultdict(list)
@@ -56,8 +66,7 @@ def calculate(c, eid, request):
     for item in request.base:
         if item.attribute_id not in attributes or item.attribute_id in values:
             raise StorageError("基础属性不存在或重复")
-        if item.source_id and item.source_id not in sources:
-            raise StorageError("基础属性来源不存在")
+        check_source(item.source_id)
         if item.value is None:
             uncertainties[item.attribute_id].append(f"基础值缺失（{item.status}）")
         add_step("base", item.attribute_id, item.value, source_id=item.source_id,
@@ -116,6 +125,7 @@ def calculate(c, eid, request):
         if result["levels_without_growth_data"]:
             global_notes.append(f"职业 {item['profession_id']} 有缺少成长记录的等级")
         for effect in result["trace"]:
+            check_source(effect["source_id"])
             key = effect["attribute_id"]
             before = values.get(key)
             if before is None:
@@ -133,8 +143,9 @@ def calculate(c, eid, request):
                 continue
             key = effect.attribute_id
             source = effect.from_attribute_id
-            if key not in attributes or (effect.source_id and effect.source_id not in sources):
-                raise StorageError("效果引用的属性或来源不存在")
+            if key not in attributes:
+                raise StorageError("效果引用的属性不存在")
+            check_source(effect.source_id)
             if effect.operation == "convert" and source not in attributes:
                 raise StorageError("转换效果需要有效的输入属性")
             linked = instances.get(effect.instance_id) if effect.instance_id else None

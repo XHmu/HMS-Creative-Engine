@@ -62,11 +62,23 @@ def browser_workflow(page):
     assert capture.value.post_data_json["confirmed_secondary_ids"] == []
     page.get_by_text("暂无可计算属性", exact=False).wait_for()
     page.get_by_role("button", name="原著资料导入").click()
+    verified = json.loads((ROOT / "docs/canon/han-xiao-233.json").read_text(encoding="utf8"))
+    verified["records"][0]["source"]["verification_status"] = "verified"
+    page.get_by_label("候选 JSON").set_input_files({
+        "name":"verified-test.json", "mimeType":"application/json",
+        "buffer":json.dumps(verified).encode("utf8"),
+    })
+    page.get_by_role("button", name="预览导入").click()
+    page.get_by_text("来源核验状态 已核验", exact=True).wait_for()
+    page.get_by_text("可作为已确认原著事实（其明确记载的数值）", exact=True).wait_for()
     page.get_by_label("候选 JSON").set_input_files(ROOT / "docs/canon/han-xiao-233.json")
     page.get_by_role("button", name="预览导入").click()
     page.get_by_text("预览结果 · 新增 1", exact=False).wait_for()
-    page.get_by_text("作品卡 · 主角人物卡", exact=False).wait_for()
-    page.get_by_text("力量 83 · A 级", exact=True).wait_for()
+    page.get_by_text("作者人物卡（作品卡） · 主角人物卡", exact=False).wait_for()
+    page.get_by_text("力量 83 · A 级 · 原始记录", exact=True).wait_for()
+    page.get_by_text("来源核验状态 已转录，待核对原始来源", exact=True).wait_for()
+    page.get_by_text("仅作候选参考，不能作为已确认原著事实", exact=True).wait_for()
+    page.get_by_text("体力 4245/4245 · A 级 · 原始记录 · 公式待核实", exact=True).wait_for()
     page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="确认写入").click()
     page.get_by_text("已提交 · 新增 1", exact=False).wait_for()
