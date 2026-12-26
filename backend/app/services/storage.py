@@ -1,4 +1,4 @@
-"""SQLite v3 migration and validated snapshot publication.
+"""SQLite migration and validated snapshot publication.
 
 Never replace a live WAL database using file-copy/rename. SQLite backup publishes
 the staged image as a destination transaction. All calls are under the app lock.
@@ -11,8 +11,9 @@ import os
 import tempfile
 import uuid
 
-SCHEMA_VERSION = 3
-SUPPORTED = {0, 1, 2, 3}
+SCHEMA_VERSION = 4
+SUPPORTED = {0, 1, 2, 3, 4}
+V4_TABLES = ("profession_stages", "profession_stage_growth", "profession_stage_transitions")
 TIME_COLUMNS = {
     "entities": ("created_at", "updated_at"),
     "source_references": ("created_at",),
@@ -121,14 +122,16 @@ def build_candidate(path, schema, tables, *, source=None, payload=None, repair, 
                     raise StorageError("不支持的数据库结构版本："+str(version(src)))
                 structural_check(src)
                 names={r["name"] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-                if names != expected:
-                    raise StorageError("数据库表集合不匹配；缺失："+str(sorted(expected-names))+"；未知："+str(sorted(names-expected)))
+                legacy = expected - set(V4_TABLES)
+                expected_source = legacy if version(src) < 4 else expected
+                if names != expected_source:
+                    raise StorageError("数据库表集合不匹配；缺失："+str(sorted(expected_source-names))+"；未知："+str(sorted(names-expected_source)))
                 custom=list(src.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')"))
                 if custom: raise StorageError("存在未识别的触发器或视图，不自动迁移")
-                for t in tables:
+                for t in expected_source:
                     if set(columns(src,t)) != set(columns(dst,t)):
                         raise StorageError("数据库字段不兼容："+t)
-                payload={t:[dict(r) for r in src.execute(f"SELECT * FROM {t}")] for t in tables}
+                payload={t:[dict(r) for r in src.execute(f"SELECT * FROM {t}")] if t in names else [] for t in tables}
         if payload is None:
             payload={t:[] for t in tables}
         if not isinstance(payload,dict) or set(payload)!=expected:

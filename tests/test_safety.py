@@ -35,7 +35,7 @@ class SafetyTests(unittest.TestCase):
     def test_migration_versions_and_idempotence(self):
         self.legacy(2)
         with self.client() as c:
-            self.assertEqual(c.get("/api/health").json()["schema_version"],3)
+            self.assertEqual(c.get("/api/health").json()["schema_version"],4)
             rows=c.get("/api/entities?include_archived=true").json()
             self.assertEqual({x["id"] for x in rows},{"yCharacter-01","duplicate"})
             p=c.get("/api/entities/yCharacter-01").json()

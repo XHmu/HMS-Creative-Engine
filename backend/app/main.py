@@ -1,4 +1,4 @@
-"""Foundation 0.2.2 API. All writes serialized in a single local server process."""
+"""HMS API. All writes serialized in a single local server process."""
 import asyncio
 import json
 import os
@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import storage
+from backend.app.services import mechanics, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -27,7 +27,7 @@ BACKUPS = DATA / "backups"
 LOCK = threading.RLock()
 SCHEMA = (PROJECT_ROOT / "backend/schema.sql").read_text(encoding="utf-8")
 TYPES = {"character":"character_profiles","profession":"professions","skill":"skills","equipment":"equipment"}
-TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"]
+TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES)
 SOURCE_TYPES = {"canon","derived","fanmade","modified"}
 STATUS = {"verified","inferred","proposed","disputed","deprecated"}
 FIELDS = {
@@ -283,6 +283,53 @@ def rollback(eid:str,version:int,expected_version:int|None=None,expected_revisio
         c.execute("UPDATE entities SET status=? WHERE id=?",(target["status"],eid))
         bump(c,eid,f"回滚至 v{version}")
         return snapshot(c,eid)
+def require_profession(c, profession_id):
+    if not c.execute("SELECT 1 FROM professions WHERE entity_id = ?", (profession_id,)).fetchone():
+        fail("职业不存在", 404)
+
+
+@app.get("/api/mechanics/attributes")
+def list_mechanics_attributes():
+    with transaction() as c:
+        return rows(c, "SELECT * FROM attribute_definitions ORDER BY display_order, key")
+
+
+@app.post("/api/mechanics/attributes", status_code=201)
+def create_mechanics_attribute(attribute: mechanics.Attribute):
+    attribute_id = uid("attr")
+    with transaction() as c:
+        c.execute(
+            "INSERT INTO attribute_definitions(id, key, name, unit, default_value) VALUES (?, ?, ?, ?, NULL)",
+            (attribute_id, attribute.key, attribute.name, attribute.unit),
+        )
+        return one(c, "SELECT * FROM attribute_definitions WHERE id = ?", (attribute_id,))
+
+
+@app.get("/api/professions/{profession_id}/mechanics")
+def get_profession_mechanics(profession_id: str):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        return mechanics.read(c, profession_id)
+
+
+@app.put("/api/professions/{profession_id}/mechanics")
+def put_profession_mechanics(profession_id: str, plan: mechanics.Plan):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        mechanics.replace(c, profession_id, plan)
+        return mechanics.read(c, profession_id)
+
+
+@app.post("/api/professions/{profession_id}/mechanics/preview")
+def preview_profession_mechanics(profession_id: str, request: mechanics.Preview):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        plan = request.plan or mechanics.read(c, profession_id)
+        if request.plan is not None:
+            mechanics.validate(plan)
+        return mechanics.preview(plan, request.path)
+
+
 @app.get("/api/sources")
 def sources():
     with transaction() as c: return rows(c,"SELECT * FROM source_references ORDER BY chapter_number,title")
@@ -294,7 +341,7 @@ def create_source(p:Source):
         insert(c,"source_references",d);return d
 @app.get("/api/export")
 def export():
-    with transaction() as c: return {"format":"hms-foundation","version":2,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
+    with transaction() as c: return {"format":"hms-foundation","version":3,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
 ENTRY_FIELDS = ("entity_type","name","description","source_type","canon_status","detail","aliases","sources","provenance","relations")
 def require_version(current,expected,revision):
     if expected is None or revision is None: fail("缺少当前资料版本，请刷新后重试",409)
@@ -362,6 +409,7 @@ def repair_legacy(c):
         baseline(c,eid)
 def check(c):
     storage.structural_check(c)
+    mechanics.validate_database(c)
     entries={r["id"]:r for r in rows(c,"SELECT * FROM entities")}
     for r in rows(c,"SELECT * FROM source_references"):
         if not isinstance(r["id"],str) or not r["id"].strip() or r["source_type"] not in SOURCE_TYPES or not isinstance(r["title"],str) or not r["title"].strip(): fail("来源档案无效")
@@ -418,10 +466,18 @@ def check(c):
 def import_data(payload:dict,confirm:bool=False):
     global REVISION_EPOCH
     if not confirm: fail("需要确认整库替换")
-    if payload.get("format")!="hms-foundation" or payload.get("version")!=2: fail("仅支持本系统 0.2 导出文件")
-    if not isinstance(payload.get("tables"),dict): fail("缺少导入表")
+    exchange_version = payload.get("version")
+    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3):
+        fail("不支持的导出文件格式")
+    tables = payload.get("tables")
+    if not isinstance(tables, dict):
+        fail("缺少导入表")
+    if exchange_version == 2:
+        if set(tables) != set(TABLES) - set(storage.V4_TABLES):
+            fail("旧版导入表集合不匹配")
+        tables = {**tables, **dict.fromkeys(storage.V4_TABLES, [])}
     with LOCK:
-        saved=storage.stage_replace(DB,BACKUPS,SCHEMA,TABLES,payload=payload.get("tables"),repair=repair_legacy,validate=check,label="pre-import")
+        saved=storage.stage_replace(DB,BACKUPS,SCHEMA,TABLES,payload=tables,repair=repair_legacy,validate=check,label="pre-import")
         REVISION_EPOCH=uuid.uuid4().hex
         return {"ok":True,"safety_backup":saved.name}
 @app.get("/api/backups")

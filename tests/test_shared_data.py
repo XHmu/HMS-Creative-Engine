@@ -1,4 +1,5 @@
 """Targeted 0.2.2 tests; all DBs and mock install roots are temporary."""
+from contextlib import closing
 import os
 import shutil
 import sqlite3
@@ -25,7 +26,7 @@ class SharedDataTests(unittest.TestCase):
         self.install.mkdir(parents=True)
         self.source=self.home/"Historical Version"/"HMS-Creative-Engine-0.2.0"/"data"
         self.source.mkdir(parents=True)
-        with sqlite3.connect(self.source/"hms.db") as c:
+        with closing(sqlite3.connect(self.source/"hms.db")) as c, c:
             c.executescript(LEGACY)
             c.execute("INSERT INTO entities(id,entity_type,name,created_at,updated_at) VALUES(?,?,?,?,?)",
                       ("legacy","character","旧资料","2025-01-01","2025-01-01"))
@@ -57,7 +58,7 @@ class SharedDataTests(unittest.TestCase):
         self.assertEqual(initialize_shared(self.install,source=self.source),destination)
         self.assertEqual(prior,(self.source/"hms.db").read_bytes())
         self.assertTrue((destination/"backups/legacy.db").is_file())
-        with sqlite3.connect(destination/"hms.db") as c:
+        with closing(sqlite3.connect(destination/"hms.db")) as c, c:
             self.assertEqual(c.execute("SELECT count(*) FROM entities").fetchone()[0],1)
             self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],0)
         original=(destination/"hms.db").read_bytes()
@@ -71,7 +72,7 @@ class SharedDataTests(unittest.TestCase):
         self.assertEqual(guard.read_text(),"do not remove")
         guard.unlink()
         wrong=self.base/"wrong";wrong.mkdir()
-        with sqlite3.connect(wrong/"hms.db") as c: c.execute("CREATE TABLE wrong(x)")
+        with closing(sqlite3.connect(wrong/"hms.db")) as c, c: c.execute("CREATE TABLE wrong(x)")
         with self.assertRaises(ValueError): initialize_shared(self.install,source=wrong)
         self.assertEqual(list(destination.iterdir()),[])
         test=self.base/"acceptance-data";test.mkdir()
@@ -81,8 +82,8 @@ class SharedDataTests(unittest.TestCase):
     def test_explicit_fresh_project(self):
         newdir=initialize_shared(self.install,new=True)
         require_prepared_database(newdir,"shared")
-        with sqlite3.connect(newdir/"hms.db") as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],3)
+        with closing(sqlite3.connect(newdir/"hms.db")) as c, c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],4)
             self.assertEqual(c.execute("SELECT count(*) FROM entities").fetchone()[0],0)
         with self.assertRaises(ValueError): initialize_shared(self.install,new=True)
 
@@ -108,7 +109,7 @@ class SharedDataTests(unittest.TestCase):
         initialize_shared(self.install,source=self.source)
         run(self.install,boot+"""with TestClient(app) as c:
  h=c.get('/api/health').json()
- assert h['version']=='0.2.2' and h['schema_version']==3 and h['data_mode']=='shared',h
+ assert h['version']=='0.3.0' and h['schema_version']==4 and h['data_mode']=='shared',h
  assert c.get('/api/entities/legacy').status_code==200
  assert c.post('/api/entities',json={'id':'persisted','entity_type':'character','name':'persisted'}).status_code==200
  assert c.post('/api/backups').status_code==200
@@ -123,7 +124,7 @@ class SharedDataTests(unittest.TestCase):
         self.assertEqual(original,(self.source/"hms.db").read_bytes())
         self.assertTrue(list((self.home/"data/backups").glob("*pre-upgrade*.db")))
         # Future schema still rejected by the real app.
-        with sqlite3.connect(self.home/"data/hms.db") as c: c.execute("PRAGMA user_version=99")
+        with closing(sqlite3.connect(self.home/"data/hms.db")) as c, c: c.execute("PRAGMA user_version=99")
         result=subprocess.run([sys.executable,"-c",missing],cwd=other,env=env,capture_output=True,text=True,timeout=30)
         self.assertNotEqual(result.returncode,0)
         self.assertIn("不支持的数据库版本",result.stderr)

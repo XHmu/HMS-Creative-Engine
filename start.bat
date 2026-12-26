@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title HMS Creative Engine 0.2.2
+title HMS Creative Engine 0.3.0
 if not exist ".venv\Scripts\python.exe" (
-  py -3.12 -m venv .venv
+  py -3.12 -m venv .venv || python -m venv .venv
   if errorlevel 1 goto fail
 )
 ".venv\Scripts\python.exe" -c "import sys; assert sys.version_info[:2] == (3,12)"

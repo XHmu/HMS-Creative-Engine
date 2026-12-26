@@ -20,3 +20,31 @@ CREATE INDEX IF NOT EXISTS ix_relation_target ON entity_relations(target_entity_
 CREATE INDEX IF NOT EXISTS ix_relation_source ON entity_relations(source_entity_id);
 CREATE INDEX IF NOT EXISTS ix_entity_source ON entity_sources(entity_id);
 CREATE INDEX IF NOT EXISTS ix_field_provenance_entity ON field_provenance(entity_id);
+CREATE TABLE IF NOT EXISTS profession_stages (
+    profession_id TEXT NOT NULL REFERENCES professions(entity_id) ON DELETE CASCADE,
+    stage_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    max_level INTEGER NOT NULL CHECK (typeof(max_level) = 'integer' AND max_level BETWEEN 1 AND 10000),
+    PRIMARY KEY (profession_id, stage_key)
+);
+CREATE TABLE IF NOT EXISTS profession_stage_growth (
+    profession_id TEXT NOT NULL,
+    stage_key TEXT NOT NULL,
+    level INTEGER NOT NULL CHECK (typeof(level) = 'integer' AND level >= 1),
+    attribute_id TEXT NOT NULL REFERENCES attribute_definitions(id),
+    amount REAL NOT NULL CHECK (amount BETWEEN -1e12 AND 1e12),
+    source_id TEXT REFERENCES source_references(id),
+    PRIMARY KEY (profession_id, stage_key, level, attribute_id),
+    FOREIGN KEY (profession_id, stage_key) REFERENCES profession_stages(profession_id, stage_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS profession_stage_transitions (
+    profession_id TEXT NOT NULL,
+    from_stage TEXT NOT NULL,
+    to_stage TEXT NOT NULL,
+    required_level INTEGER NOT NULL CHECK (typeof(required_level) = 'integer' AND required_level >= 1),
+    choice_group TEXT,
+    PRIMARY KEY (profession_id, from_stage, to_stage),
+    FOREIGN KEY (profession_id, from_stage) REFERENCES profession_stages(profession_id, stage_key) ON DELETE CASCADE,
+    FOREIGN KEY (profession_id, to_stage) REFERENCES profession_stages(profession_id, stage_key) ON DELETE CASCADE,
+    CHECK (from_stage <> to_stage)
+);
