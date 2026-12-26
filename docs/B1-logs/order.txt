@@ -1,0 +1,7 @@
+test_workflow (test_api.FoundationTests.test_workflow) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 2.222s
+
+OK
+PASS: preloaded app, restart import, outer directory empty

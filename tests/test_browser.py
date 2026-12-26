@@ -1,6 +1,6 @@
 """Browser smoke test: creates and deletes its own temporary database. Never uses the real one."""
-from playwright.sync_api import sync_playwright
 from pathlib import Path
+import json
 import os, sys, subprocess, tempfile, socket, time, urllib.request
 def workflow():
     with sync_playwright() as p:
@@ -64,20 +64,26 @@ def workflow():
         browser.close()
 
 if __name__=="__main__":
+    from playwright.sync_api import sync_playwright
     with socket.socket() as sock:
         if sock.connect_ex(("127.0.0.1",8000))==0:
             raise SystemExit("Close the running HMS server before testing.")
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(__file__).resolve().parents[1]
-        env={**os.environ,"HMS_DATA_DIR":tmp}
+        env={**os.environ,"PYTHONUTF8":"1","HMS_DATA_DIR":tmp}
         proc=subprocess.Popen([sys.executable,"-m","uvicorn","backend.app.main:app","--host","127.0.0.1","--port","8000"],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
                 if proc.poll() is not None: raise RuntimeError("Test server failed")
                 try:
-                    urllib.request.urlopen("http://127.0.0.1:8000/api/health",timeout=.5).close()
-                    break
-                except Exception: time.sleep(.1)
+                    with urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=.5) as response:
+                        health = json.load(response)
+                except OSError:
+                    time.sleep(.1)
+                    continue
+                if health["data_mode"] != "custom" or Path(health["data_dir"]).resolve() != Path(tmp).resolve():
+                    raise RuntimeError("Unexpected test data directory")
+                break
             else: raise RuntimeError("Test server timeout")
             workflow()
         finally:

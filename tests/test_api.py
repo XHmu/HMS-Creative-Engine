@@ -1,24 +1,30 @@
 import os,tempfile,unittest,sqlite3,json,re
 from pathlib import Path
-temp=tempfile.TemporaryDirectory()
-os.environ["HMS_DATA_DIR"]=temp.name
+from contextlib import closing
+from unittest.mock import patch
 from fastapi.testclient import TestClient
-from backend.app.main import app,DB,SCHEMA
+from backend.app import main
+from backend.app.services import storage
 
 class FoundationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        data = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
+        db = data / "hms.db"
+        cls.enterClassContext(patch.dict(os.environ, {"HMS_DATA_DIR": str(data)}))
+        cls.enterClassContext(patch.multiple(
+            main, DATA=data, DB=db, BACKUPS=data/"backups", DATA_MODE="custom",
+            connect=lambda path=db: storage.connect(path),
+        ))
         # simulate an old SQLite database with a pre-existing entry
-        with sqlite3.connect(DB) as c:
+        with closing(sqlite3.connect(db)) as c, c:
             legacy=(Path(__file__).parent/"fixtures/schema_0_2_0.sql").read_text(encoding="utf-8-sig")
             # 0.1.1 ORM had Python-side defaults rather than SQL server-side defaults.
             legacy=re.sub(r"DEFAULT (?:'[^']*'|CURRENT_TIMESTAMP|[0-9]+)", "", legacy)
             c.executescript(legacy)
             c.execute("INSERT INTO entities(id,entity_type,name,source_type,canon_status,status,current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",('old_character','character','旧版资料','fanmade','proposed','active',1,'{}','2025-01-01','2025-01-01'))
-        cls.client=TestClient(app)
-        cls.client.__enter__()
-    @classmethod
-    def tearDownClass(cls): cls.client.__exit__(None,None,None);temp.cleanup()
+        cls.client = cls.enterClassContext(TestClient(main.app))
+
     def test_workflow(self):
         c=self.client
         def call(method,path,body=None):
