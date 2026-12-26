@@ -17,6 +17,14 @@ HMS-Creative-Engine/
 ```
 首次使用公共数据目录时，按《升级说明.md》执行一次 tools/prepare_shared_data.py。旧资料通过 SQLite backup 只读复制，旧库及旧备份保留。仅全新项目允许明确使用 --new 初始化。公共数据库缺失时拒绝启动，不在版本内自动新建数据。后续兼容版本共用此目录，无须重复复制。
 
+## B1 开发包状态（重要）
+当前 B1 ZIP 是完整源码与 Git 历史包，但由于本次执行环境无法获取 npm 依赖，前端 `dist` 没有重新构建，发布包不会把旧版 dist 冒充为 B1 新界面。首次预览前必须在 Windows 工程目录执行：
+```
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+```
+构建完成后再使用 `preview.bat`（临时验收数据）。本包暂不用于正式公共数据库或日常部署。
+
 ## Windows 启动
 需要 Python 3.12 和 Python Launcher。双击 start.bat；首次安装固定后端依赖需要网络。前端自带 dist，平时不需要 npm。浏览器在服务就绪后打开 http://127.0.0.1:8000，关闭请 Ctrl+C。系统设置显示实际数据目录和模式；/api/health 返回程序版本、数据库结构版本、数据路径及模式。
 
