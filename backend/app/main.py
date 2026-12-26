@@ -155,8 +155,17 @@ def apply(c,eid,p):
         d[k]=v
     c.execute("UPDATE entities SET name=?,description=?,source_type=?,canon_status=? WHERE id=?",(p.name.strip(),p.description,p.source_type,p.canon_status,eid))
     t=TYPES[p.entity_type]
-    c.execute(f"DELETE FROM {t} WHERE entity_id=?",(eid,))
-    insert(c,t,{"entity_id":eid,**d})
+    # Update the one-to-one profile row in place. Deleting a profession row
+    # cascades into profession_stages/growth/transitions, so profile edits and
+    # history rollback must never use DELETE+INSERT for this table.
+    existing = c.execute(f"SELECT 1 FROM {t} WHERE entity_id=?", (eid,)).fetchone()
+    if existing:
+        if d:
+            assignments = ",".join(f"{key}=?" for key in d)
+            c.execute(f"UPDATE {t} SET {assignments} WHERE entity_id=?",
+                      [*d.values(), eid])
+    else:
+        insert(c,t,{"entity_id":eid,**d})
     if p.entity_type=="profession": check_profession_chain(c,eid)
     for t in ("entity_aliases","entity_sources","field_provenance"): c.execute(f"DELETE FROM {t} WHERE entity_id=?",(eid,))
     c.execute("DELETE FROM entity_relations WHERE source_entity_id=?",(eid,))

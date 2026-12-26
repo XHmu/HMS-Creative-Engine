@@ -73,6 +73,51 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(storage.version(old), 3)
                 self.assertEqual(old.execute("SELECT name FROM entities").fetchone()[0], "测试职业")
 
+    def test_profession_profile_edit_and_rollback_preserve_mechanics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "hms.db"
+            with closing(storage.connect(db)) as connection, connection:
+                connection.executescript(main.SCHEMA)
+                connection.execute("PRAGMA user_version=4")
+                connection.execute(
+                    "INSERT INTO entities(id,entity_type,name) VALUES ('p','profession','旧职业名')"
+                )
+                connection.execute("INSERT INTO professions(entity_id,profession_category) VALUES ('p','机械系')")
+                connection.execute(
+                    "INSERT INTO attribute_definitions(id,key,name) VALUES ('a','test_power','测试属性')"
+                )
+                connection.execute(
+                    "INSERT INTO profession_stages VALUES ('p','root','起始职阶',10)"
+                )
+                connection.execute(
+                    "INSERT INTO profession_stage_growth VALUES ('p','root',1,'a',2.0,NULL)"
+                )
+                updated = main.Entry(
+                    entity_type="profession", name="新职业名",
+                    detail={"profession_category": "机械系", "is_advanced": 1},
+                )
+                main.apply(connection, "p", updated)
+                self.assertEqual(connection.execute(
+                    "SELECT name FROM profession_stages WHERE profession_id='p'"
+                ).fetchone()[0], "起始职阶")
+                self.assertEqual(connection.execute(
+                    "SELECT amount FROM profession_stage_growth WHERE profession_id='p'"
+                ).fetchone()[0], 2.0)
+
+                # The same write path is used by historical rollback.
+                rollback = main.Entry(
+                    entity_type="profession", name="回滚后的职业名",
+                    detail={"profession_category": "机械系", "is_advanced": 0},
+                )
+                main.apply(connection, "p", rollback)
+                self.assertEqual(connection.execute(
+                    "SELECT COUNT(*) FROM profession_stages WHERE profession_id='p'"
+                ).fetchone()[0], 1)
+                self.assertEqual(connection.execute(
+                    "SELECT COUNT(*) FROM profession_stage_growth WHERE profession_id='p'"
+                ).fetchone()[0], 1)
+                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     async def verify_mechanics(self):
         path = "/api/professions/p/mechanics"
         self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 4)
