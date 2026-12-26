@@ -1,0 +1,59 @@
+{
+  "version": "vigor-233-candidate",
+  "cutoff_chapter": 233,
+  "tiers": [
+    {
+      "level": 1,
+      "threshold": 10,
+      "rewards": null
+    },
+    {
+      "level": 2,
+      "threshold": 50,
+      "rewards": null
+    },
+    {
+      "level": 3,
+      "threshold": 100,
+      "rewards": null
+    },
+    {
+      "level": 4,
+      "threshold": 200,
+      "rewards": null
+    },
+    {
+      "level": 5,
+      "threshold": 400,
+      "rewards": null
+    },
+    {
+      "level": 6,
+      "threshold": 1000,
+      "rewards": null
+    },
+    {
+      "level": 7,
+      "threshold": 1800,
+      "rewards": null
+    }
+  ],
+  "expected_totals": {
+    "力量": 25,
+    "敏捷": 33,
+    "耐力": 34,
+    "智力": 36,
+    "体力上限": 1520,
+    "机械类百分比": 33,
+    "制造速度": 33
+  },
+  "percent_terms": [
+    "机械类百分比",
+    "制造速度"
+  ],
+  "unresolved_terms": [
+    "机械威力",
+    "机械质量",
+    "机械品质"
+  ]
+}

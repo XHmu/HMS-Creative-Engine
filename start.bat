@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title HMS Creative Engine 0.4.1
+title HMS Creative Engine 0.5.0-dev
 if not exist ".venv\Scripts\python.exe" (
   py -3.12 -m venv .venv || python -m venv .venv
   if errorlevel 1 goto fail

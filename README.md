@@ -1,4 +1,4 @@
-# HMS Creative Engine — Character Engine 0.4.1
+# HMS Creative Engine — Character Engine 0.5.0-dev
 
 《超神机械师》同人创作辅助系统，支持中文资料管理、职业成长和人物引擎。
 
