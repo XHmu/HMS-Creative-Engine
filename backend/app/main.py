@@ -27,7 +27,7 @@ BACKUPS = DATA / "backups"
 LOCK = threading.RLock()
 SCHEMA = (PROJECT_ROOT / "backend/schema.sql").read_text(encoding="utf-8")
 TYPES = {"character":"character_profiles","profession":"professions","skill":"skills","equipment":"equipment"}
-TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES) + list(storage.V5_TABLES)
+TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES) + list(storage.V5_TABLES) + list(storage.V6_TABLES)
 SOURCE_TYPES = {"canon","derived","fanmade","modified"}
 STATUS = {"verified","inferred","proposed","disputed","deprecated"}
 FIELDS = {
@@ -297,10 +297,46 @@ def require_profession(c, profession_id):
         fail("职业不存在", 404)
 
 
+def attribute_payload(c, attribute_id):
+    row = one(c, "SELECT * FROM attribute_definitions WHERE id = ?", (attribute_id,))
+    if row is None:
+        fail("属性定义不存在", 404)
+    metadata = one(c, "SELECT * FROM attribute_definition_metadata WHERE attribute_id = ?", (attribute_id,)) or {}
+    row.update({
+        "description": metadata.get("description"),
+        "original_labels": json.loads(metadata.get("original_labels_json", "[]")),
+        "default_policy": metadata.get("default_policy", "no_default"),
+        "visibility_group": metadata.get("visibility_group", "advanced" if row.get("is_advanced") else "basic"),
+        "is_resource": bool(metadata.get("is_resource", 0)),
+        "has_current_max": bool(metadata.get("has_current_max", 0)),
+        "status": metadata.get("status", "active"),
+    })
+    if row["default_policy"] == "no_default":
+        # Legacy SQL declared DEFAULT '0'; it must not become an implicit value.
+        row["default_value"] = None
+    row["is_advanced"] = bool(row["is_advanced"])
+    row["sources"] = rows(c, "SELECT source_id,evidence_level,evidence_type,confidence,notes "
+                              "FROM attribute_definition_sources WHERE attribute_id=? ORDER BY id",
+                          (attribute_id,))
+    return row
+
+
+def save_attribute_sources(c, attribute_id, sources):
+    c.execute("DELETE FROM attribute_definition_sources WHERE attribute_id=?", (attribute_id,))
+    c.executemany(
+        "INSERT INTO attribute_definition_sources "
+        "(attribute_id,source_id,evidence_level,evidence_type,confidence,notes) VALUES (?,?,?,?,?,?)",
+        ((attribute_id, item.source_id, item.evidence_level, item.evidence_type,
+          item.confidence, item.notes) for item in sources),
+    )
+
+
 @app.get("/api/mechanics/attributes")
-def list_mechanics_attributes():
+def list_mechanics_attributes(include_archived: bool = True):
     with transaction() as c:
-        return rows(c, "SELECT * FROM attribute_definitions ORDER BY display_order, key")
+        ids = [r["id"] for r in rows(c, "SELECT id FROM attribute_definitions ORDER BY display_order, key")]
+        result = [attribute_payload(c, attribute_id) for attribute_id in ids]
+        return result if include_archived else [r for r in result if r["status"] == "active"]
 
 
 @app.post("/api/mechanics/attributes", status_code=201)
@@ -308,10 +344,66 @@ def create_mechanics_attribute(attribute: mechanics.Attribute):
     attribute_id = uid("attr")
     with transaction() as c:
         c.execute(
-            "INSERT INTO attribute_definitions(id, key, name, unit, default_value) VALUES (?, ?, ?, ?, NULL)",
-            (attribute_id, attribute.key, attribute.name, attribute.unit),
+            "INSERT INTO attribute_definitions "
+            "(id,key,name,category,data_type,unit,default_value,min_value,max_value,display_group,display_order,is_advanced) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (attribute_id, attribute.key, attribute.name, attribute.category, attribute.data_type,
+             attribute.unit, attribute.default_value, attribute.min_value, attribute.max_value,
+             attribute.display_group, attribute.display_order, int(attribute.is_advanced)),
         )
-        return one(c, "SELECT * FROM attribute_definitions WHERE id = ?", (attribute_id,))
+        c.execute(
+            "INSERT INTO attribute_definition_metadata "
+            "(attribute_id,description,original_labels_json,default_policy,visibility_group,is_resource,has_current_max,status) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (attribute_id, attribute.description, json.dumps(attribute.original_labels, ensure_ascii=False),
+             attribute.default_policy, attribute.visibility_group, int(attribute.is_resource),
+             int(attribute.has_current_max), attribute.status),
+        )
+        save_attribute_sources(c, attribute_id, attribute.sources)
+        return attribute_payload(c, attribute_id)
+
+
+@app.put("/api/mechanics/attributes/{attribute_id}")
+def update_mechanics_attribute(attribute_id: str, attribute: mechanics.Attribute):
+    with transaction() as c:
+        current = attribute_payload(c, attribute_id)
+        if current["key"] != attribute.key:
+            used = c.execute(
+                "SELECT 1 FROM profession_stage_growth WHERE attribute_id=? LIMIT 1", (attribute_id,)
+            ).fetchone()
+            if used:
+                fail("属性已被职业成长引用，内部标识不可修改", 409)
+        c.execute(
+            "UPDATE attribute_definitions SET key=?,name=?,category=?,data_type=?,unit=?,default_value=?,"
+            "min_value=?,max_value=?,display_group=?,display_order=?,is_advanced=? WHERE id=?",
+            (attribute.key, attribute.name, attribute.category, attribute.data_type, attribute.unit,
+             attribute.default_value, attribute.min_value, attribute.max_value, attribute.display_group,
+             attribute.display_order, int(attribute.is_advanced), attribute_id),
+        )
+        c.execute(
+            "INSERT INTO attribute_definition_metadata "
+            "(attribute_id,description,original_labels_json,default_policy,visibility_group,is_resource,has_current_max,status) "
+            "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(attribute_id) DO UPDATE SET "
+            "description=excluded.description,original_labels_json=excluded.original_labels_json,"
+            "default_policy=excluded.default_policy,visibility_group=excluded.visibility_group,"
+            "is_resource=excluded.is_resource,has_current_max=excluded.has_current_max,status=excluded.status",
+            (attribute_id, attribute.description, json.dumps(attribute.original_labels, ensure_ascii=False),
+             attribute.default_policy, attribute.visibility_group, int(attribute.is_resource),
+             int(attribute.has_current_max), attribute.status),
+        )
+        save_attribute_sources(c, attribute_id, attribute.sources)
+        return attribute_payload(c, attribute_id)
+
+
+@app.post("/api/mechanics/attributes/{attribute_id}/archive")
+def archive_mechanics_attribute(attribute_id: str):
+    with transaction() as c:
+        attribute_payload(c, attribute_id)
+        c.execute(
+            "INSERT INTO attribute_definition_metadata(attribute_id,status) VALUES (?,'archived') "
+            "ON CONFLICT(attribute_id) DO UPDATE SET status='archived'", (attribute_id,),
+        )
+        return attribute_payload(c, attribute_id)
 
 
 @app.get("/api/professions/{profession_id}/mechanics")
@@ -378,7 +470,7 @@ def create_source(p:Source):
         insert(c,"source_references",d);return d
 @app.get("/api/export")
 def export():
-    with transaction() as c: return {"format":"hms-foundation","version":4,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
+    with transaction() as c: return {"format":"hms-foundation","version":5,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
 ENTRY_FIELDS = ("entity_type","name","description","source_type","canon_status","detail","aliases","sources","provenance","relations")
 def require_version(current,expected,revision):
     if expected is None or revision is None: fail("缺少当前资料版本，请刷新后重试",409)
@@ -435,6 +527,12 @@ def rollback_target(c,current,version):
     if not complete and "detail" in s: target["detail"]={**current["detail"],**s["detail"]}
     return target,complete
 def repair_legacy(c):
+    # Backfill v6 metadata for legacy attribute definitions without inferring
+    # that the historical SQL DEFAULT '0' was an intentional character value.
+    c.execute(
+        """INSERT OR IGNORE INTO attribute_definition_metadata(attribute_id,default_policy,status)
+           SELECT id,'no_default','active' FROM attribute_definitions"""
+    )
     for r in rows(c,"SELECT * FROM entities"):
         if r["entity_type"] not in TYPES: fail("未知资料类型："+str(r["id"]))
         if not isinstance(r["current_version"],int) or r["current_version"]<1: fail("当前版本号无效："+str(r["id"]))
@@ -494,8 +592,27 @@ def check(c):
             seen.add(next_id);next_id=rules[next_id]["base_rule_set_id"]
     for r in rows(c,"SELECT * FROM attribute_definitions"):
         if not r["id"] or not r["key"] or not r["name"] or r["is_advanced"] not in (0,1,None): fail("属性定义档案无效")
+        if r["category"] not in ("base","derived","resource","special","basic"): fail("属性分类无效")
+        if r["data_type"] not in ("integer","decimal","number","boolean","enum","text"): fail("属性数据类型无效")
         lo,hi=r["min_value"],r["max_value"]
         if any(v is not None and (type(v) not in (int,float) or not -1e100<=v<=1e100) for v in (lo,hi)) or (lo is not None and hi is not None and lo>hi): fail("属性范围无效")
+    for r in rows(c,"SELECT * FROM attribute_definition_metadata"):
+        if r["default_policy"] not in ("no_default","explicit_zero","configured_default"): fail("属性默认值策略无效")
+        if r["visibility_group"] not in ("basic","advanced","hidden","debug"): fail("属性显示分组无效")
+        if r["is_resource"] not in (0,1) or r["has_current_max"] not in (0,1): fail("属性资源标记无效")
+        if r["has_current_max"] and not r["is_resource"]: fail("非资源属性不能配置当前值/上限")
+        if r["status"] not in ("active","archived"): fail("属性状态无效")
+        definition=one(c,"SELECT data_type,default_value FROM attribute_definitions WHERE id=?",(r["attribute_id"],))
+        if r["default_policy"]=="explicit_zero" and (definition["data_type"] not in ("integer","decimal","number") or definition["default_value"] not in ("0","0.0",0,0.0)):
+            fail("明确为零的属性默认值无效")
+        if r["default_policy"]=="configured_default" and definition["default_value"] is None:
+            fail("配置默认值策略缺少默认值")
+        labels=json.loads(json_field(r["original_labels_json"],"属性原著别名"))
+        if not isinstance(labels,list) or any(not isinstance(x,str) or not x.strip() for x in labels): fail("属性原著别名无效")
+    for r in rows(c,"SELECT * FROM attribute_definition_sources"):
+        if r["evidence_level"] not in ("A","B","C","D","E"): fail("属性证据等级无效")
+        if r["evidence_type"] not in ("explicit","inferred","supplement"): fail("属性证据类型无效")
+        if r["confidence"] is not None and not 0 <= r["confidence"] <= 1: fail("属性证据可信度无效")
     for r in rows(c,"SELECT * FROM entity_relations"):
         if r["source_entity_id"]==r["target_entity_id"] or r["direction"] not in ("directed","bidirectional") or not isinstance(r["relation_type"],str) or not r["relation_type"].strip(): fail("关系无效")
         json_field(r["metadata"],"relation metadata")
@@ -504,21 +621,26 @@ def import_data(payload:dict,confirm:bool=False):
     global REVISION_EPOCH
     if not confirm: fail("需要确认整库替换")
     exchange_version = payload.get("version")
-    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3, 4):
+    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3, 4, 5):
         fail("不支持的导出文件格式")
     tables = payload.get("tables")
     if not isinstance(tables, dict):
         fail("缺少导入表")
-    expected_v2 = set(TABLES) - set(storage.V4_TABLES) - set(storage.V5_TABLES)
-    expected_v3 = set(TABLES) - set(storage.V5_TABLES)
+    expected_v2 = set(TABLES) - set(storage.V4_TABLES) - set(storage.V5_TABLES) - set(storage.V6_TABLES)
+    expected_v3 = set(TABLES) - set(storage.V5_TABLES) - set(storage.V6_TABLES)
+    expected_v4 = set(TABLES) - set(storage.V6_TABLES)
     if exchange_version == 2:
         if set(tables) != expected_v2:
             fail("旧版导入表集合不匹配")
-        tables = {**tables, **dict.fromkeys(storage.V4_TABLES + storage.V5_TABLES, [])}
+        tables = {**tables, **dict.fromkeys(storage.V4_TABLES + storage.V5_TABLES + storage.V6_TABLES, [])}
     elif exchange_version == 3:
         if set(tables) != expected_v3:
             fail("旧版导入表集合不匹配")
-        tables = {**tables, **dict.fromkeys(storage.V5_TABLES, [])}
+        tables = {**tables, **dict.fromkeys(storage.V5_TABLES + storage.V6_TABLES, [])}
+    elif exchange_version == 4:
+        if set(tables) != expected_v4:
+            fail("旧版导入表集合不匹配")
+        tables = {**tables, **dict.fromkeys(storage.V6_TABLES, [])}
     elif set(tables) != set(TABLES):
         fail("导入表集合不匹配")
     with LOCK:

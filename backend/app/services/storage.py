@@ -11,11 +11,12 @@ import os
 import tempfile
 import uuid
 
-SCHEMA_VERSION = 5
-SUPPORTED = {0, 1, 2, 3, 4, 5}
+SCHEMA_VERSION = 6
+SUPPORTED = {0, 1, 2, 3, 4, 5, 6}
 V4_TABLES = ("profession_stages", "profession_stage_growth", "profession_stage_transitions")
 V5_TABLES = ("profession_mechanics_state", "profession_mechanics_versions")
-ALL_ADDED_TABLES = V4_TABLES + V5_TABLES
+V6_TABLES = ("attribute_definition_metadata", "attribute_definition_sources")
+ALL_ADDED_TABLES = V4_TABLES + V5_TABLES + V6_TABLES
 TIME_COLUMNS = {
     "entities": ("created_at", "updated_at"),
     "source_references": ("created_at",),
@@ -124,9 +125,14 @@ def build_candidate(path, schema, tables, *, source=None, payload=None, repair, 
                     raise StorageError("不支持的数据库结构版本："+str(version(src)))
                 structural_check(src)
                 names={r["name"] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-                legacy = expected - set(ALL_ADDED_TABLES)
-                expected_source = (legacy if version(src) < 4 else
-                                   expected - set(V5_TABLES) if version(src) < 5 else expected)
+                if version(src) < 4:
+                    expected_source = expected - set(ALL_ADDED_TABLES)
+                elif version(src) < 5:
+                    expected_source = expected - set(V5_TABLES) - set(V6_TABLES)
+                elif version(src) < 6:
+                    expected_source = expected - set(V6_TABLES)
+                else:
+                    expected_source = expected
                 if names != expected_source:
                     raise StorageError("数据库表集合不匹配；缺失："+str(sorted(expected_source-names))+"；未知："+str(sorted(names-expected_source)))
                 custom=list(src.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')"))

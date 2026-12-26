@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.app import main
-from backend.app.services import storage
+from backend.app.services import storage, mechanics
 
 
 async def request(method, path, body=None, query=b""):
@@ -61,7 +61,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(len(plan["stages"]), 4)
                         _, legacy = await request("GET", "/api/export")
                         legacy["version"] = 2
-                        for table in storage.V4_TABLES + storage.V5_TABLES:
+                        for table in storage.V4_TABLES + storage.V5_TABLES + storage.V6_TABLES:
                             del legacy["tables"][table]
                         code, result = await request("POST", "/api/import", legacy, b"confirm=true")
                         self.assertEqual(code, 200, result)
@@ -119,7 +119,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 
-    async def test_schema_v4_migrates_to_v5_with_empty_mechanics_history(self):
+    async def test_schema_v4_migrates_to_v6_with_empty_mechanics_history(self):
         with tempfile.TemporaryDirectory() as directory:
             data=Path(directory); db=data/"hms.db"
             with closing(storage.connect(db)) as c, c:
@@ -129,18 +129,33 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 c.execute("INSERT INTO profession_stages VALUES ('p','root','起始职阶',5)")
                 c.execute("DROP TABLE profession_mechanics_versions")
                 c.execute("DROP TABLE profession_mechanics_state")
+                c.execute("DROP TABLE attribute_definition_sources")
+                c.execute("DROP TABLE attribute_definition_metadata")
                 c.execute("PRAGMA user_version=4")
             with patch.multiple(main, DATA=data, DB=db, BACKUPS=data/"backups", DATA_MODE="custom"):
                 with patch.object(main, "connect", lambda path=db: storage.connect(path)):
                     async with main.lifespan(main.app):
                         with closing(storage.connect(db, readonly=True)) as c:
-                            self.assertEqual(storage.version(c),5)
+                            self.assertEqual(storage.version(c),6)
                             self.assertEqual(c.execute("SELECT COUNT(*) FROM profession_stages").fetchone()[0],1)
                             self.assertEqual(c.execute("SELECT COUNT(*) FROM profession_mechanics_versions").fetchone()[0],0)
 
+    def test_history_without_matching_state_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db=Path(directory)/"hms.db"
+            with closing(storage.connect(db)) as c, c:
+                c.executescript(main.SCHEMA)
+                c.execute("INSERT INTO entities(id,entity_type,name) VALUES ('p','profession','测试职业')")
+                c.execute("INSERT INTO professions(entity_id) VALUES ('p')")
+                c.execute(
+                    "INSERT INTO profession_mechanics_versions(profession_id,revision,plan_json,created_at) VALUES ('p',1,'{}','2026-01-01T00:00:00+00:00')"
+                )
+                with self.assertRaises(storage.StorageError):
+                    mechanics.validate_database(c)
+
     async def verify_mechanics(self):
         path = "/api/professions/p/mechanics"
-        self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 5)
+        self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 6)
         self.assertEqual(await request("GET", path), (200, {"stages": [], "transitions": [], "revision": 0}))
         code, attribute = await request("POST", "/api/mechanics/attributes", {
             "name": "测试属性", "key": "test_power",
@@ -194,7 +209,7 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await request("GET", path))[1]["revision"], 2)
 
         code, exported = await request("GET", "/api/export")
-        self.assertEqual((code, exported["version"]), (200, 4))
+        self.assertEqual((code, exported["version"]), (200, 5))
         code, result = await request("POST", "/api/import", exported, b"confirm=true")
         self.assertEqual(code, 200, result)
         self.assertEqual((await request("GET", path))[1]["revision"], 2)

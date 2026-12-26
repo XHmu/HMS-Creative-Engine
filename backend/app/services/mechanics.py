@@ -2,10 +2,10 @@
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 import json
-from math import fsum
-from typing import Annotated
+from math import fsum, isfinite
+from typing import Annotated, Literal, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from .storage import StorageError
 
@@ -17,10 +17,86 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class AttributeSource(Model):
+    source_id: str = Field(min_length=1, max_length=128)
+    evidence_level: Literal["A", "B", "C", "D", "E"]
+    evidence_type: Literal["explicit", "inferred", "supplement"] = "explicit"
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class Attribute(Model):
     key: Key
     name: str = Field(min_length=1, max_length=120)
+    category: Literal["base", "derived", "resource", "special", "basic"] = "base"
+    data_type: Literal["integer", "decimal", "number", "boolean", "enum", "text"] = "integer"
     unit: str | None = Field(default=None, max_length=40)
+    default_policy: Literal["no_default", "explicit_zero", "configured_default"] = "no_default"
+    default_value: str | None = Field(default=None, max_length=200)
+    min_value: float | None = None
+    max_value: float | None = None
+    display_group: str = Field(default="基础属性", max_length=80)
+    display_order: int = Field(default=0, ge=-10000, le=10000)
+    is_advanced: bool = False
+    description: str | None = Field(default=None, max_length=4000)
+    original_labels: list[str] = Field(default_factory=list, max_length=30)
+    visibility_group: Literal["basic", "advanced", "hidden", "debug"] = "basic"
+    is_resource: bool = False
+    has_current_max: bool = False
+    status: Literal["active", "archived"] = "active"
+    sources: list[AttributeSource] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_definition(self):
+        if self.min_value is not None and self.max_value is not None and self.min_value > self.max_value:
+            raise ValueError("属性最小值不能大于最大值")
+        if self.category == "resource":
+            self.is_resource = True
+        elif self.is_resource:
+            self.category = "resource"
+        if self.has_current_max and not self.is_resource:
+            raise ValueError("只有资源属性才能启用当前值/上限配对")
+        if self.default_policy == "no_default" and self.default_value is not None:
+            raise ValueError("无默认值策略不能同时提供默认值")
+        if self.default_policy == "explicit_zero":
+            if self.data_type not in ("integer", "decimal", "number") or self.default_value not in (None, "0", "0.0"):
+                raise ValueError("明确为零只适用于数值属性，默认值必须为0")
+            self.default_value = "0"
+        if self.default_policy == "configured_default":
+            if self.default_value is None:
+                raise ValueError("配置默认值策略必须提供默认值")
+            if self.data_type == "integer":
+                try:
+                    parsed = int(self.default_value)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("整数属性的默认值必须是整数") from exc
+                if str(parsed) != self.default_value.strip():
+                    raise ValueError("整数属性的默认值必须是整数")
+            elif self.data_type in ("decimal", "number"):
+                try:
+                    parsed = float(self.default_value)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("数值属性的默认值格式无效") from exc
+                if not isfinite(parsed):
+                    raise ValueError("数值默认值不能为 NaN 或 Infinity")
+            elif self.data_type == "boolean" and self.default_value.lower() not in ("true", "false"):
+                raise ValueError("布尔属性默认值必须为 true 或 false")
+            elif self.data_type in ("enum", "text") and not self.default_value.strip():
+                raise ValueError("文本/枚举属性默认值不能为空")
+            if self.data_type in ("integer", "decimal", "number"):
+                numeric = float(self.default_value)
+                if self.min_value is not None and numeric < self.min_value:
+                    raise ValueError("默认值不能低于属性最小值")
+                if self.max_value is not None and numeric > self.max_value:
+                    raise ValueError("默认值不能高于属性最大值")
+        if self.default_policy == "explicit_zero":
+            if self.min_value is not None and self.min_value > 0 or self.max_value is not None and self.max_value < 0:
+                raise ValueError("明确为零的默认值超出属性范围")
+        if len(set(self.original_labels)) != len(self.original_labels):
+            raise ValueError("原著别名不能重复")
+        if len({source.source_id for source in self.sources}) != len(self.sources):
+            raise ValueError("同一属性不能重复关联同一来源")
+        return self
 
 
 class Growth(Model):
@@ -128,13 +204,21 @@ def validate_database(conn):
         profession_ids = {row[0] for row in conn.execute("SELECT entity_id FROM professions")}
         for profession_id in profession_ids:
             validate(read(conn, profession_id))
-        for state in conn.execute("SELECT profession_id,revision FROM profession_mechanics_state"):
-            latest = conn.execute(
-                "SELECT MAX(revision) FROM profession_mechanics_versions WHERE profession_id=?",
-                (state["profession_id"],),
-            ).fetchone()[0]
-            if state["revision"] < 0 or (state["revision"] and latest != state["revision"]):
-                raise StorageError("职业成长配置版本状态与历史记录不一致："+state["profession_id"])
+        state_revisions = {
+            row["profession_id"]: row["revision"]
+            for row in conn.execute("SELECT profession_id,revision FROM profession_mechanics_state")
+        }
+        latest_revisions = {
+            row["profession_id"]: row["latest"]
+            for row in conn.execute(
+                "SELECT profession_id,MAX(revision) AS latest FROM profession_mechanics_versions GROUP BY profession_id"
+            )
+        }
+        for profession_id in set(state_revisions) | set(latest_revisions):
+            current_revision = state_revisions.get(profession_id, 0)
+            latest_revision = latest_revisions.get(profession_id) or 0
+            if current_revision < 0 or latest_revision != current_revision:
+                raise StorageError("职业成长配置版本状态与历史记录不一致："+profession_id)
         for row in conn.execute("SELECT profession_id,revision,plan_json FROM profession_mechanics_versions"):
             payload = json.loads(row["plan_json"])
             Plan.model_validate(payload)

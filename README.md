@@ -30,7 +30,7 @@ HMS_DATA_DIR 可显式覆盖为绝对路径，用于独立测试/自定义数据
 - 原著资料及人物属性计算、职阶、规则覆盖仍待后续版本。
 
 ## 开发和测试
-Git 标签 v0.2.0 / v0.2.1 / v0.2.2。数据库、备份、依赖缓存均不随发布包分发。
+Git 标签 v0.2.0 / v0.2.1 / v0.2.2；0.3.0 A2/B1 在 main 后续开发提交上迭代。数据库、备份、依赖缓存均不随发布包分发。
 前端构建：在 frontend 执行 npm ci、npm run build。
 小版本验证受影响功能；主要命令：
 ```
@@ -45,7 +45,7 @@ python tests/test_storage_ui.py
 
 打开职业资料的「查看 / 编辑」，进入「职阶与成长」。新职业先保存资料，再创建共享属性、添加职阶和逐级成长、配置进阶分支。选择起始职阶和等级后点击「预览成长」，可在草稿上试走路线。点击「保存成长配置」单独保存规则。共享属性在创建时立即保存。原有职业资料及其历史保留，旧职业的文本成长规则不会自动转换为数值。
 
-- 用原有资料接口创建职业。使用 `GET /api/mechanics/attributes` 查询属性 ID，也可用 `POST /api/mechanics/attributes` 提交 `key`、`name` 和可选的 `unit` 创建属性。
+- 用原有资料接口创建职业。使用 `GET /api/mechanics/attributes` 查询属性 ID；`POST /api/mechanics/attributes` 可创建完整属性定义，`PUT /api/mechanics/attributes/{attribute_id}` 编辑，`POST /api/mechanics/attributes/{attribute_id}/archive` 归档。属性被职业成长引用后，内部 key 不允许修改。
 - 用 `GET /api/professions/{profession_id}/mechanics` 读取职阶配置。用同一路径的 `PUT` 一次性保存整套配置，遗漏的职阶和分支会从这套配置中移除。
 - 每个职阶填写独立的等级上限。逐级成长是到达该等级时获得的固定增量，可以为负数或显式为零。来源可填原有资料来源 ID。
 - 进阶边指向同一职业内另一职阶，可设置前一职阶的最低等级。将互斥路线填入同一个 `choice_group`，预览时同一组最多选择一条边。未填组的进阶只检查前置职阶和等级。分支数可按职业配置。
@@ -68,4 +68,4 @@ python tests/test_storage_ui.py
 }
 ```
 
-SQLite schema 升为 4。原有 schema 0–3 通过已有备份与候选库流程迁移，新职阶表初始为空。新版 JSON 导出为格式版本 3，仍支持导入版本 2；旧版导出本身不含职阶数据，导入为整库替换。
+SQLite schema 当前为 6。schema 0–5 通过备份与候选库流程迁移。JSON 导出格式当前为版本 5，兼容导入版本 2、3、4、5；导入为整库替换。属性字典 B1 增加元数据及证据来源表，旧属性迁移为“无默认值”策略，不把历史 SQL 默认值 0 当作明确零。

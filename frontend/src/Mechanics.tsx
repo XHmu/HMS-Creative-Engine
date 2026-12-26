@@ -12,6 +12,13 @@ type Result = {
   trace:(Growth & Step)[]
   next_transitions:(Edge & {eligible:boolean})[]
 }
+type AttributeDef = {
+  id:string, key:string, name:string, category:string, data_type:string, unit:string|null,
+  default_policy:string, default_value:string|null, min_value:number|null, max_value:number|null,
+  display_group:string, display_order:number, is_advanced:boolean, description:string|null,
+  original_labels:string[], visibility_group:string, is_resource:boolean, has_current_max:boolean,
+  status:'active'|'archived', sources:{source_id:string,evidence_level:string,evidence_type:string,confidence:number|null,notes:string|null}[]
+}
 type Props = {
   id:string
   api:(path:string, method?:string, body?:unknown)=>Promise<any>
@@ -23,7 +30,8 @@ const signed = (n:number) => (n>0?'+':'') + Number(n.toPrecision(14))
 export default function Mechanics({id,api,sources}:Props) {
   const url = '/professions/'+encodeURIComponent(id)+'/mechanics'
   const [plan,setPlan] = useState<Plan>()
-  const [attrs,setAttrs] = useState<{id:string,name:string,key:string,unit:string|null}[]>([])
+  const [attrs,setAttrs] = useState<AttributeDef[]>([])
+  const [editingAttribute,setEditingAttribute] = useState<AttributeDef|null>(null)
   const [path,setPath] = useState<Step[]>([])
   const [result,setResult] = useState<Result>()
   const [error,setError] = useState('')
@@ -99,23 +107,104 @@ export default function Mechanics({id,api,sources}:Props) {
       })}>添加职阶</button>
     </div>
     <form id="route-preview" onSubmit={e=>e.preventDefault()}/>
-    <details><summary>创建共享属性</summary>
-      <form className="mech-row" onSubmit={e=>{
-        e.preventDefault()
-        const form=e.currentTarget
-        const data=Object.fromEntries(new FormData(form))
-        run(async()=>{
-          const added=await api('/mechanics/attributes','POST',data)
-          setAttrs([...attrs,added])
-          form.reset()
-          setMessage('已创建属性 '+added.name)
-        })
-      }}>
-        <label>属性名称<input name="name" required maxLength={120}/></label>
-        <label>英文标识<input name="key" required pattern={keyPattern} placeholder="如 strength" title="小写字母开头，可用小写字母、数字和下划线，最多64位"/></label>
-        <label>单位（可选）<input name="unit" maxLength={40}/></label>
-        <button disabled={busy}>创建属性</button>
-      </form>
+    <details open={attrs.length===0 || editingAttribute!==null}>
+      <summary>属性字典 · {attrs.length} 项</summary>
+      <div className="inset">
+        <div className="mech-row">
+          <strong>{editingAttribute ? '编辑属性定义' : '新增共享属性'}</strong>
+          {editingAttribute && <button type="button" className="light" onClick={()=>setEditingAttribute(null)}>取消编辑</button>}
+        </div>
+        <form key={editingAttribute?.id || 'new-attribute'} className="mech-row" onSubmit={e=>{
+          e.preventDefault()
+          const form=e.currentTarget
+          const fd=new FormData(form)
+          const raw=Object.fromEntries(fd.entries()) as Record<string,string>
+          const policy=raw.default_policy || 'no_default'
+          const sourceId=raw.source_id || ''
+          const retainedSources=editingAttribute?.sources || []
+          const sourceLinks=sourceId
+            ? [...retainedSources.filter(x=>x.source_id!==sourceId),{
+                ...(retainedSources.find(x=>x.source_id===sourceId)||{}),
+                source_id:sourceId,evidence_level:raw.evidence_level || 'A',
+                evidence_type:retainedSources.find(x=>x.source_id===sourceId)?.evidence_type || 'explicit'
+              }]
+            : retainedSources
+          const payload:any={
+            key:raw.key,name:raw.name,category:raw.category,data_type:raw.data_type,
+            unit:raw.unit || null,default_policy:policy,
+            default_value:policy==='no_default'?null:(policy==='explicit_zero'?'0':(raw.default_value || null)),
+            min_value:raw.min_value===''?null:Number(raw.min_value),
+            max_value:raw.max_value===''?null:Number(raw.max_value),
+            display_group:raw.display_group || '基础属性',display_order:Number(raw.display_order || 0),
+            is_advanced:raw.is_advanced==='true',description:raw.description || null,
+            original_labels:(raw.original_labels || '').split(/[，,]/).map(x=>x.trim()).filter(Boolean),
+            visibility_group:raw.visibility_group || 'basic',
+            is_resource:raw.is_resource==='true',has_current_max:raw.has_current_max==='true',
+            status:raw.status || 'active',
+            sources:sourceLinks
+          }
+          run(async()=>{
+            const saved=await api(editingAttribute?'/mechanics/attributes/'+editingAttribute.id:'/mechanics/attributes',editingAttribute?'PUT':'POST',payload)
+            setAttrs(current=>editingAttribute?current.map(a=>a.id===saved.id?saved:a).sort((a,b)=>a.display_order-b.display_order):[...current,saved].sort((a,b)=>a.display_order-b.display_order))
+            setEditingAttribute(null)
+            form.reset()
+            setMessage((editingAttribute?'已更新':'已创建')+'属性 '+saved.name)
+          })
+        }}>
+          <label>名称<input name="name" required maxLength={120} defaultValue={editingAttribute?.name||''}/></label>
+          <label>英文标识<input name="key" required pattern={keyPattern} maxLength={64} defaultValue={editingAttribute?.key||''} placeholder="strength"/></label>
+          <label>分类<select name="category" defaultValue={editingAttribute?.category||'base'}>
+            <option value="base">基础属性</option><option value="derived">衍生属性</option><option value="resource">资源属性</option><option value="special">特殊属性</option>
+          </select></label>
+          <label>数据类型<select name="data_type" defaultValue={editingAttribute?.data_type||'integer'}>
+            <option value="integer">整数</option><option value="decimal">小数</option><option value="number">数值（兼容）</option><option value="boolean">布尔</option><option value="enum">枚举</option><option value="text">文本</option>
+          </select></label>
+          <label>单位<input name="unit" maxLength={40} defaultValue={editingAttribute?.unit||''} placeholder="点 / % / 欧纳"/></label>
+          <label>显示分组<input name="display_group" maxLength={80} defaultValue={editingAttribute?.display_group||'基础属性'}/></label>
+          <label>显示顺序<input name="display_order" type="number" min={-10000} max={10000} defaultValue={editingAttribute?.display_order??0}/></label>
+          <label>可见性<select name="visibility_group" defaultValue={editingAttribute?.visibility_group||'basic'}>
+            <option value="basic">基础</option><option value="advanced">高级</option><option value="hidden">隐藏</option><option value="debug">调试</option>
+          </select></label>
+          <label>默认值策略<select name="default_policy" defaultValue={editingAttribute?.default_policy||'no_default'}>
+            <option value="no_default">无默认值（未知不补零）</option><option value="explicit_zero">明确为零</option><option value="configured_default">指定默认值</option>
+          </select></label>
+          <label>指定默认值<input name="default_value" defaultValue={editingAttribute?.default_value||''} placeholder="仅指定默认值策略使用"/></label>
+          <label>最小值<input name="min_value" type="number" step="any" defaultValue={editingAttribute?.min_value??''}/></label>
+          <label>最大值<input name="max_value" type="number" step="any" defaultValue={editingAttribute?.max_value??''}/></label>
+          <label>原著别名（逗号分隔）<input name="original_labels" defaultValue={(editingAttribute?.original_labels||[]).join('，')}/></label>
+          <label>说明<textarea name="description" rows={2} defaultValue={editingAttribute?.description||''}/></label>
+          <label>关联原著出处<select name="source_id" defaultValue={editingAttribute?.sources?.[0]?.source_id||''}>
+            <option value="">暂不关联</option>{sources.map(source=><option key={source.id} value={source.id}>{source.title}{source.chapter_number?` · 第${source.chapter_number}章`:''}</option>)}
+          </select></label>
+          <label>证据等级<select name="evidence_level" defaultValue={editingAttribute?.sources?.[0]?.evidence_level||'A'}>
+            <option value="A">A · 原著明确</option><option value="B">B · 数学推导</option><option value="C">C · 机制推测</option><option value="D">D · 未知/缺资料</option><option value="E">E · 存在冲突</option>
+          </select></label>
+          <label className="mech-check"><input type="checkbox" name="is_advanced" value="true" defaultChecked={editingAttribute?.is_advanced||false}/> 高级属性</label>
+          <label className="mech-check"><input type="checkbox" name="is_resource" value="true" defaultChecked={editingAttribute?.is_resource||false}/> 资源属性</label>
+          <label className="mech-check"><input type="checkbox" name="has_current_max" value="true" defaultChecked={editingAttribute?.has_current_max||false}/> 拥有当前值/上限</label>
+          <label>状态<select name="status" defaultValue={editingAttribute?.status||'active'}>
+            <option value="active">启用</option><option value="archived">归档</option>
+          </select></label>
+          <button disabled={busy}>{editingAttribute?'保存属性修改':'创建属性'}</button>
+        </form>
+        <div className="tablewrap">
+          <table><thead><tr><th>属性</th><th>分类</th><th>类型/单位</th><th>证据</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>{attrs.map(a=><tr key={a.id}>
+              <td><strong>{a.name}</strong><small>{a.key}</small></td>
+              <td>{a.category}</td><td>{a.data_type} / {a.unit||'—'}</td>
+              <td>{a.sources?.map(x=>x.evidence_level).join(', ')||'待补证据'}</td>
+              <td>{a.status==='archived'?'已归档':'启用'}</td>
+              <td><button type="button" className="light" onClick={()=>setEditingAttribute(a)}>编辑</button>
+                {a.status==='active'&&<button type="button" className="light" disabled={busy} onClick={()=>run(async()=>{
+                  const saved=await api('/mechanics/attributes/'+a.id+'/archive','POST')
+                  setAttrs(current=>current.map(x=>x.id===a.id?saved:x))
+                  if(editingAttribute?.id===a.id)setEditingAttribute(saved)
+                  setMessage('属性已归档，历史引用保留')
+                })}>归档</button>}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </div>
     </details>
     <details className="inset" open={history.length>0}>
       <summary>成长配置历史（当前 V{plan.revision}）</summary>
@@ -162,7 +251,7 @@ export default function Mechanics({id,api,sources}:Props) {
           {s.growth.map((g,j)=><div className="mech-row" key={j}>
             <label>达到等级<input type="number" required min={1} max={s.max_level} value={g.level||''} onChange={e=>edit(x=>x.growth[j].level=+e.target.value)}/></label>
             <label>属性<select required value={g.attribute_id} onChange={e=>edit(x=>x.growth[j].attribute_id=e.target.value)}>
-              <option value="">选择属性</option>{attrs.map(a=><option key={a.id} value={a.id}>{a.name} · {a.key}</option>)}
+              <option value="">选择属性</option>{attrs.map(a=><option key={a.id} value={a.id} disabled={a.status==="archived" && a.id!==g.attribute_id}>{a.name} · {a.key}{a.status==="archived" ? "（已归档）" : ""}</option>)}
             </select></label>
             <label>该级增量<input type="number" step="any" required value={Number.isNaN(g.amount)?'':g.amount} onChange={e=>edit(x=>x.growth[j].amount=e.target.valueAsNumber)}/></label>
             <label>来源<select value={g.source_id||''} onChange={e=>edit(x=>x.growth[j].source_id=e.target.value||null)}>

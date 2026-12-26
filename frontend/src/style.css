@@ -11,3 +11,5 @@ aside button{justify-content:flex-start} @media(max-width:800px){aside button{ju
 .mechanics strong{color:#226451;font-size:15px}
 .mechanics button:disabled{cursor:not-allowed}
 .mechanics .inset input,.mechanics .inset select{background:white}
+
+.mechanics .mech-check{display:flex;flex-direction:row;align-items:center;gap:8px;flex:0 1 auto;white-space:nowrap}.mechanics .mech-check input{width:auto}

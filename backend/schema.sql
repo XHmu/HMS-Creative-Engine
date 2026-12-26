@@ -67,3 +67,34 @@ CREATE TABLE IF NOT EXISTS profession_mechanics_versions (
 );
 CREATE INDEX IF NOT EXISTS ix_profession_mechanics_versions
 ON profession_mechanics_versions(profession_id, revision DESC);
+
+
+-- Schema v6: attribute dictionary metadata and evidence links.
+-- Existing attribute_definitions columns remain unchanged for backward compatibility.
+CREATE TABLE IF NOT EXISTS attribute_definition_metadata (
+    attribute_id TEXT PRIMARY KEY REFERENCES attribute_definitions(id) ON DELETE CASCADE,
+    description TEXT,
+    original_labels_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(original_labels_json)),
+    default_policy TEXT NOT NULL DEFAULT 'no_default'
+        CHECK (default_policy IN ('no_default','explicit_zero','configured_default')),
+    visibility_group TEXT NOT NULL DEFAULT 'basic'
+        CHECK (visibility_group IN ('basic','advanced','hidden','debug')),
+    is_resource INTEGER NOT NULL DEFAULT 0 CHECK (is_resource IN (0,1)),
+    has_current_max INTEGER NOT NULL DEFAULT 0 CHECK (has_current_max IN (0,1)),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived'))
+);
+CREATE TABLE IF NOT EXISTS attribute_definition_sources (
+    id INTEGER PRIMARY KEY,
+    attribute_id TEXT NOT NULL REFERENCES attribute_definitions(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES source_references(id) ON DELETE RESTRICT,
+    evidence_level TEXT NOT NULL CHECK (evidence_level IN ('A','B','C','D','E')),
+    evidence_type TEXT NOT NULL DEFAULT 'explicit'
+        CHECK (evidence_type IN ('explicit','inferred','supplement')),
+    confidence REAL CHECK (confidence IS NULL OR confidence BETWEEN 0 AND 1),
+    notes TEXT,
+    UNIQUE(attribute_id, source_id)
+);
+CREATE INDEX IF NOT EXISTS ix_attribute_definition_sources_attribute
+ON attribute_definition_sources(attribute_id);
+CREATE INDEX IF NOT EXISTS ix_attribute_definition_sources_source
+ON attribute_definition_sources(source_id);
