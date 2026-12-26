@@ -216,7 +216,8 @@ async def local_only(request:Request,call_next):
     if request.headers.get("host","").split(":")[0] not in ("127.0.0.1","localhost","testserver"):
         return JSONResponse({"detail":"仅允许本机访问"},403)
     origin=request.headers.get("origin")
-    if origin and origin not in ("http://127.0.0.1:8000","http://localhost:8000","http://testserver"):
+    port = getattr(request.app.state, "listen_port", 8000)
+    if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}", "http://testserver"):
         return JSONResponse({"detail":"拒绝跨站请求"},403)
     return await call_next(request)
 @app.exception_handler(sqlite3.IntegrityError)
