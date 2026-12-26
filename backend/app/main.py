@@ -1,4 +1,4 @@
-"""Foundation 0.2.1 API. All writes serialized in a single local server process."""
+"""Foundation 0.2.2 API. All writes serialized in a single local server process."""
 import asyncio
 import json
 import os
@@ -13,16 +13,15 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
-from backend.app.core.config import PROJECT_ROOT
+from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
 from backend.app.services import storage
 from contextlib import closing
 from typing import Literal
-VERSION="0.2.1"
 SNAPSHOT_FORMAT=1
 # A whole-database restore/import or server restart invalidates open editors.
 REVISION_EPOCH=uuid.uuid4().hex
 
-DATA = Path(os.environ.get("HMS_DATA_DIR", PROJECT_ROOT / "data")).resolve()
+DATA, DATA_MODE = resolve_data_dir()
 DB = DATA / "hms.db"
 BACKUPS = DATA / "backups"
 LOCK = threading.RLock()
@@ -185,8 +184,10 @@ async def auto_loop():
             logging.exception("Automatic backup failed")
 @asynccontextmanager
 async def lifespan(app):
+    require_prepared_database(DATA, DATA_MODE)
     DATA.mkdir(parents=True,exist_ok=True);BACKUPS.mkdir(exist_ok=True)
     with storage.data_lock(DATA):
+        require_prepared_database(DATA, DATA_MODE)
         with LOCK:
             storage.initialize(DB,BACKUPS,SCHEMA,TABLES,repair=repair_legacy,validate=check)
             with closing(connect()) as c:
@@ -214,7 +215,7 @@ def integrity(request,exc): return JSONResponse({"detail":"数据冲突或关联
 @app.exception_handler(sqlite3.DatabaseError)
 def db_error(request,exc): return JSONResponse({"detail":"数据库操作失败："+str(exc)},400)
 @app.get("/api/health")
-def health(): return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION}
+def health(): return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE}
 @app.get("/api/entities")
 def listing(q:str="",entity_type:str="",include_archived:bool=False):
     with transaction() as c:
