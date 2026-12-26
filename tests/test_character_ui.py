@@ -84,7 +84,7 @@ def main():
                     continue
                 assert health["data_mode"] == "custom"
                 assert Path(health["data_dir"]).resolve() == Path(temp).resolve()
-                assert health["version"] == "0.4.0"
+                assert health["version"] == "0.4.1"
                 break
             else:
                 raise RuntimeError("测试服务未就绪")

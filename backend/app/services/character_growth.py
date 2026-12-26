@@ -13,7 +13,7 @@ EventKind = Literal[
     "profession_level_up", "profession_stage_advancement", "profession_branch_selection",
     "profession_acquired", "profession_removed", "life_tier_advancement", "race_evolution",
     "attribute_allocation", "skill_acquired", "skill_level_up", "equipment_acquired",
-    "equipment_removed", "manual_adjustment",
+    "skill_removed", "equipment_removed", "manual_adjustment",
 ]
 
 
@@ -32,7 +32,7 @@ class Command(BaseModel):
     stage_key: str | None = None
     level: Count | None = Field(default=None, ge=1)
     skill_kind: Literal["skill", "perk"] = "skill"
-    effect_ref: str | None = None
+    effect_ref: Title | None = None
     before: dict | None = None
     after: dict | None = None
 
@@ -79,6 +79,11 @@ def profession_command(c, eid, command):
     if command.kind == "profession_acquired":
         if not command.definition_id or not command.role or not command.stage_key:
             raise StorageError("请选择职业、主副职业和起始职阶")
+        if c.execute(
+            "SELECT 1 FROM character_professions WHERE character_id=? AND profession_id=? AND role=? AND active=1",
+            (eid, command.definition_id, command.role),
+        ).fetchone():
+            raise StorageError("该主副职位置已有相同职业")
         plan = mechanics.read(c, command.definition_id)
         path = [mechanics.Progress(stage_key=command.stage_key, level=1)]
         mechanics.preview(plan, path)
@@ -143,7 +148,7 @@ def possession_command(c, eid, command):
         return None, instance(c, table, eid, key)
 
     before = instance(c, table, eid, command.instance_id)
-    if not is_skill:
+    if command.kind.endswith("_removed"):
         c.execute(f"UPDATE {table} SET active=0 WHERE id=?", (before["id"],))
         return before, dict(before, active=0)
     if before["level"] is None:
@@ -163,8 +168,8 @@ def apply(c, eid, command, timestamp):
         before, after = possession_command(c, eid, command)
     else:
         before, after = command.before, command.after
-        if before is None or after is None or before == after:
-            raise StorageError("请记录不同的事件前后状态")
+        if before == after:
+            raise StorageError("请至少提供一侧状态，前后状态不能相同")
     c.execute("INSERT INTO growth_events VALUES (?,?,?,?,?,?,?,?,?,?)", (
         uuid4().hex, eid, command.expected_growth_revision+1, command.kind, command.chapter,
         command.source_id, command.evidence, json.dumps(before, ensure_ascii=False, allow_nan=False),

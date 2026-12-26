@@ -171,6 +171,7 @@ def build_candidate(path, schema, tables, *, source=None, payload=None, repair, 
             repair(dst)
             validate(dst)
             dst.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        structural_check(dst)
 
 def initialize(db, backups, schema, tables, *, repair, validate):
     """All noncanonical schemas are migrated on a disposable copy. Newer schema

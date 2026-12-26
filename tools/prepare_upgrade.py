@@ -34,8 +34,7 @@ def prepare(source, destination, *, allow_empty=False):
         storage.copy_database(source/"hms.db",stage/"hms.db")
         with closing(storage.connect(stage/"hms.db")) as c:
             c.execute("PRAGMA journal_mode=DELETE")
-            if [r[0] for r in c.execute("PRAGMA integrity_check")]!=["ok"]:
-                raise ValueError("Source SQLite integrity check failed")
+            storage.structural_check(c)
             if storage.version(c) not in storage.SUPPORTED:
                 raise ValueError("Source database version is newer or unsupported")
             if "entities" not in {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}:

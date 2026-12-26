@@ -21,6 +21,7 @@ class Effect(BaseModel):
     from_attribute_id: str | None = None
     source_id: str | None = None
     instance_id: str | None = None
+    effect_ref: Title | None = None
     rule_version: Title
     evidence_level: Title
     description: Title
@@ -30,6 +31,7 @@ class Effect(BaseModel):
 class Calculation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    confirmed_secondary_ids: set[Title] | None = None
     base: list[AttributeValue] = Field(default_factory=list, max_length=10000)
     effects: list[Effect] = Field(default_factory=list, max_length=10000)
 
@@ -66,14 +68,48 @@ def calculate(c, eid, request):
     possession_roles = {"equipment": "equipment", "skill": "skill", "perk": "perk"}
     instances = {item["id"]: ("equipment", item) for item in state["equipment"] if item["active"]}
     instances.update({item["id"]: (item["kind"], item) for item in state["skills"] if item["active"]})
-    referenced_instances = {effect.instance_id for effect in request.effects if effect.instance_id}
+    referenced_instances = set()
+    seen = set()
+    for effect in request.effects:
+        if effect.phase in possession_roles:
+            linked = instances.get(effect.instance_id)
+            if not linked or linked[0] != effect.phase:
+                raise StorageError("效果必须引用该人物相同类型的有效实例")
+            ref = linked[1]["effect_ref"]
+            if not ref or not ref.strip() or ("effect_ref" in effect.model_fields_set and effect.effect_ref != ref):
+                raise StorageError("效果引用 effect_ref 缺失或与实例不符")
+            referenced_instances.add(effect.instance_id)
+        elif effect.instance_id is not None:
+            raise StorageError("此阶段不能引用技能或装备实例")
+        if effect.operation != "convert" and effect.from_attribute_id is not None:
+            raise StorageError("仅转换效果可指定输入属性")
+        origin = effect.instance_id or (effect.source_id, effect.effect_ref or effect.rule_version)
+        identity = (effect.phase, origin, effect.attribute_id, effect.operation, effect.from_attribute_id)
+        if identity in seen:
+            raise StorageError("同一来源的效果重复，请检查计算明细")
+        seen.add(identity)
     for key, (role, item) in instances.items():
         if item["effect_ref"] and key not in referenced_instances:
-            global_notes.append(f"{possession_roles[role]} 实例 {key} 的效果引用尚未解析")
+            global_notes.append(f"{possession_roles[role]} 实例 {key} 的效果范围待核实")
 
+    active_secondary = {item["id"] for item in state["professions"]
+                        if item["active"] and item["role"] == "secondary"}
+    if request.confirmed_secondary_ids and not request.confirmed_secondary_ids <= active_secondary:
+        raise StorageError("副职业确认列表包含无效实例")
+    careers = set()
     for item in state["professions"]:
         if not item["active"]:
             continue
+        career = (item["role"], item["profession_id"])
+        if career in careers:
+            raise StorageError("存在重复生效的同角色职业，请核实")
+        careers.add(career)
+        if item["role"] == "secondary":
+            if request.confirmed_secondary_ids is None:
+                global_notes.append("兼容旧请求：副职业按自身绑定版本预览，适用性待核实")
+            elif item["id"] not in request.confirmed_secondary_ids:
+                global_notes.append(f"副职业 {item['profession_id']} 成长适用性待核实，未计入")
+                continue
         plan = mechanics.historical_plan(c, item["profession_id"], item["rule_revision"])
         path = [mechanics.Progress.model_validate(step) for step in item["path"]]
         result = mechanics.preview(plan, path)
@@ -87,11 +123,11 @@ def calculate(c, eid, request):
             add_step("profession", key, before+effect["amount"] if before is not None else None,
                      amount=effect["amount"], source_id=effect["source_id"], evidence_level="待核实",
                      rule_version=str(item["rule_revision"]), description=f"{effect['stage_key']} Lv.{effect['level']}",
-                     instance_id=item["id"])
+                     instance_id=item["id"], role=item["role"], profession_id=item["profession_id"])
 
     for phase in PHASES[2:-1]:
         # Conversions read the start-of-phase values so reciprocal rules cannot recurse.
-        inputs = values.copy()
+        inputs = {key: value for key, value in values.items() if not uncertainties[key]}
         for effect in request.effects:
             if effect.phase != phase:
                 continue
@@ -102,8 +138,6 @@ def calculate(c, eid, request):
             if effect.operation == "convert" and source not in attributes:
                 raise StorageError("转换效果需要有效的输入属性")
             linked = instances.get(effect.instance_id) if effect.instance_id else None
-            if effect.instance_id and (linked is None or linked[0] != phase):
-                raise StorageError("效果必须引用该人物相同类型的有效实例")
             if effect.applies is False:
                 continue
             before = values.get(key)
@@ -118,15 +152,15 @@ def calculate(c, eid, request):
             add_step(phase, key, after, amount=effect.amount, source_id=effect.source_id,
                      evidence_level=effect.evidence_level, rule_version=effect.rule_version,
                      description=effect.description, instance_id=effect.instance_id,
-                     effect_ref=linked[1]["effect_ref"] if linked else None)
+                     effect_ref=linked[1]["effect_ref"] if linked else effect.effect_ref)
 
     return {
         "phases": PHASES,
         "attributes": [
             {"attribute_id": key, "known_subtotal": value,
-             "value": value if not uncertainties[key] and not global_notes else None,
-             "status": "unknown" if value is None or uncertainties[key] or global_notes else "derived",
-             "reasons": uncertainties[key] + global_notes}
+             "value": value if not uncertainties[key] else None,
+             "status": "unknown" if value is None or uncertainties[key] else "derived",
+             "reasons": uncertainties[key]}
             for key, value in values.items()
         ],
         "notes": global_notes,

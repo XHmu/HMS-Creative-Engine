@@ -35,7 +35,7 @@ class FoundationTests(unittest.TestCase):
                 v=c.get(entity_url).json();path += "?expected_version="+str(v["current_version"])+"&expected_revision="+v["revision_token"]
             r=c.request(method,path,json=body) if body is not None else c.request(method,path)
             self.assertLess(r.status_code,300,r.text);return r.json()
-        self.assertEqual(call("GET","/api/health")["version"],"0.4.0")
+        self.assertEqual(call("GET","/api/health")["version"],"0.4.1")
         self.assertEqual(call("GET","/api/entities/old_character")["name"],"旧版资料")
         self.assertTrue(any("pre-upgrade" in b["name"] for b in call("GET","/api/backups")))
         self.assertTrue(any("auto" in b["name"] for b in call("GET","/api/backups")))

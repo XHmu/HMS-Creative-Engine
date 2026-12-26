@@ -7,7 +7,7 @@ const phaseNames:Record<string,string>={base:'基础值',profession:'职业',vig
 const events:Record<string,string>={
  profession_acquired:'获得职业',profession_level_up:'职业升级',profession_stage_advancement:'职阶晋升',
  profession_branch_selection:'选择分支',profession_removed:'移除职业',skill_acquired:'获得技能或专长',
- skill_level_up:'技能升级',equipment_acquired:'获得装备',equipment_removed:'移除装备',
+ skill_removed:'技能失效',skill_level_up:'技能升级',equipment_acquired:'获得装备',equipment_removed:'移除装备',
  life_tier_advancement:'生命层次晋升',race_evolution:'种族进化',attribute_allocation:'属性点分配',manual_adjustment:'手动调整'
 }
 const number = (value:FormDataEntryValue|null)=>value===''||value===null?null:Number(value)
@@ -177,11 +177,11 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
    const manual=!kind.startsWith('profession_')&&!kind.startsWith('skill_')&&!kind.startsWith('equipment_')
    setState(await api(url,'POST',{
     kind,chapter:number(f.get('chapter')),expected_growth_revision:state.revision,expected_epoch:state.epoch,
-    source_id:f.get('source_id')||null,evidence:f.get('evidence')||null,
+    source_id:f.get('source_id')||null,evidence:[f.get('certainty'),f.get('evidence')].filter(Boolean).join(' · ')||null,
     definition_id:acquired?definition:null,instance_id:acquired?null:instance||null,
     role:f.get('role'),stage_key:f.get('stage_key'),level:number(f.get('level')),skill_kind:f.get('skill_kind')||'skill',
     effect_ref:f.get('effect_ref')||null,
-    before:manual?{description:f.get('before')}:null,after:manual?{description:f.get('after')}:null,
+    before:manual&&f.get('before')?{description:f.get('before')}:null,after:manual&&f.get('after')?{description:f.get('after')}:null,
    }))
    onChanged()
    setFeedback('成长事件已记录')
@@ -210,8 +210,9 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
      {(kind==='profession_acquired'||isAdvance)&&<label>目标职阶<select name="stage_key" required><option value="">请选择</option>{stages.map(s=><option value={s.stage_key} key={s.stage_key}>{s.name}</option>)}</select></label>}
      {kind==='skill_acquired'&&<label>类型<select name="skill_kind"><option value="skill">技能</option><option value="perk">专长</option></select></label>}
      {acquired&&!isProfession&&<><label>获得时等级<input name="level" type="number" min={1}/></label><label>效果引用<input name="effect_ref"/></label></>}
-     {!isProfession&&!isSkill&&!kind.startsWith('equipment')&&<><label>变化前<input name="before" required/></label><label>变化后<input name="after" required/></label></>}
+     {!isProfession&&!isSkill&&!kind.startsWith('equipment')&&<><label>变化前<input name="before"/></label><label>变化后<input name="after"/></label></>}
      <label>事件来源<select name="source_id">{sourcesList(sources)}</select></label>
+     <label>记载性质<select name="certainty"><option>待核实</option><option>原著明确记载</option><option>推导</option></select></label>
      <label>事件证据<input name="evidence"/></label>
     </div><button disabled={busy||!state}>保存成长事件</button>
    </form>
@@ -228,12 +229,17 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
  const [base,setBase]=useState<Row[]>([])
  const [effects,setEffects]=useState<Row[]>([])
  const [result,setResult]=useState<Row>()
+ const [secondary,setSecondary]=useState<Row[]>([])
+ const [confirmed,setConfirmed]=useState<string[]>([])
  const [possessions,setPossessions]=useState<Row[]>([])
  useEffect(()=>{
   let live=true
   setResult(undefined)
   api(prefix(id)+'/growth').then(state=>{
-   if(live)setPossessions([...state.skills,...state.equipment.map((x:Row)=>({...x,kind:'equipment'}))].filter(x=>x.active))
+   if(!live)return
+   setSecondary(state.professions.filter((x:Row)=>x.active&&x.role==='secondary'))
+   setConfirmed([])
+   setPossessions([...state.skills,...state.equipment.map((x:Row)=>({...x,kind:'equipment'}))].filter(x=>x.active))
   }).catch(e=>{if(live)setError(e.message)})
   return()=>{live=false}
  },[id,api,generation])
@@ -242,10 +248,17 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
  const update=(i:number,key:string,value:unknown)=>{setEffects(effects.map((x,j)=>i===j?{...x,[key]:value}:x));setResult(undefined)}
  return <details className="box"><summary>属性计算明细</summary><form className="form" onSubmit={async e=>{
   e.preventDefault();setBusy(true);setError('');setResult(undefined)
-  try{setResult(await api(prefix(id)+'/calculate','POST',{base,effects}))}catch(err){setError((err as Error).message)}finally{setBusy(false)}
+  const declarations=effects.map(effect=>{
+   const linked=possessions.find(item=>item.id===effect.instance_id)
+   return {...effect,effect_ref:linked?.effect_ref,from_attribute_id:effect.operation==='convert'?effect.from_attribute_id:null}
+  })
+  try{setResult(await api(prefix(id)+'/calculate','POST',{base,effects:declarations,confirmed_secondary_ids:confirmed}))}catch(err){setError((err as Error).message)}finally{setBusy(false)}
  }}>
   <p>填写角色获得加成前的基础值。章节快照记录的面板总值不会参与叠加。未核实的规则可保留为待核实状态。</p>
   <ValueEditor values={base} setValues={v=>{setBase(v);setResult(undefined)}} attrs={attrs} sources={sources} resources={false}/>
+  {secondary.map(job=><label key={job.id}><input type="checkbox" checked={confirmed.includes(job.id)}
+    onChange={e=>{setConfirmed(e.target.checked?[...confirmed,job.id]:confirmed.filter(id=>id!==job.id));setResult(undefined)}}/>
+    确认副职业 {label(items,job.profession_id)} 的规则版本 {job.rule_revision} 适用并计入成长</label>)}
   {effects.map((effect,i)=><div key={i} className="inset twocol">
    <label>效果阶段<select value={effect.phase} onChange={e=>(()=>{setEffects(effects.map((x,j)=>i===j?{...x,phase:e.target.value,instance_id:null}:x));setResult(undefined)})()}>{Object.entries(phaseNames).slice(2,-1).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
    <label>目标属性<select required value={effect.attribute_id} onChange={e=>update(i,'attribute_id',e.target.value)}>{attributeList(attrs)}</select></label>
@@ -253,8 +266,8 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
    {effect.operation==='convert'&&<label>输入属性<select required value={effect.from_attribute_id??''} onChange={e=>update(i,'from_attribute_id',e.target.value)}>{attributeList(attrs)}</select></label>}
    <label>增量 / 倍率 / 转换系数<input required type="number" step="any" value={effect.amount??''} onChange={e=>update(i,'amount',e.target.value===''?null:e.target.valueAsNumber)}/></label>
    <label>规则版本<input required value={effect.rule_version} onChange={e=>update(i,'rule_version',e.target.value)}/></label>
-   {['skill','perk','equipment'].includes(effect.phase)&&<label>关联人物实例<select value={effect.instance_id??''} onChange={e=>update(i,'instance_id',e.target.value||null)}>
-    <option value="">未关联实例</option>{possessions.filter(x=>x.kind===effect.phase).map(x=><option key={x.id} value={x.id}>{label(items,x.definition_id)} · {x.id.slice(0,8)}</option>)}
+   {['skill','perk','equipment'].includes(effect.phase)&&<label>关联人物实例<select required value={effect.instance_id??''} onChange={e=>update(i,'instance_id',e.target.value||null)}>
+    <option value="">未关联实例</option>{possessions.filter(x=>x.kind===effect.phase&&x.effect_ref).map(x=><option key={x.id} value={x.id}>{label(items,x.definition_id)} · {x.id.slice(0,8)}</option>)}
    </select></label>}
    <label>证据等级<input required value={effect.evidence_level} onChange={e=>update(i,'evidence_level',e.target.value)}/></label>
    <label>效果说明<input required value={effect.description} onChange={e=>update(i,'description',e.target.value)}/></label>
@@ -265,7 +278,7 @@ export function CalculationPanel({id,api,attrs,sources,items,generation}:{id:str
   <button type="button" className="light" onClick={()=>{setEffects([...effects,{phase:'vigor',attribute_id:'',operation:'add',amount:null,rule_version:'',description:'',evidence_level:'',applies:true}]);setResult(undefined)}}>添加声明式效果</button>
   <button disabled={busy}>预览属性计算</button>
   {error&&<p role="alert">{error}</p>}
-  {result&&<><h3>计算结果</h3>{result.attributes.length===0&&<p>暂无可计算属性。请提供基础值或已核实效果。</p>}{result.attributes.map((a:Row)=><p key={a.attribute_id}>{label(attrs,a.attribute_id)} · {a.value??'未核实'} {a.value==null&&a.known_subtotal!=null&&`（已知小计 ${a.known_subtotal}）`} {a.reasons.join('、')}</p>)}
+  {result&&<><h3>计算结果</h3>{result.notes.map((note:string,i:number)=><p key={i}>{note}</p>)}{result.attributes.length===0&&<p>暂无可计算属性。请提供基础值或已核实效果。</p>}{result.attributes.map((a:Row)=><p key={a.attribute_id}>{label(attrs,a.attribute_id)} · {a.value??'未核实'} {a.value==null&&a.known_subtotal!=null&&`（已知小计 ${a.known_subtotal}）`} {a.reasons.join('、')}</p>)}
    <div className="tablewrap"><table><thead><tr><th>步骤</th><th>属性</th><th>原值</th><th>修改量</th><th>结果</th><th>依据</th></tr></thead><tbody>
     {result.trace.map((r:Row)=><tr key={r.order}><td>{r.order} · {phaseNames[r.phase]}</td><td>{label(attrs,r.attribute_id)}</td><td>{r.before??'未知'}</td><td>{r.delta??r.amount??'—'}</td><td>{r.after??'未知'}</td><td>{r.description} · {sourceLabel(sources,r.source_id)} · {r.rule_version??'—'} · {r.evidence_level??'待核实'}</td></tr>)}
    </tbody></table></div></>}

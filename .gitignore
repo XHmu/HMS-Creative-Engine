@@ -11,6 +11,8 @@ build/
 
 # Local application data
 data/
+backups/
+**/backups/
 acceptance-data/
 
 # Local environment and secrets
