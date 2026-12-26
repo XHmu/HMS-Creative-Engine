@@ -197,6 +197,51 @@ class CanonImportTests(unittest.TestCase):
         self.assertEqual(self.calculate(base=[forged]).status_code, 400)
         self.assertEqual(self.calculate(snapshot_inputs=[dict(references[1],evidence_level="A")]).status_code, 422)
 
+    def test_verified_non_primary_sources_cannot_support_canon_derivation(self):
+        original = self.batch["records"][0]
+        for chapter, source_type in enumerate(("fan_work", "manual_research", "derived"), start=240):
+            with self.subTest(source_type=source_type):
+                candidate = deepcopy(original)
+                candidate["data_id"] = "test_" + source_type
+                candidate["source"].update(id="source_" + source_type, chapter=chapter,
+                                           source_type=source_type, verification_status="verified")
+                candidate["snapshot"]["chapter"] = chapter
+                stamina = next(row for row in candidate["snapshot"]["attributes"] if row["attribute_id"] == "stamina")
+                stamina.update(status="derived", evidence_level="B", derivation="合成推导说明")
+                self.assertTrue(self.submit({"records":[candidate]}, commit=True)["committed"])
+                reference = self.snapshot_reference("stamina", chapter=chapter, component="maximum_value")
+                response = self.calculate(snapshot_inputs=[reference])
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertIn("缺少可核验的原著或官方依据", response.json()["detail"])
+
+    def test_verified_official_source_supports_canon_derivation_and_recorded_value(self):
+        candidate = self.batch["records"][0]
+        candidate["source"].update(source_type="official_material", verification_status="verified")
+        stamina = next(row for row in candidate["snapshot"]["attributes"] if row["attribute_id"] == "stamina")
+        stamina.update(status="derived", evidence_level="B", derivation="合成推导说明")
+        self.assertTrue(self.submit(commit=True)["committed"])
+        response = self.calculate(snapshot_inputs=[self.snapshot_reference("strength"),
+                                                    self.snapshot_reference("stamina", component="maximum_value")])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([(row["input_kind"], row["after"]) for row in response.json()["trace"]],
+                         [("canon_recorded", 83), ("canon_derived", 4245)])
+
+    def test_b_grade_without_derivation_is_rejected(self):
+        candidate = self.batch["records"][0]
+        candidate["source"]["verification_status"] = "verified"
+        stamina = next(row for row in candidate["snapshot"]["attributes"] if row["attribute_id"] == "stamina")
+        stamina.update(status="derived", evidence_level="B")
+        preview = self.submit()
+        self.assertEqual(preview["counts"]["invalid"], 1)
+        self.assertIn("推导说明", preview["records"][0]["errors"][0]["msg"])
+        stamina["derivation"] = "合成推导说明"
+        self.assertTrue(self.submit(commit=True)["committed"])
+        reference = self.snapshot_reference("stamina", component="maximum_value")
+        with closing(storage.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE snapshot_attribute_values SET derivation=NULL WHERE snapshot_id=? AND attribute_id=?",
+                         (reference["snapshot_id"], reference["attribute_id"]))
+        self.assertEqual(self.calculate(snapshot_inputs=[reference]).status_code, 400)
+
     def test_unverified_and_conflict_inputs_blocked(self):
         self.assertTrue(self.submit(commit=True)["committed"])
         reference = self.snapshot_reference("strength")

@@ -85,6 +85,8 @@ def snapshot_input(c, eid, reference, source_check):
     elif grade == "A" and value.status in ("known", "explicit_zero") and evidence.confirmed_fact:
         kind = "canon_recorded"
     elif grade == "B" and value.status == "derived" and value.derivation and evidence.grade in ("A", "B"):
+        if evidence.source_type not in canon_import.FACT_TYPES:
+            raise StorageError("B 级原著推导缺少可核验的原著或官方依据，可另行作为手动模拟输入")
         kind = "canon_derived"
     else:
         raise StorageError("该字段不具备确定性原著输入资格")

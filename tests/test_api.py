@@ -37,6 +37,16 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual((trace["after"],trace["input_kind"],trace["source_id"],trace["evidence_level"]),
                          (12,"manual",source["id"],"手工测试"))
 
+    def test_manual_simulation_does_not_require_canon_source(self):
+        attr = self.client.post("/api/mechanics/attributes", json={"key":"simulation_test","name":"模拟测试"}).json()
+        response = self.client.post("/api/characters/old_character/calculate", json={"base":[{
+            "attribute_id":attr["id"], "status":"derived", "value":9,
+            "evidence_level":"B", "derivation":"手动模拟前提",
+        }]})
+        self.assertEqual(response.status_code, 200, response.text)
+        trace = response.json()["trace"][0]
+        self.assertEqual((trace["after"], trace["input_kind"], trace["source_id"]), (9, "manual", None))
+
     def test_workflow(self):
         c=self.client
         def call(method,path,body=None):
