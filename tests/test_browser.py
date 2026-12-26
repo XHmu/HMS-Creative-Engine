@@ -39,6 +39,8 @@ def workflow():
         page.get_by_text("v2 · 有效").wait_for()
         page.get_by_text("历史版本",exact=True).click()
         page.get_by_role("row").filter(has_text="v1").get_by_role("button",name="回滚").click()
+        page.get_by_text("回滚差异预览",exact=False).wait_for()
+        page.get_by_role("button",name="确认回滚",exact=True).click()
         page.get_by_text("v3 · 有效").wait_for()
         assert page.get_by_label("名称",exact=True).input_value()=="浏览器原创人物"
         page.get_by_role("button",name="返回列表").click()

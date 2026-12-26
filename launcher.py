@@ -19,7 +19,7 @@ def main():
         for _ in range(120):
             try:
                 with urllib.request.urlopen("http://127.0.0.1:8000/api/health",timeout=1) as r:
-                    if json.load(r).get("version")=="0.2.0":
+                    if json.load(r).get("version")=="0.2.1":
                         webbrowser.open("http://127.0.0.1:8000");return
             except Exception: pass
             time.sleep(.5)

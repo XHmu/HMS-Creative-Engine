@@ -10,7 +10,7 @@ class FoundationTests(unittest.TestCase):
     def setUpClass(cls):
         # simulate an old SQLite database with a pre-existing entry
         with sqlite3.connect(DB) as c:
-            legacy=SCHEMA
+            legacy=(Path(__file__).parent/"fixtures/schema_0_2_0.sql").read_text()
             # 0.1.1 ORM had Python-side defaults rather than SQL server-side defaults.
             legacy=re.sub(r"DEFAULT (?:'[^']*'|CURRENT_TIMESTAMP|[0-9]+)", "", legacy)
             c.executescript(legacy)
@@ -22,9 +22,14 @@ class FoundationTests(unittest.TestCase):
     def test_workflow(self):
         c=self.client
         def call(method,path,body=None):
+            if method=="PUT" and path.startswith("/api/entities/"):
+                v=c.get(path).json();body={**body,"expected_version":v["current_version"],"expected_revision":v["revision_token"]}
+            if method=="DELETE" or (method=="POST" and ("/rollback/" in path or path.endswith("/unarchive"))):
+                entity_url="/".join(path.split("/")[:4])
+                v=c.get(entity_url).json();path += "?expected_version="+str(v["current_version"])+"&expected_revision="+v["revision_token"]
             r=c.request(method,path,json=body) if body is not None else c.request(method,path)
             self.assertLess(r.status_code,300,r.text);return r.json()
-        self.assertEqual(call("GET","/api/health")["version"],"0.2.0")
+        self.assertEqual(call("GET","/api/health")["version"],"0.2.1")
         self.assertEqual(call("GET","/api/entities/old_character")["name"],"旧版资料")
         self.assertTrue(any("pre-upgrade" in b["name"] for b in call("GET","/api/backups")))
         self.assertTrue(any("auto" in b["name"] for b in call("GET","/api/backups")))
@@ -43,10 +48,10 @@ class FoundationTests(unittest.TestCase):
         call("POST",url+"/unarchive")
         self.assertEqual(call("GET",url)["status"],"active")
         invalid={**p,"detail":{"extra_data":"not json"}}
-        self.assertEqual(c.put(url,json=invalid).status_code,400)
+        self.assertEqual(c.put(url,json={**invalid,"expected_version":call("GET",url)["current_version"],"expected_revision":call("GET",url)["revision_token"]}).status_code,400)
         self.assertEqual(call("GET",url)["name"],"原创人物")
         invalid={**p,"relations":[{"target_entity_id":"nonexistent","relation_type":"掌握"}]}
-        self.assertEqual(c.put(url,json=invalid).status_code,409)
+        self.assertEqual(c.put(url,json={**invalid,"expected_version":call("GET",url)["current_version"],"expected_revision":call("GET",url)["revision_token"]}).status_code,409)
         before=call("GET","/api/export")
         backup=call("POST","/api/backups")["name"]
         call("DELETE",url)

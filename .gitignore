@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 *.tsbuildinfo
 data/
+
+/frontend/node_modules

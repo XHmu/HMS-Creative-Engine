@@ -1,4 +1,4 @@
-"""Foundation 0.2.0 API. All writes serialized in a single local server process."""
+"""Foundation 0.2.1 API. All writes serialized in a single local server process."""
 import asyncio
 import json
 import os
@@ -14,6 +14,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT
+from backend.app.services import storage
+from contextlib import closing
+from typing import Literal
+VERSION="0.2.1"
+SNAPSHOT_FORMAT=1
+# A whole-database restore/import or server restart invalidates open editors.
+REVISION_EPOCH=uuid.uuid4().hex
 
 DATA = Path(os.environ.get("HMS_DATA_DIR", PROJECT_ROOT / "data")).resolve()
 DB = DATA / "hms.db"
@@ -30,14 +37,10 @@ FIELDS = {
  "skill": ["skill_category","skill_rank","max_level","profession_id","acquisition_methods_json","prerequisites_json"],
  "equipment": ["equipment_type","quality","required_level","attribute_effects_json","special_effects_json","durability"]
 }
-def now(): return datetime.now(timezone.utc).isoformat()
+def now(): return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 def uid(prefix): return prefix + "_" + uuid.uuid4().hex
 def fail(msg, status=400): raise HTTPException(status,msg)
-def connect(path=DB):
-    c=sqlite3.connect(path, timeout=15)
-    c.row_factory=sqlite3.Row
-    c.execute("PRAGMA foreign_keys=ON")
-    return c
+def connect(path=DB): return storage.connect(path)
 @contextmanager
 def transaction():
     with LOCK:
@@ -70,9 +73,12 @@ def snapshot(c,eid):
     r["sources"]=rows(c,"SELECT source_id,evidence_type,confidence,notes FROM entity_sources WHERE entity_id=? ORDER BY id",(eid,))
     r["provenance"]=rows(c,"SELECT field_path,source_id,evidence_type,notes FROM field_provenance WHERE entity_id=? ORDER BY id",(eid,))
     r["relations"]=rows(c,"SELECT target_entity_id,relation_type,direction,metadata FROM entity_relations WHERE source_entity_id=? ORDER BY id",(eid,))
+    r["revision_token"]=REVISION_EPOCH
     return r
 def record(c,eid,note):
     s=snapshot(c,eid)
+    s.pop("revision_token",None)
+    s["_snapshot_format"]=SNAPSHOT_FORMAT
     insert(c,"entity_versions",{"entity_id":eid,"version_number":s["current_version"],"snapshot_json":json.dumps(s,ensure_ascii=False),"change_note":note,"created_at":now()})
 def baseline(c,eid):
     r=entity(c,eid)
@@ -83,24 +89,26 @@ def bump(c,eid,note):
 class SourceLink(BaseModel):
     model_config=ConfigDict(extra="forbid")
     source_id:str
-    evidence_type:str="explicit"
+    evidence_type:Literal["explicit","inferred","supplement"]="explicit"
     confidence:float|None=Field(None,ge=0,le=1)
     notes:str|None=None
 class Provenance(BaseModel):
     model_config=ConfigDict(extra="forbid")
     field_path:str=Field(min_length=1,max_length=200)
     source_id:str
-    evidence_type:str="explicit"
+    evidence_type:Literal["explicit","inferred","supplement"]="explicit"
     notes:str|None=None
 class Relation(BaseModel):
     model_config=ConfigDict(extra="forbid")
     target_entity_id:str
     relation_type:str=Field(min_length=1,max_length=60)
-    direction:str="directed"
+    direction:Literal["directed","bidirectional"]="directed"
     metadata:str="{}"
 class Entry(BaseModel):
     model_config=ConfigDict(extra="forbid")
     id:str|None=Field(None,min_length=2,max_length=64,pattern=r"^[a-zA-Z0-9_-]+$")
+    expected_version:int|None=Field(None,ge=1)
+    expected_revision:str|None=None
     entity_type:str
     name:str=Field(min_length=1,max_length=200)
     description:str|None=None
@@ -114,7 +122,7 @@ class Entry(BaseModel):
 class Source(BaseModel):
     model_config=ConfigDict(extra="forbid")
     id:str|None=Field(None,pattern=r"^[a-zA-Z0-9_-]+$")
-    source_type:str="canon"
+    source_type:Literal["canon","derived","fanmade","modified"]="canon"
     title:str=Field(min_length=1,max_length=300)
     chapter_number:int|None=Field(None,ge=0)
     chapter_title:str|None=None
@@ -134,12 +142,14 @@ def apply(c,eid,p):
     if not set(p.detail)<=set(fields): fail("未知专属字段")
     d={}
     for k,v in p.detail.items():
-        if v is None or v=="": continue
+        if v is None:
+            d[k]=None; continue
+        if v=="": continue
         if k.endswith("_json") or k=="extra_data": v=json_field(v,k)
         elif k in ("max_level","required_level","is_advanced"):
-            if not isinstance(v,int) or v<0 or (k=="is_advanced" and v not in (0,1)): fail("数值无效："+k)
+            if type(v) is not int or v<0 or (k=="is_advanced" and v not in (0,1)): fail("数值无效："+k)
         elif k=="durability":
-            if not isinstance(v,(float,int)) or not 0<=v<=1e100: fail("耐久无效")
+            if type(v) not in (float,int) or not 0<=v<=1e100: fail("耐久无效")
         elif not isinstance(v,str): fail("文本字段无效："+k)
         if k in ("profession_id","parent_profession_id"):
             if entity(c,v)["entity_type"]!="profession" or v==eid: fail("职业关联无效")
@@ -148,25 +158,24 @@ def apply(c,eid,p):
     t=TYPES[p.entity_type]
     c.execute(f"DELETE FROM {t} WHERE entity_id=?",(eid,))
     insert(c,t,{"entity_id":eid,**d})
+    if p.entity_type=="profession": check_profession_chain(c,eid)
     for t in ("entity_aliases","entity_sources","field_provenance"): c.execute(f"DELETE FROM {t} WHERE entity_id=?",(eid,))
     c.execute("DELETE FROM entity_relations WHERE source_entity_id=?",(eid,))
     for alias in dict.fromkeys(a.strip() for a in p.aliases if a.strip()): insert(c,"entity_aliases",{"entity_id":eid,"alias":alias})
     for s in p.sources: insert(c,"entity_sources",{"entity_id":eid,**s.model_dump()})
-    for s in p.provenance: insert(c,"field_provenance",{"entity_id":eid,**s.model_dump()})
+    for s in p.provenance:
+        if not s.field_path.strip(): fail("字段路径不能为空")
+        insert(c,"field_provenance",{"entity_id":eid,**s.model_dump()})
     for r in p.relations:
-        if r.target_entity_id==eid or r.direction not in ("directed","bidirectional"): fail("关系无效")
+        if not r.relation_type.strip() or r.target_entity_id==eid or r.direction not in ("directed","bidirectional"): fail("关系无效")
         rd=r.model_dump();rd["metadata"]=json_field(rd["metadata"],"metadata")
         insert(c,"entity_relations",{"source_entity_id":eid,**rd})
 def backup(label):
-    with LOCK:
-        target=BACKUPS / f"hms-{label}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"
-        src=connect(); dst=sqlite3.connect(target)
-        try: src.backup(dst)
-        finally: src.close();dst.close()
-        return target.name
+    with LOCK: return storage.make_backup(DB,BACKUPS,label).name
 def auto_backup():
     with LOCK:
-        if not any(datetime.now().timestamp()-p.stat().st_mtime<86400 for p in BACKUPS.glob("hms-auto-*.db")): backup("auto")
+        if not any(datetime.now().timestamp()-p.stat().st_mtime<86400 for p in BACKUPS.glob("hms-auto-*.db")):
+            backup("auto")
 async def auto_loop():
     while True:
         await asyncio.sleep(3600)
@@ -177,22 +186,21 @@ async def auto_loop():
 @asynccontextmanager
 async def lifespan(app):
     DATA.mkdir(parents=True,exist_ok=True);BACKUPS.mkdir(exist_ok=True)
-    existed=DB.exists()
-    if existed:
-        with transaction() as c:
-            v=c.execute("PRAGMA user_version").fetchone()[0]
-            if v>2: raise RuntimeError("数据库来自更高版本")
-        if v<2: backup("pre-upgrade")
-    with transaction() as c:
-        c.execute("PRAGMA journal_mode=WAL")
-        c.executescript(SCHEMA)
-        for r in rows(c,"SELECT id FROM entities"): baseline(c,r["id"])
-        c.execute("PRAGMA user_version=2")
-    auto_backup()
-    task=asyncio.create_task(auto_loop())
-    try: yield
-    finally: task.cancel()
-app=FastAPI(title="HMS Creative Engine",version="0.2.0",lifespan=lifespan)
+    with storage.data_lock(DATA):
+        with LOCK:
+            storage.initialize(DB,BACKUPS,SCHEMA,TABLES,repair=repair_legacy,validate=check)
+            with closing(connect()) as c:
+                c.execute("PRAGMA journal_mode=WAL")
+        auto_backup()
+        task=asyncio.create_task(auto_loop())
+        try: yield
+        finally:
+            task.cancel()
+            try: await task
+            except asyncio.CancelledError: pass
+app=FastAPI(title="HMS Creative Engine",version=VERSION,lifespan=lifespan)
+@app.exception_handler(storage.StorageError)
+def storage_error(request,exc): return JSONResponse({"detail":str(exc)},400)
 @app.middleware("http")
 async def local_only(request:Request,call_next):
     if request.headers.get("host","").split(":")[0] not in ("127.0.0.1","localhost","testserver"):
@@ -203,8 +211,10 @@ async def local_only(request:Request,call_next):
     return await call_next(request)
 @app.exception_handler(sqlite3.IntegrityError)
 def integrity(request,exc): return JSONResponse({"detail":"数据冲突或关联对象不存在："+str(exc)},409)
+@app.exception_handler(sqlite3.DatabaseError)
+def db_error(request,exc): return JSONResponse({"detail":"数据库操作失败："+str(exc)},400)
 @app.get("/api/health")
-def health(): return {"status":"ok","version":"0.2.0"}
+def health(): return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION}
 @app.get("/api/entities")
 def listing(q:str="",entity_type:str="",include_archived:bool=False):
     with transaction() as c:
@@ -227,17 +237,26 @@ def create(p:Entry):
 @app.put("/api/entities/{eid}")
 def update(eid:str,p:Entry):
     with transaction() as c:
-        if entity(c,eid)["entity_type"]!=p.entity_type: fail("不能修改资料类型")
-        baseline(c,eid);apply(c,eid,p);bump(c,eid,"编辑")
+        current=snapshot(c,eid)
+        require_version(current,p.expected_version,p.expected_revision)
+        if current["entity_type"]!=p.entity_type: fail("不能修改资料类型")
+        # Missing properties are not requests to erase. Explicit null/empty is.
+        patch=p.model_dump(exclude_unset=True,exclude={"id","expected_version","expected_revision"})
+        merged={k:current[k] for k in ENTRY_FIELDS}
+        merged.update(patch)
+        if "detail" in patch: merged["detail"]={**current["detail"],**patch["detail"]}
+        baseline(c,eid);apply(c,eid,Entry.model_validate(merged));bump(c,eid,"编辑")
         return snapshot(c,eid)
 @app.delete("/api/entities/{eid}")
-def archive(eid:str):
+def archive(eid:str,expected_version:int|None=None,expected_revision:str|None=None):
     with transaction() as c:
+        require_version(entity(c,eid),expected_version,expected_revision)
         baseline(c,eid);c.execute("UPDATE entities SET status='archived' WHERE id=?",(eid,));bump(c,eid,"归档")
         return {"ok":True}
 @app.post("/api/entities/{eid}/unarchive")
-def unarchive(eid:str):
+def unarchive(eid:str,expected_version:int|None=None,expected_revision:str|None=None):
     with transaction() as c:
+        require_version(entity(c,eid),expected_version,expected_revision)
         baseline(c,eid);c.execute("UPDATE entities SET status='active' WHERE id=?",(eid,));bump(c,eid,"取消归档")
         return snapshot(c,eid)
 @app.get("/api/entities/{eid}/versions")
@@ -245,18 +264,22 @@ def versions(eid:str):
     with transaction() as c:
         entity(c,eid)
         return rows(c,"SELECT version_number,change_note,created_at,snapshot_json FROM entity_versions WHERE entity_id=? ORDER BY version_number DESC",(eid,))
-@app.post("/api/entities/{eid}/rollback/{version}")
-def rollback(eid:str,version:int):
+@app.get("/api/entities/{eid}/rollback/{version}/preview")
+def preview_rollback(eid:str,version:int):
     with transaction() as c:
         current=snapshot(c,eid)
-        old=one(c,"SELECT snapshot_json FROM entity_versions WHERE entity_id=? AND version_number=?",(eid,version))
-        if not old: fail("版本不存在",404)
-        s=json.loads(old["snapshot_json"])
-        keys=Entry.model_fields
-        # Older 0.1 snapshots contain only basic fields; keep missing details/links.
-        payload={k:s.get(k,current.get(k)) for k in keys if k!="id"}
-        apply(c,eid,Entry.model_validate(payload))
-        c.execute("UPDATE entities SET status=? WHERE id=?",(s.get("status",current["status"]),eid))
+        target,complete=rollback_target(c,current,version)
+        changes={k:{"before":current.get(k),"after":target[k]} for k in (*ENTRY_FIELDS,"status") if current.get(k)!=target[k]}
+        return {"expected_version":current["current_version"],"expected_revision":REVISION_EPOCH,"snapshot_complete":complete,"changes":changes}
+@app.post("/api/entities/{eid}/rollback/{version}")
+def rollback(eid:str,version:int,expected_version:int|None=None,expected_revision:str|None=None):
+    with transaction() as c:
+        current=snapshot(c,eid)
+        require_version(current,expected_version,expected_revision)
+        target,_=rollback_target(c,current,version)
+        baseline(c,eid)
+        apply(c,eid,Entry.model_validate({k:target[k] for k in ENTRY_FIELDS}))
+        c.execute("UPDATE entities SET status=? WHERE id=?",(target["status"],eid))
         bump(c,eid,f"回滚至 v{version}")
         return snapshot(c,eid)
 @app.get("/api/sources")
@@ -265,72 +288,156 @@ def sources():
 @app.post("/api/sources")
 def create_source(p:Source):
     with transaction() as c:
+        if not p.title.strip(): fail("来源名称不能为空")
         d=p.model_dump();d["id"]=d["id"] or uid("source");d["created_at"]=now()
         insert(c,"source_references",d);return d
 @app.get("/api/export")
 def export():
     with transaction() as c: return {"format":"hms-foundation","version":2,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
-def validate_tables(c,tables):
-    if not isinstance(tables,dict) or set(tables)!=set(TABLES): fail("不支持的导入表结构")
-    for t in TABLES:
-        if not isinstance(tables[t],list): fail("表必须是数组")
-        allowed=set(columns(c,t))
-        for r in tables[t]:
-            if not isinstance(r,dict) or not set(r)<=allowed or any(isinstance(v,(dict,list)) for v in r.values()): fail("无效表字段："+t)
-def check(c):
-    if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or c.execute("PRAGMA foreign_key_check").fetchone(): fail("数据库完整性检查失败")
+ENTRY_FIELDS = ("entity_type","name","description","source_type","canon_status","detail","aliases","sources","provenance","relations")
+def require_version(current,expected,revision):
+    if expected is None or revision is None: fail("缺少当前资料版本，请刷新后重试",409)
+    if revision!=REVISION_EPOCH: fail("数据库已恢复、导入或重启，请刷新后重试",409)
+    if expected!=current["current_version"]: fail("资料已经被其他操作修改，请刷新后重试",409)
+def check_profession_chain(c,eid):
+    seen=set()
+    while eid is not None:
+        if eid in seen: fail("职业进阶关系存在循环："+eid,409)
+        seen.add(eid)
+        r=one(c,"SELECT parent_profession_id FROM professions WHERE entity_id=?",(eid,))
+        if r is None: fail("职业引用缺少目标档案："+eid,409)
+        eid=r["parent_profession_id"]
+def read_snapshot(raw,eid,kind,number):
+    try: s=json.loads(raw,parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+    except (ValueError,TypeError): fail("无效版本快照："+eid)
+    if not isinstance(s,dict) or not s: fail("无效版本快照："+eid)
+    if "id" in s and s["id"]!=eid: fail("快照人物/资料 ID 不匹配："+eid)
+    if "entity_type" in s and s["entity_type"]!=kind: fail("快照资料类型不匹配："+eid)
+    if "current_version" in s and s["current_version"]!=number: fail("快照版本号不匹配："+eid)
+    if "status" in s and s["status"] not in ("active","archived"): fail("快照状态无效："+eid)
+    if "source_type" in s and (not isinstance(s["source_type"],str) or s["source_type"] not in SOURCE_TYPES): fail("快照来源无效："+eid)
+    if "canon_status" in s and (not isinstance(s["canon_status"],str) or s["canon_status"] not in STATUS): fail("快照核实状态无效："+eid)
+    if "name" in s and (not isinstance(s["name"],str) or not s["name"].strip()): fail("快照名称无效："+eid)
+    if "description" in s and s["description"] is not None and not isinstance(s["description"],str): fail("快照简介无效："+eid)
+    if "detail" in s and (not isinstance(s["detail"],dict) or not set(s["detail"])<=set(FIELDS[kind])): fail("快照专属字段无效："+eid)
+    for key in ("aliases","sources","provenance","relations"):
+        if key in s and not isinstance(s[key],list): fail("快照列表字段无效："+eid)
+    for key,value in s.get("detail",{}).items():
+        if value is None: continue
+        if key.endswith("_json") or key=="extra_data": json_field(value,key)
+        elif key in ("max_level","required_level","is_advanced"):
+            if type(value) is not int or value<0 or key=="is_advanced" and value not in (0,1): fail("快照数值无效："+eid+"/"+key)
+        elif key=="durability":
+            if type(value) not in (int,float) or not 0<=value<=1e100: fail("快照耐久无效："+eid)
+        elif not isinstance(value,str): fail("快照字段类型无效："+eid+"/"+key)
+    marker=s.get("_snapshot_format")
+    if "_snapshot_format" in s and (type(marker) is not int or marker!=SNAPSHOT_FORMAT): fail("未知快照格式："+eid)
+    if marker==SNAPSHOT_FORMAT:
+        if not set((*ENTRY_FIELDS,"id","status","current_version"))<=set(s) or set(s["detail"])!=set(FIELDS[kind]): fail("完整快照缺少字段："+eid)
+    # Validate the shape of all present values, even for a partial legacy snapshot.
+    from pydantic import ValidationError
+    try:
+        Entry.model_validate({**{"entity_type":kind,"name":"legacy"},**{k:s[k] for k in ENTRY_FIELDS if k in s}})
+    except ValidationError: fail("快照内容不合法："+eid)
+    return s,marker==SNAPSHOT_FORMAT
+def rollback_target(c,current,version):
+    old=one(c,"SELECT snapshot_json FROM entity_versions WHERE entity_id=? AND version_number=?",(current["id"],version))
+    if not old: fail("版本不存在",404)
+    s,complete=read_snapshot(old["snapshot_json"],current["id"],current["entity_type"],version)
+    target={k:s.get(k,current[k]) for k in (*ENTRY_FIELDS,"status")}
+    # Explicit empty list clears links; absent keys preserve them. Partial detail
+    # merges individual fields. Complete snapshots have every detail field.
+    if not complete and "detail" in s: target["detail"]={**current["detail"],**s["detail"]}
+    return target,complete
+def repair_legacy(c):
     for r in rows(c,"SELECT * FROM entities"):
-        if r["entity_type"] not in TYPES or r["source_type"] not in SOURCE_TYPES or r["canon_status"] not in STATUS or r["status"] not in ("active","archived") or not isinstance(r["name"],str) or not r["name"].strip(): fail("无效实体数据")
+        if r["entity_type"] not in TYPES: fail("未知资料类型："+str(r["id"]))
+        if not isinstance(r["current_version"],int) or r["current_version"]<1: fail("当前版本号无效："+str(r["id"]))
+        eid=r["id"];t=TYPES[r["entity_type"]]
+        if not one(c,f"SELECT entity_id FROM {t} WHERE entity_id=?",(eid,)):
+            insert(c,t,{"entity_id":eid})
+        newest=c.execute("SELECT max(version_number) FROM entity_versions WHERE entity_id=?",(eid,)).fetchone()[0]
+        if newest is not None and newest>r["current_version"]: fail("历史版本超过当前版本："+eid)
+        baseline(c,eid)
+def check(c):
+    storage.structural_check(c)
+    entries={r["id"]:r for r in rows(c,"SELECT * FROM entities")}
+    for r in rows(c,"SELECT * FROM source_references"):
+        if not isinstance(r["id"],str) or not r["id"].strip() or r["source_type"] not in SOURCE_TYPES or not isinstance(r["title"],str) or not r["title"].strip(): fail("来源档案无效")
+        if r["chapter_number"] is not None and (type(r["chapter_number"]) is not int or r["chapter_number"]<0): fail("来源章节无效")
+        storage.timestamp(r["created_at"])
+    for eid,r in entries.items():
+        if not isinstance(eid,str) or not eid.strip() or r["entity_type"] not in TYPES or r["source_type"] not in SOURCE_TYPES or r["canon_status"] not in STATUS or r["status"] not in ("active","archived") or not isinstance(r["name"],str) or not r["name"].strip(): fail("无效实体数据："+str(eid))
+        if type(r["current_version"]) is not int or r["current_version"]<1: fail("当前版本号无效："+eid)
+        storage.timestamp(r["created_at"]);storage.timestamp(r["updated_at"])
+        json_field(r["metadata"],"metadata")
+        if not one(c,f"SELECT entity_id FROM {TYPES[r['entity_type']]} WHERE entity_id=?",(eid,)): fail("缺少专属档案："+eid)
+        max_v=c.execute("SELECT max(version_number) FROM entity_versions WHERE entity_id=?",(eid,)).fetchone()[0]
+        if max_v!=r["current_version"]: fail("历史版本与当前版本不一致："+eid)
     for kind,t in TYPES.items():
         for r in rows(c,f"SELECT * FROM {t}"):
-            if entity(c,r["entity_id"])["entity_type"] != kind: fail("专属资料类型不匹配")
+            eid=r["entity_id"]
+            if eid not in entries or entries[eid]["entity_type"]!=kind: fail("专属资料类型不匹配："+eid)
             for k,v in r.items():
-                if v is not None and (k.endswith("_json") or k=="extra_data"): json_field(v,k)
+                if v is None: continue
+                if k.endswith("_json") or k=="extra_data": json_field(v,k)
+                elif k in ("max_level","required_level","is_advanced"):
+                    if type(v) is not int or v<0 or k=="is_advanced" and v not in (0,1): fail("数值无效："+eid+"/"+k)
+                elif k=="durability":
+                    if type(v) not in (int,float) or not 0<=v<=1e100: fail("耐久无效："+eid)
+                elif not isinstance(v,str): fail("字段类型无效："+eid+"/"+k)
+                if k in ("profession_id","parent_profession_id") and (v==eid or v not in entries or entries[v]["entity_type"]!="profession"): fail("无效职业引用："+eid+"/"+k)
+            if kind=="profession": check_profession_chain(c,eid)
     for r in rows(c,"SELECT * FROM entity_versions"):
-        try: 
-            v=json.loads(r["snapshot_json"])
-            if not isinstance(v,dict): raise ValueError()
-        except (TypeError,ValueError): fail("无效版本快照")
+        if type(r["version_number"]) is not int or r["version_number"]<1: fail("历史版本号无效")
+        read_snapshot(r["snapshot_json"],r["entity_id"],entries[r["entity_id"]]["entity_type"],r["version_number"])
+        storage.timestamp(r["created_at"])
+    for r in rows(c,"SELECT * FROM entity_aliases"):
+        if not isinstance(r["alias"],str) or not r["alias"].strip(): fail("别名无效")
+    for t in ("entity_sources","field_provenance"):
+        for r in rows(c,f"SELECT * FROM {t}"):
+            if r["evidence_type"] not in ("explicit","inferred","supplement"): fail("证据类型无效")
+            if t=="entity_sources" and r["confidence"] is not None and (type(r["confidence"]) not in (int,float) or not 0<=r["confidence"]<=1): fail("可信度无效")
+            if t=="field_provenance" and (not isinstance(r["field_path"],str) or not r["field_path"].strip()): fail("字段出处路径无效")
+    rules={r["id"]:r for r in rows(c,"SELECT * FROM rule_sets")}
+    for rid,r in rules.items():
+        if not rid or not r["name"] or r["is_default"] not in (0,1,None): fail("规则集档案无效")
+        seen=set();next_id=rid
+        while next_id is not None:
+            if next_id in seen or next_id not in rules: fail("规则集继承无效："+rid)
+            seen.add(next_id);next_id=rules[next_id]["base_rule_set_id"]
+    for r in rows(c,"SELECT * FROM attribute_definitions"):
+        if not r["id"] or not r["key"] or not r["name"] or r["is_advanced"] not in (0,1,None): fail("属性定义档案无效")
+        lo,hi=r["min_value"],r["max_value"]
+        if any(v is not None and (type(v) not in (int,float) or not -1e100<=v<=1e100) for v in (lo,hi)) or (lo is not None and hi is not None and lo>hi): fail("属性范围无效")
+    for r in rows(c,"SELECT * FROM entity_relations"):
+        if r["source_entity_id"]==r["target_entity_id"] or r["direction"] not in ("directed","bidirectional") or not isinstance(r["relation_type"],str) or not r["relation_type"].strip(): fail("关系无效")
+        json_field(r["metadata"],"relation metadata")
 @app.post("/api/import")
 def import_data(payload:dict,confirm:bool=False):
+    global REVISION_EPOCH
     if not confirm: fail("需要确认整库替换")
     if payload.get("format")!="hms-foundation" or payload.get("version")!=2: fail("仅支持本系统 0.2 导出文件")
-    with transaction() as c:
-        tables=payload.get("tables")
-        validate_tables(c,tables)
-        saved=backup("pre-import")
-        for t in reversed(TABLES): c.execute(f"DELETE FROM {t}")
-        for t in TABLES:
-            for r in tables[t]: insert(c,t,r)
-        check(c)
-        return {"ok":True,"safety_backup":saved}
+    if not isinstance(payload.get("tables"),dict): fail("缺少导入表")
+    with LOCK:
+        saved=storage.stage_replace(DB,BACKUPS,SCHEMA,TABLES,payload=payload.get("tables"),repair=repair_legacy,validate=check,label="pre-import")
+        REVISION_EPOCH=uuid.uuid4().hex
+        return {"ok":True,"safety_backup":saved.name}
 @app.get("/api/backups")
 def list_backups():
-    with LOCK: return [{"name":p.name,"size":p.stat().st_size,"modified":datetime.fromtimestamp(p.stat().st_mtime).isoformat()} for p in sorted(BACKUPS.glob("*.db"),key=lambda p:p.stat().st_mtime,reverse=True)]
+    with LOCK: return [{"name":p.name,"size":p.stat().st_size,"modified":datetime.fromtimestamp(p.stat().st_mtime,timezone.utc).isoformat()} for p in sorted(BACKUPS.glob("*.db"),key=lambda p:p.stat().st_mtime,reverse=True)]
 @app.post("/api/backups")
 def create_backup(): return {"name":backup("manual")}
 @app.post("/api/backups/restore/{name}")
 def restore(name:str):
+    global REVISION_EPOCH
     if Path(name).name!=name or not name.endswith(".db"): fail("非法备份名称")
     path=BACKUPS/name
-    if not path.is_file(): fail("备份不存在",404)
+    if not path.is_file() or path.is_symlink(): fail("备份不存在",404)
     with LOCK:
-        src=connect(path)
-        try:
-            check(src)
-            if src.execute("PRAGMA user_version").fetchone()[0]>2: fail("备份来自更高版本")
-            with transaction() as live:
-                for t in TABLES:
-                    if set(columns(src,t))!=set(columns(live,t)): fail("不兼容的备份")
-            saved=backup("pre-restore")
-            dst=connect()
-            try: src.backup(dst)
-            finally: dst.close()
-        finally: src.close()
-        with transaction() as c:
-            for r in rows(c,"SELECT id FROM entities"): baseline(c,r["id"])
-            c.execute("PRAGMA user_version=2")
-        return {"ok":True,"safety_backup":saved}
+        saved=storage.stage_replace(DB,BACKUPS,SCHEMA,TABLES,source=path,repair=repair_legacy,validate=check,label="pre-restore")
+        REVISION_EPOCH=uuid.uuid4().hex
+        return {"ok":True,"safety_backup":saved.name}
 @app.get("/api/integrity")
 def integrity_check():
     with transaction() as c: check(c);return {"ok":True}
