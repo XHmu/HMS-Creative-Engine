@@ -1,5 +1,7 @@
 """Profession stages and fixed, per-level attribute effects."""
 from collections import defaultdict, deque
+from datetime import datetime, timezone
+import json
 from math import fsum
 from typing import Annotated
 
@@ -45,6 +47,7 @@ class Transition(Model):
 class Plan(Model):
     stages: list[Stage]
     transitions: list[Transition] = Field(default_factory=list)
+    revision: int = Field(default=0, ge=0)
 
 
 class Progress(Model):
@@ -116,19 +119,38 @@ def read(conn, profession_id):
                ORDER BY from_stage, to_stage""", (profession_id,),
         )
     ]
-    return Plan(stages=stages, transitions=transitions)
+    state = conn.execute("SELECT revision FROM profession_mechanics_state WHERE profession_id=?", (profession_id,)).fetchone()
+    return Plan(stages=stages, transitions=transitions, revision=state["revision"] if state else 0)
 
 
 def validate_database(conn):
     try:
-        for row in conn.execute("SELECT DISTINCT profession_id FROM profession_stages"):
-            validate(read(conn, row["profession_id"]))
-    except ValidationError as exc:
-        raise StorageError("职业职阶数据无效") from exc
+        profession_ids = {row[0] for row in conn.execute("SELECT entity_id FROM professions")}
+        for profession_id in profession_ids:
+            validate(read(conn, profession_id))
+        for state in conn.execute("SELECT profession_id,revision FROM profession_mechanics_state"):
+            latest = conn.execute(
+                "SELECT MAX(revision) FROM profession_mechanics_versions WHERE profession_id=?",
+                (state["profession_id"],),
+            ).fetchone()[0]
+            if state["revision"] < 0 or (state["revision"] and latest != state["revision"]):
+                raise StorageError("职业成长配置版本状态与历史记录不一致："+state["profession_id"])
+        for row in conn.execute("SELECT profession_id,revision,plan_json FROM profession_mechanics_versions"):
+            payload = json.loads(row["plan_json"])
+            Plan.model_validate(payload)
+            if payload.get("revision") != row["revision"]:
+                raise StorageError("职业成长历史版本号与快照不一致："+row["profession_id"])
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise StorageError("职业职阶或成长历史数据无效") from exc
 
 
-def replace(conn, profession_id, plan):
+def replace(conn, profession_id, plan, *, change_note="更新职业成长配置"):
     validate(plan)
+    current = conn.execute("SELECT revision FROM profession_mechanics_state WHERE profession_id=?", (profession_id,)).fetchone()
+    current_revision = current["revision"] if current else 0
+    if plan.revision != current_revision:
+        raise StorageError(f"职业成长配置已被其他页面修改（当前版本 V{current_revision}，提交版本 V{plan.revision}），请重新加载并比较差异")
+    next_revision = current_revision + 1
     conn.execute("DELETE FROM profession_stages WHERE profession_id = ?", (profession_id,))
     conn.executemany(
         "INSERT INTO profession_stages VALUES (?, ?, ?, ?)",
@@ -148,7 +170,40 @@ def replace(conn, profession_id, plan):
             for edge in plan.transitions
         ),
     )
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    conn.execute(
+        "INSERT INTO profession_mechanics_state(profession_id,revision,updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(profession_id) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at",
+        (profession_id, next_revision, timestamp),
+    )
+    saved = Plan(stages=plan.stages, transitions=plan.transitions, revision=next_revision)
+    conn.execute(
+        "INSERT INTO profession_mechanics_versions(profession_id,revision,plan_json,change_note,created_at) VALUES(?,?,?,?,?)",
+        (profession_id, next_revision, saved.model_dump_json(), change_note, timestamp),
+    )
 
+
+
+def history(conn, profession_id):
+    return [dict(row) for row in conn.execute(
+        "SELECT revision,change_note,created_at FROM profession_mechanics_versions WHERE profession_id=? ORDER BY revision DESC",
+        (profession_id,),
+    )]
+
+
+def historical_plan(conn, profession_id, revision):
+    row = conn.execute(
+        "SELECT plan_json FROM profession_mechanics_versions WHERE profession_id=? AND revision=?",
+        (profession_id, revision),
+    ).fetchone()
+    if row is None:
+        raise StorageError("职业成长历史版本不存在")
+    try:
+        payload = json.loads(row["plan_json"])
+        payload["revision"] = read(conn, profession_id).revision
+        return Plan.model_validate(payload)
+    except Exception as exc:
+        raise StorageError("职业成长历史版本损坏") from exc
 
 def preview(plan, path):
     stages = {stage.stage_key: stage for stage in plan.stages}

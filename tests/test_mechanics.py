@@ -61,12 +61,12 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(len(plan["stages"]), 4)
                         _, legacy = await request("GET", "/api/export")
                         legacy["version"] = 2
-                        for table in storage.V4_TABLES:
+                        for table in storage.V4_TABLES + storage.V5_TABLES:
                             del legacy["tables"][table]
                         code, result = await request("POST", "/api/import", legacy, b"confirm=true")
                         self.assertEqual(code, 200, result)
                         self.assertEqual(await request("GET", "/api/professions/p/mechanics"),
-                                         (200, {"stages": [], "transitions": []}))
+                                         (200, {"stages": [], "transitions": [], "revision": 0}))
             backups = list((data/"backups").glob("*pre-upgrade*.db"))
             self.assertEqual(len(backups), 1)
             with closing(storage.connect(backups[0], readonly=True)) as old:
@@ -118,10 +118,30 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
                 ).fetchone()[0], 1)
                 self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+
+    async def test_schema_v4_migrates_to_v5_with_empty_mechanics_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data=Path(directory); db=data/"hms.db"
+            with closing(storage.connect(db)) as c, c:
+                c.executescript(main.SCHEMA)
+                c.execute("INSERT INTO entities(id,entity_type,name) VALUES ('p','profession','旧职业')")
+                c.execute("INSERT INTO professions(entity_id) VALUES ('p')")
+                c.execute("INSERT INTO profession_stages VALUES ('p','root','起始职阶',5)")
+                c.execute("DROP TABLE profession_mechanics_versions")
+                c.execute("DROP TABLE profession_mechanics_state")
+                c.execute("PRAGMA user_version=4")
+            with patch.multiple(main, DATA=data, DB=db, BACKUPS=data/"backups", DATA_MODE="custom"):
+                with patch.object(main, "connect", lambda path=db: storage.connect(path)):
+                    async with main.lifespan(main.app):
+                        with closing(storage.connect(db, readonly=True)) as c:
+                            self.assertEqual(storage.version(c),5)
+                            self.assertEqual(c.execute("SELECT COUNT(*) FROM profession_stages").fetchone()[0],1)
+                            self.assertEqual(c.execute("SELECT COUNT(*) FROM profession_mechanics_versions").fetchone()[0],0)
+
     async def verify_mechanics(self):
         path = "/api/professions/p/mechanics"
-        self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 4)
-        self.assertEqual(await request("GET", path), (200, {"stages": [], "transitions": []}))
+        self.assertEqual((await request("GET", "/api/health"))[1]["schema_version"], 5)
+        self.assertEqual(await request("GET", path), (200, {"stages": [], "transitions": [], "revision": 0}))
         code, attribute = await request("POST", "/api/mechanics/attributes", {
             "name": "测试属性", "key": "test_power",
         })
@@ -144,6 +164,14 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
         }
         code, saved = await request("PUT", path, plan)
         self.assertEqual(code, 200, saved)
+        self.assertEqual(saved["revision"], 1)
+        self.assertEqual((await request("GET", path+"/history"))[1][0]["revision"], 1)
+        stale = await request("PUT", path, plan)
+        self.assertEqual(stale[0], 409)
+        restored = await request("POST", path+"/restore", {"revision":1,"expected_revision":1})
+        self.assertEqual(restored[0], 200)
+        self.assertEqual(restored[1]["revision"], 2)
+        plan = {**plan, "revision": 2}
         preview = path + "/preview"
         root = {"stage_key": "root", "level": 2}
         choice = {"stage_key": "a", "level": 2}
@@ -163,10 +191,10 @@ class MechanicsTests(unittest.IsolatedAsyncioTestCase):
         plan["transitions"].pop()
         plan["stages"][0]["growth"][0]["attribute_id"] = "missing"
         self.assertEqual((await request("PUT", path, plan))[0], 409)
-        self.assertEqual(await request("GET", path), (200, saved))
+        self.assertEqual((await request("GET", path))[1]["revision"], 2)
 
         code, exported = await request("GET", "/api/export")
-        self.assertEqual((code, exported["version"]), (200, 3))
+        self.assertEqual((code, exported["version"]), (200, 4))
         code, result = await request("POST", "/api/import", exported, b"confirm=true")
         self.assertEqual(code, 200, result)
-        self.assertEqual(await request("GET", path), (200, saved))
+        self.assertEqual((await request("GET", path))[1]["revision"], 2)

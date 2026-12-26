@@ -27,7 +27,7 @@ BACKUPS = DATA / "backups"
 LOCK = threading.RLock()
 SCHEMA = (PROJECT_ROOT / "backend/schema.sql").read_text(encoding="utf-8")
 TYPES = {"character":"character_profiles","profession":"professions","skill":"skills","equipment":"equipment"}
-TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES)
+TABLES = ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations"] + list(storage.V4_TABLES) + list(storage.V5_TABLES)
 SOURCE_TYPES = {"canon","derived","fanmade","modified"}
 STATUS = {"verified","inferred","proposed","disputed","deprecated"}
 FIELDS = {
@@ -325,7 +325,35 @@ def get_profession_mechanics(profession_id: str):
 def put_profession_mechanics(profession_id: str, plan: mechanics.Plan):
     with transaction() as c:
         require_profession(c, profession_id)
+        current = mechanics.read(c, profession_id)
+        if plan.revision != current.revision:
+            fail(f"职业成长配置已更新：当前 V{current.revision}，你的页面为 V{plan.revision}。请重新加载后再保存。", 409)
         mechanics.replace(c, profession_id, plan)
+        return mechanics.read(c, profession_id)
+
+
+@app.get("/api/professions/{profession_id}/mechanics/history")
+def get_profession_mechanics_history(profession_id: str):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        return mechanics.history(c, profession_id)
+
+
+class MechanicsRestore(BaseModel):
+    revision: int = Field(ge=1)
+    expected_revision: int = Field(ge=0)
+
+
+@app.post("/api/professions/{profession_id}/mechanics/restore")
+def restore_profession_mechanics(profession_id: str, request: MechanicsRestore):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        current = mechanics.read(c, profession_id)
+        if current.revision != request.expected_revision:
+            fail(f"职业成长配置已更新：当前 V{current.revision}，请重新加载后再恢复。", 409)
+        restored = mechanics.historical_plan(c, profession_id, request.revision)
+        restored.revision = request.expected_revision
+        mechanics.replace(c, profession_id, restored, change_note=f"恢复至成长配置 V{request.revision}")
         return mechanics.read(c, profession_id)
 
 
@@ -350,7 +378,7 @@ def create_source(p:Source):
         insert(c,"source_references",d);return d
 @app.get("/api/export")
 def export():
-    with transaction() as c: return {"format":"hms-foundation","version":3,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
+    with transaction() as c: return {"format":"hms-foundation","version":4,"tables":{t:rows(c,f"SELECT * FROM {t}") for t in TABLES}}
 ENTRY_FIELDS = ("entity_type","name","description","source_type","canon_status","detail","aliases","sources","provenance","relations")
 def require_version(current,expected,revision):
     if expected is None or revision is None: fail("缺少当前资料版本，请刷新后重试",409)
@@ -476,15 +504,23 @@ def import_data(payload:dict,confirm:bool=False):
     global REVISION_EPOCH
     if not confirm: fail("需要确认整库替换")
     exchange_version = payload.get("version")
-    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3):
+    if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3, 4):
         fail("不支持的导出文件格式")
     tables = payload.get("tables")
     if not isinstance(tables, dict):
         fail("缺少导入表")
+    expected_v2 = set(TABLES) - set(storage.V4_TABLES) - set(storage.V5_TABLES)
+    expected_v3 = set(TABLES) - set(storage.V5_TABLES)
     if exchange_version == 2:
-        if set(tables) != set(TABLES) - set(storage.V4_TABLES):
+        if set(tables) != expected_v2:
             fail("旧版导入表集合不匹配")
-        tables = {**tables, **dict.fromkeys(storage.V4_TABLES, [])}
+        tables = {**tables, **dict.fromkeys(storage.V4_TABLES + storage.V5_TABLES, [])}
+    elif exchange_version == 3:
+        if set(tables) != expected_v3:
+            fail("旧版导入表集合不匹配")
+        tables = {**tables, **dict.fromkeys(storage.V5_TABLES, [])}
+    elif set(tables) != set(TABLES):
+        fail("导入表集合不匹配")
     with LOCK:
         saved=storage.stage_replace(DB,BACKUPS,SCHEMA,TABLES,payload=tables,repair=repair_legacy,validate=check,label="pre-import")
         REVISION_EPOCH=uuid.uuid4().hex

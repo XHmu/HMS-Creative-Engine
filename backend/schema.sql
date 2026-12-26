@@ -48,3 +48,22 @@ CREATE TABLE IF NOT EXISTS profession_stage_transitions (
     FOREIGN KEY (profession_id, to_stage) REFERENCES profession_stages(profession_id, stage_key) ON DELETE CASCADE,
     CHECK (from_stage <> to_stage)
 );
+
+
+-- Mechanics configuration concurrency and immutable history (schema v5).
+CREATE TABLE IF NOT EXISTS profession_mechanics_state (
+    profession_id TEXT PRIMARY KEY REFERENCES professions(entity_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision)='integer' AND revision >= 0),
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profession_mechanics_versions (
+    id INTEGER PRIMARY KEY,
+    profession_id TEXT NOT NULL REFERENCES professions(entity_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK (typeof(revision)='integer' AND revision >= 1),
+    plan_json TEXT NOT NULL,
+    change_note TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(profession_id, revision)
+);
+CREATE INDEX IF NOT EXISTS ix_profession_mechanics_versions
+ON profession_mechanics_versions(profession_id, revision DESC);

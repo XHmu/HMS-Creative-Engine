@@ -3,7 +3,7 @@ import {useEffect, useState} from 'react'
 type Growth = {level:number, attribute_id:string, amount:number, source_id:string|null}
 type Stage = {stage_key:string, name:string, max_level:number, growth:Growth[]}
 type Edge = {from_stage:string, to_stage:string, required_level:number, choice_group:string|null}
-type Plan = {stages:Stage[], transitions:Edge[]}
+type Plan = {stages:Stage[], transitions:Edge[], revision:number}
 type Step = {stage_key:string, level:number}
 type Result = {
   total_level:number
@@ -30,14 +30,33 @@ export default function Mechanics({id,api,sources}:Props) {
   const [message,setMessage] = useState('')
   const [busy,setBusy] = useState(false)
   const [dirty,setDirty] = useState(false)
+  const [history,setHistory] = useState<{revision:number,change_note:string|null,created_at:string}[]>([])
+  const draftKey = 'hms-mechanics-draft:'+id
 
   useEffect(()=>{
     let live = true
-    Promise.all([api(url),api('/mechanics/attributes')]).then(([data,attributes])=>{
-      if(live){setPlan(data); setAttrs(attributes)}
+    Promise.all([api(url),api('/mechanics/attributes'),api(url+'/history')]).then(([data,attributes,versions])=>{
+      if(live){
+        setAttrs(attributes); setHistory(versions)
+        const raw = localStorage.getItem(draftKey)
+        if(raw){
+          try { const draft=JSON.parse(raw); if(draft.baseRevision===data.revision && confirm('发现未保存的职业成长草稿，是否恢复？')) {setPlan(draft.plan);setDirty(true)} else {setPlan(data); if(draft.baseRevision!==data.revision) setMessage('发现旧版本草稿，因配置已更新未自动恢复；草稿仍保留在本地。')} }
+          catch {setPlan(data); setError('本地草稿无法读取，原草稿未自动删除。')}
+        } else setPlan(data)
+      }
     }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
-  },[url,api])
+  },[url,api,draftKey])
+
+  useEffect(()=>{
+    if(dirty && plan) localStorage.setItem(draftKey, JSON.stringify({baseRevision:plan.revision,plan, savedAt:new Date().toISOString()}))
+  },[dirty,plan,draftKey])
+
+  useEffect(()=>{
+    const warn=(event:BeforeUnloadEvent)=>{if(dirty){event.preventDefault();event.returnValue=''} }
+    window.addEventListener('beforeunload',warn)
+    return ()=>window.removeEventListener('beforeunload',warn)
+  },[dirty])
 
   async function run(action:()=>Promise<void>){
     setBusy(true)
@@ -98,6 +117,18 @@ export default function Mechanics({id,api,sources}:Props) {
         <button disabled={busy}>创建属性</button>
       </form>
     </details>
+    <details className="inset" open={history.length>0}>
+      <summary>成长配置历史（当前 V{plan.revision}）</summary>
+      {history.map(item=><div className="mech-row" key={item.revision}>
+        <strong>V{item.revision}</strong><span>{item.change_note||'配置保存'}</span><small>{new Date(item.created_at).toLocaleString()}</small>
+        <button type="button" className="light" disabled={busy || item.revision===plan.revision || dirty}
+          onClick={()=>run(async()=>{
+            if(!confirm(`将成长配置恢复至 V${item.revision}？当前配置会保留为新的历史版本。`)) return
+            const restored=await api(url+'/restore','POST',{revision:item.revision,expected_revision:plan.revision})
+            setPlan(restored);setHistory(await api(url+'/history'));setDirty(false);localStorage.removeItem(draftKey);setMessage('已恢复，当前配置为 V'+restored.revision)
+          })}>恢复</button>
+      </div>)}
+    </details>
     <form className="form" onSubmit={e=>{
       e.preventDefault()
       if((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='preview'){
@@ -106,9 +137,12 @@ export default function Mechanics({id,api,sources}:Props) {
         return
       }
       run(async()=>{
-        setPlan(await api(url,'PUT',plan))
+        const saved=await api(url,'PUT',plan)
+        setPlan(saved)
         setDirty(false)
-        setMessage('成长配置已保存')
+        localStorage.removeItem(draftKey)
+        setHistory(await api(url+'/history'))
+        setMessage('成长配置已保存，版本 V'+saved.revision)
       })
     }}>
       <fieldset disabled={busy}>
