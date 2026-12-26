@@ -77,3 +77,7 @@ python tests/test_storage_ui.py
 ```
 
 SQLite schema 当前为 6。schema 0–5 通过备份与候选库流程迁移。JSON 导出格式当前为版本 5，兼容导入版本 2、3、4、5；导入为整库替换。属性字典 B1 增加元数据及证据来源表，旧属性迁移为“无默认值”策略，不把历史 SQL 默认值 0 当作明确零。
+
+## Character Engine 0.4.0
+
+试用请双击 preview.bat，然后从人物资料进入章节快照、职业与成长和属性计算明细。新版使用 SQLite schema 8 及 JSON 交换版本 7。验收环境、临时库复现和正式升级约束见 docs 中的两份 0.4 文档。

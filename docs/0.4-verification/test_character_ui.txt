@@ -1,0 +1,37 @@
+INFO:     Started server process [7856]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:62649 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62652 - "POST /api/mechanics/attributes HTTP/1.1" 201 Created
+INFO:     127.0.0.1:62653 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62653 - "GET /assets/index-69PwhA8F.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62654 - "GET /assets/index-2csqbHXi.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62656 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62653 - "GET /api/entities?include_archived=true HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62654 - "GET /api/sources HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/backups HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "POST /api/entities HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62656 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62654 - "GET /api/sources HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62653 - "GET /api/backups HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/entities?include_archived=true HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/entities/character_8d3a731410eb408b8c2374d1b42ef701 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62654 - "GET /api/entities/character_8d3a731410eb408b8c2374d1b42ef701/incoming HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62653 - "GET /api/entities/character_8d3a731410eb408b8c2374d1b42ef701/versions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62653 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/mechanics/attributes HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62654 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/growth HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/growth HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "POST /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots HTTP/1.1" 201 Created
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots/snapshot_a62c77d1dad04af790a3746574e5b4b2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "POST /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots HTTP/1.1" 201 Created
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots/snapshot_c24bbcac86c4495296970f640cd8d4a5 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots/snapshot_a62c77d1dad04af790a3746574e5b4b2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "POST /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots/snapshot_a62c77d1dad04af790a3746574e5b4b2/copy HTTP/1.1" 201 Created
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots/snapshot_031d7298d0724ca68042e3d80fe114a8 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/snapshots/snapshot_a62c77d1dad04af790a3746574e5b4b2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "POST /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/growth HTTP/1.1" 201 Created
+INFO:     127.0.0.1:62655 - "GET /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/growth HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62655 - "POST /api/characters/character_8d3a731410eb408b8c2374d1b42ef701/calculate HTTP/1.1" 200 OK
+PASS: character snapshots, comparison, growth timeline and calculation UI
