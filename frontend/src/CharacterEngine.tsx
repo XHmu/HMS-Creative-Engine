@@ -219,7 +219,7 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
  const definitions=items.filter(x=>x.status==='active'&&x.entity_type===(isProfession?'profession':isSkill?'skill':'equipment'))
  const eventFor=(instance:Row)=> (state?.events??[]).find((event:Row)=>event.after?.id===instance.id)
  const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=>{const origin=eventFor(x);return <div key={x.id} className="inset">
-  <strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得
+  <details><summary><strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得</summary><p>定义 ID {x.definition_id??x.profession_id} · 类别 {x.kind??x.role}</p><p>来源 {sourceLabel(sources,x.source_id)} {origin?.evidence&&'· '+origin.evidence}</p><p>此能力保留实际获取来源，不改变人物职业身份。</p></details>
   {isJob?<p>{x.path.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')} · 累计 {x.cumulative_level} 级 · 规则版本 {x.rule_revision}</p>:<p>{x.kind==='perk'?'专长 ':''}等级 {x.level??'未知'} {x.effect_ref&&'· 效果引用 '+x.effect_ref}</p>}
   <p>来源 {sourceLabel(sources,x.source_id)} {origin?.evidence&&'· '+origin.evidence}</p>
  </div>;}):<p>暂无记录</p>
