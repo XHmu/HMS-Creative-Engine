@@ -538,7 +538,7 @@ def save_abilities_batch(batch: ability_import.Batch):
                     command=character_growth.Command(kind=("equipment_acquired" if record.kind=="equipment" else "skill_acquired"),
                         chapter=record.acquisition.chapter,expected_growth_revision=character_growth.revision(c,record.acquisition.character_id),
                         expected_epoch=REVISION_EPOCH,source_id=record.acquisition.source_id,
-                        evidence=record.acquisition.evidence,definition_id=record.id,
+                        evidence="获取方式："+record.acquisition.method+(" · "+record.acquisition.evidence if record.acquisition.evidence else ""),definition_id=record.id,
                         level=record.acquisition.level,effect_ref=record.acquisition.effect_ref,
                         skill_kind="perk" if record.kind=="perk" else "skill")
                     character_growth.apply(c,record.acquisition.character_id,command,now())

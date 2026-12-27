@@ -217,11 +217,12 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
  }
  const instances:Row[]=isProfession?state?.professions??[]:isSkill?state?.skills??[]:state?.equipment??[]
  const definitions=items.filter(x=>x.status==='active'&&x.entity_type===(isProfession?'profession':isSkill?'skill':'equipment'))
- const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=><div key={x.id} className="inset">
+ const eventFor=(instance:Row)=> (state?.events??[]).find((event:Row)=>event.after?.id===instance.id)
+ const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=>{const origin=eventFor(x);return <div key={x.id} className="inset">
   <strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得
   {isJob?<p>{x.path.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')} · 累计 {x.cumulative_level} 级 · 规则版本 {x.rule_revision}</p>:<p>{x.kind==='perk'?'专长 ':''}等级 {x.level??'未知'} {x.effect_ref&&'· 效果引用 '+x.effect_ref}</p>}
-  <p>来源 {sourceLabel(sources,x.source_id)}</p>
- </div>):<p>暂无记录</p>
+  <p>来源 {sourceLabel(sources,x.source_id)} {origin?.evidence&&'· '+origin.evidence}</p>
+ </div>;}):<p>暂无记录</p>
  return <section className="box form"><h2>职业与成长</h2>
   <details open><summary>主职业</summary>{display((state?.professions??[]).filter((x:Row)=>x.role==='main'),true)}</details>
   <details><summary>副职业</summary>{display((state?.professions??[]).filter((x:Row)=>x.role==='secondary'),true)}</details>

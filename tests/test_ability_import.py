@@ -20,6 +20,7 @@ class AbilityImportTests(unittest.TestCase):
   self.assertTrue(self.post([rec],True)['committed'])
   state=self.c.get('/api/characters/hero/growth').json()
   self.assertEqual(state['skills'][0]['definition_id'],'gunner_skill')
+  self.assertIn('任务奖励', state['events'][0]['evidence'])
   self.assertEqual(self.post([rec],True)['counts']['duplicate'],1)
   bad=dict(rec);bad['name']='冲突'
   self.assertFalse(self.post([bad],True)['committed'])
@@ -28,4 +29,5 @@ class AbilityImportTests(unittest.TestCase):
   r=self.c.post('/api/abilities/batch',json={'format':'csv','content':csv,'commit':True})
   self.assertTrue(r.json()['committed'])
   self.assertEqual(self.c.get('/api/entities/perk_x').json()['entity_type'],'skill')
+
 
