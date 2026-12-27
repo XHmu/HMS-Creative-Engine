@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, mechanics, profession_routes, secondary_professions, ability_import, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -830,6 +830,25 @@ def copy_character_snapshot(eid: str, snapshot_id: str, request: character_snaps
         return persist_character_snapshot(c, eid, copy, context)
 
 
+@app.post("/api/growth-events/batch")
+def save_growth_batch(batch: growth_import.Batch):
+    valid, results = growth_import.parse(batch)
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        revisions = {}; changes=[]
+        for index, record in valid:
+            reason=None
+            if not one(c,"SELECT id FROM entities WHERE id=? AND entity_type='character' AND status='active'",(record.character_id,)): reason="人物不存在或已归档"
+            if record.source_id and not one(c,"SELECT id FROM source_references WHERE id=?",(record.source_id,)): reason=reason or "来源不存在"
+            current=revisions.get(record.character_id, character_growth.revision(c,record.character_id) if reason is None else 0)
+            if reason is None: revisions[record.character_id]=current+1;changes.append((record,current))
+            results.append({"index":index,"status":"conflict" if reason else "new","character_id":record.character_id,"kind":record.kind,**({"message":reason} if reason else {})})
+        results.sort(key=lambda row:row["index"]);counts={key:sum(row["status"]==key for row in results) for key in ("new","update","duplicate","conflict","invalid")};committed=batch.commit and not (counts["conflict"] or counts["invalid"])
+        if committed:
+            for record,current in changes: character_growth.apply(c,record.character_id,character_growth.Command(**{key:value for key,value in record.model_dump().items() if key != "character_id"},expected_growth_revision=current,expected_epoch=REVISION_EPOCH),now())
+        return {"counts":counts,"records":results,"committed":committed}
+
+
 @app.get("/api/characters/{eid}/state")
 def get_character_state(eid: str, chapter: int):
     with transaction() as c:
@@ -1077,3 +1096,4 @@ def index():
     if not (DIST/"index.html").exists(): fail("前端尚未构建",503)
     return FileResponse(DIST/"index.html")
 if (DIST/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=DIST/"assets"),name="assets")
+
