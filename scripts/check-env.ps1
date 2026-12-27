@@ -7,6 +7,11 @@ Check 'FastAPI' {& .venv\Scripts\python.exe -c 'import fastapi;print(fastapi.__v
 Check 'Uvicorn' {& .venv\Scripts\python.exe -c 'import uvicorn;print(uvicorn.__version__)'}
 Check 'Pydantic' {& .venv\Scripts\python.exe -c 'import pydantic;print(pydantic.__version__)'}
 Check 'Playwright Python' {& .venv\Scripts\python.exe -c 'import playwright;print(playwright.__file__)'}
+Check 'Playwright Chromium cache' {
+  $cache='C:\Users\XHmu\AppData\Local\ms-playwright'
+  $browser=Join-Path $cache 'chromium-1260\chrome-win64\chrome.exe'
+  if(Test-Path $browser){"$browser"}else{throw "missing Chromium at $browser"}
+}
 Check 'Node' {node -v}
 Check 'npm' {npm -v}
 Check 'Frontend dependencies' {if(Test-Path frontend\node_modules){'present'}else{throw 'missing frontend/node_modules'}}
