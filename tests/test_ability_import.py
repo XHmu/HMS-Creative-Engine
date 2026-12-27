@@ -14,13 +14,14 @@ class AbilityImportTests(unittest.TestCase):
   r=self.c.post('/api/abilities/batch',json={'format':'json','content':json.dumps(records),'commit':commit})
   self.assertEqual(r.status_code,200,r.text);return r.json()
  def test_preview_conflict_commit_and_acquisition(self):
-  rec={'id':'gunner_skill','name':'枪炮技能','kind':'skill','detail':{'skill_category':'skill'},'acquisition':{'character_id':'hero','chapter':12,'method':'任务奖励'}}
+  rec={'id':'gunner_skill','name':'枪炮技能','kind':'skill','detail':{'skill_category':'skill'},'acquisition':{'character_id':'hero','chapter':12,'method':'任务奖励','lifecycle':'temporary','expires_chapter':20}}
   self.assertEqual(self.post([rec])['counts']['new'],1)
   self.assertEqual(self.c.get('/api/entities/gunner_skill').status_code,404)
   self.assertTrue(self.post([rec],True)['committed'])
   state=self.c.get('/api/characters/hero/growth').json()
   self.assertEqual(state['skills'][0]['definition_id'],'gunner_skill')
   self.assertIn('任务奖励', state['events'][0]['evidence'])
+  self.assertIn('生命周期：temporary', state['events'][0]['evidence'])
   self.assertEqual(self.post([rec],True)['counts']['duplicate'],1)
   bad=dict(rec);bad['name']='冲突'
   self.assertFalse(self.post([bad],True)['committed'])

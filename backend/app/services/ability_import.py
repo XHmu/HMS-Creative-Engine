@@ -5,6 +5,8 @@ from pydantic import Field, model_validator
 from .mechanics import Model
 Kind = Literal["skill","perk","equipment"]
 class Acquisition(Model):
+    lifecycle: Literal["permanent","equipment_dependent","temporary","expired"] = "permanent"
+    expires_chapter: int|None = Field(default=None,ge=0,strict=True)
     character_id:str=Field(min_length=2,max_length=64)
     chapter:int=Field(ge=0,strict=True)
     method:str=Field(min_length=1,max_length=120)
