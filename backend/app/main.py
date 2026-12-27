@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, profession_routes, secondary_professions, ability_import, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, mechanics, profession_routes, secondary_professions, ability_import, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -828,6 +828,13 @@ def copy_character_snapshot(eid: str, snapshot_id: str, request: character_snaps
         if context is None:
             context = {"state_json": "null", "growth_revision": 0}
         return persist_character_snapshot(c, eid, copy, context)
+
+
+@app.get("/api/characters/{eid}/state")
+def get_character_state(eid: str, chapter: int):
+    with transaction() as c:
+        require_character(c, eid)
+        return character_state.state_at(c, eid, chapter)
 
 
 @app.get("/api/characters/{eid}/growth")

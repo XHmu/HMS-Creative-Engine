@@ -22,6 +22,10 @@ class AbilityImportTests(unittest.TestCase):
   self.assertEqual(state['skills'][0]['definition_id'],'gunner_skill')
   self.assertIn('任务奖励', state['events'][0]['evidence'])
   self.assertIn('生命周期：temporary', state['events'][0]['evidence'])
+  historical=self.c.get('/api/characters/hero/state?chapter=11').json()
+  self.assertFalse(historical['skills'])
+  current=self.c.get('/api/characters/hero/state?chapter=12').json()
+  self.assertEqual(current['skills'][0]['definition_id'],'gunner_skill')
   self.assertEqual(self.post([rec],True)['counts']['duplicate'],1)
   bad=dict(rec);bad['name']='冲突'
   self.assertFalse(self.post([bad],True)['committed'])
