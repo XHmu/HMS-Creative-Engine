@@ -80,3 +80,4 @@ class SecondaryProfessionsTests(unittest.TestCase):
             self.send([dict(id=key,name=key,profile={}) for key in ("first","second")],True,code=400)
         for key in ("first","second"):
             self.assertEqual(self.client.get(f"/api/entities/{key}").status_code,404)
+
