@@ -1,0 +1,8 @@
+import {useState} from 'react';
+type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
+const labels:Record<string,string>={new:'新增',update:'更新',duplicate:'重复',conflict:'冲突',invalid:'无效'};
+export default function AbilityImport({api}:{api:Api}){
+ const [file,setFile]=useState<{format:'json'|'csv';content:string;name:string}>();const [report,setReport]=useState<any>();const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+ async function run(commit=false){if(!file)return;setBusy(true);setError('');try{const r=await api('/abilities/batch','POST',{...file,commit});setReport(r)}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+ return <section className="box"><h2>技能、专长与装备</h2><p>定义与人物获取记录共用批量模型。跨职业获取不会改变人物职业身份。</p><label>能力文件 <input aria-label="能力文件" type="file" accept=".json,.csv" disabled={busy} onChange={async e=>{const f=e.target.files?.[0];if(f)setFile({name:f.name,format:f.name.endsWith('.csv')?'csv':'json',content:await f.text()})}}/></label><p>{file?.name}</p><button disabled={busy||!file} onClick={()=>void run()}>预览能力导入</button>{report&&<><p role="status">{report.committed?'批次已写入':'批次预览'} · {Object.entries(report.counts).map(([k,v])=>labels[k]+' '+v).join(' · ')}</p>{!report.committed&&!report.counts.conflict&&!report.counts.invalid&&report.counts.new+report.counts.update>0&&<button onClick={()=>{if(confirm('确认写入能力批次？'))void run(true)}}>确认写入能力批次</button>}<ul>{report.records.map((r:any)=><li key={r.index}>第 {r.index} 条 · {labels[r.status]} {r.name||r.id} {r.message}</li>)}</ul></>}{error&&<p role="alert">{error}</p>}</section>
+}

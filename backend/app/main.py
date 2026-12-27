@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, profession_routes, secondary_professions, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, profession_routes, secondary_professions, ability_import, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -486,6 +486,63 @@ def save_profession_route(profession_id: str, route: profession_routes.RouteDocu
         return profession_routes.RouteDocument(revision=plan.revision+1, graph=route.graph)
 
 
+@app.post("/api/abilities/batch")
+def save_abilities_batch(batch: ability_import.Batch):
+    valid, results = ability_import.parse(batch)
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        seen = set()
+        changes = []
+        for index, record in valid:
+            reason = None
+            status = "new"
+            if record.id in seen:
+                reason = "批次内 ID 重复"
+            seen.add(record.id)
+            existing = one(c, "SELECT * FROM entities WHERE id=?", (record.id,))
+            entity_type = "equipment" if record.kind == "equipment" else "skill"
+            if existing:
+                if existing["entity_type"] != entity_type or existing["status"] != "active":
+                    reason = reason or "ID 已被其他实体占用"
+                elif existing["name"] != record.name:
+                    reason = reason or "同一 ID 名称不同"
+                else:
+                    status = "duplicate"
+            if record.acquisition:
+                character = one(c, "SELECT entity_type,status FROM entities WHERE id=?", (record.acquisition.character_id,))
+                if not character or character["entity_type"] != "character" or character["status"] != "active":
+                    reason = reason or "获取人物不存在或已归档"
+                if record.acquisition.source_id and not one(c, "SELECT id FROM source_references WHERE id=?", (record.acquisition.source_id,)):
+                    reason = reason or "获取来源不存在"
+            if reason:
+                results.append({"index":index,"id":record.id,"name":record.name,"status":"conflict","message":reason})
+            else:
+                results.append({"index":index,"id":record.id,"name":record.name,"status":status,
+                                "kind":record.kind,"acquisition":record.acquisition.model_dump() if record.acquisition else None})
+                if status != "duplicate": changes.append(record)
+        results.sort(key=lambda row: row["index"])
+        counts={key:sum(row["status"]==key for row in results) for key in ("new","update","duplicate","conflict","invalid")}
+        committed=batch.commit and not (counts["conflict"] or counts["invalid"])
+        if committed:
+            for record in changes:
+                entity_type="equipment" if record.kind=="equipment" else "skill"
+                if not one(c,"SELECT id FROM entities WHERE id=?",(record.id,)):
+                    timestamp=now()
+                    insert(c,"entities",{"id":record.id,"name":record.name,"entity_type":entity_type,
+                        "source_type":record.source_type,"canon_status":record.canon_status,
+                        "created_at":timestamp,"updated_at":timestamp})
+                    apply(c,record.id,Entry(id=record.id,name=record.name,entity_type=entity_type,
+                        source_type=record.source_type,canon_status=record.canon_status,detail=record.detail))
+                    globals()["record"](c,record.id,"批量能力定义导入")
+                if record.acquisition:
+                    command=character_growth.Command(kind=("equipment_acquired" if record.kind=="equipment" else "skill_acquired"),
+                        chapter=record.acquisition.chapter,expected_growth_revision=character_growth.revision(c,record.acquisition.character_id),
+                        expected_epoch=REVISION_EPOCH,source_id=record.acquisition.source_id,
+                        evidence=record.acquisition.evidence,definition_id=record.id,
+                        level=record.acquisition.level,effect_ref=record.acquisition.effect_ref,
+                        skill_kind="perk" if record.kind=="perk" else "skill")
+                    character_growth.apply(c,record.acquisition.character_id,command,now())
+        return {"counts":counts,"records":results,"committed":committed}
 @app.get("/api/professions/{profession_id}/secondary")
 def get_secondary_profession(profession_id: str):
     with transaction() as c:
