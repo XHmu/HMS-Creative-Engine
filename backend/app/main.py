@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, profession_routes, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, profession_routes, secondary_professions, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -421,7 +421,7 @@ def put_profession_mechanics(profession_id: str, plan: mechanics.Plan):
         current = mechanics.read(c, profession_id)
         if plan.revision != current.revision:
             fail(f"职业成长配置已更新：当前 V{current.revision}，你的页面为 V{plan.revision}。请重新加载后再保存。", 409)
-        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": current.route_graph}))
+        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": current.route_graph, "secondary_profile": current.secondary_profile}))
         return mechanics.read(c, profession_id)
 
 
@@ -469,6 +469,8 @@ def save_profession_route(profession_id: str, route: profession_routes.RouteDocu
         if entity(c, profession_id)["source_type"] == "canon":
             fail("原著职业路线保留为基准，请复制到创作职业后编辑", 409)
         plan = mechanics.read(c, profession_id)
+        if plan.secondary_profile is not None:
+            fail("副职业使用轻量编辑器", 409)
         if route.revision != plan.revision:
             fail("路线版本已更新，请刷新后重新编辑", 409)
         previous = {node.id: node for node in plan.route_graph.nodes} if plan.route_graph else {}
@@ -482,6 +484,97 @@ def save_profession_route(profession_id: str, route: profession_routes.RouteDocu
             node.updated_at = original.updated_at if unchanged else timestamp
         mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": route.graph}), change_note="保存职业路线")
         return profession_routes.RouteDocument(revision=plan.revision+1, graph=route.graph)
+
+
+@app.get("/api/professions/{profession_id}/secondary")
+def get_secondary_profession(profession_id: str):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        current = entity(c, profession_id)
+        plan = mechanics.read(c, profession_id)
+        return {"id": profession_id, "name": current["name"], "revision": plan.revision,
+                "profile": plan.secondary_profile, "editable": (
+                    current["source_type"] == "fanmade" and current["status"] == "active"
+                    and plan.route_graph is None)}
+
+
+def plan_secondary_batch(c, valid, results):
+    counts = {}
+    for _, record in valid:
+        counts[record.id] = counts.get(record.id, 0) + 1
+    changes = []
+    for index, record in valid:
+        current = one(c, "SELECT * FROM entities WHERE id=?", (record.id,))
+        reason = None
+        status = "new"
+        if counts[record.id] > 1:
+            reason = "批次内 ID 重复"
+        elif current is not None:
+            if current["entity_type"] != "profession" or current["source_type"] != "fanmade" or current["status"] != "active":
+                reason = "ID 已被其他资料、原著或归档职业占用"
+            else:
+                saved = mechanics.read(c, record.id)
+                if saved.route_graph is not None:
+                    reason = "该职业已有主职业路线"
+                elif current["name"] != record.name:
+                    reason = "同一 ID 名称不同，请在职业档案中修改名称"
+                elif saved.secondary_profile == record.profile:
+                    status = "duplicate"
+                elif saved.revision != record.revision:
+                    reason = "版本已更新，请刷新后重新预览"
+                else:
+                    status = "update"
+        elif record.revision != 0:
+            reason = "新副职业的版本必须为 0"
+        profile = record.profile
+        if reason is None and profile.source_id and not one(c, "SELECT id FROM source_references WHERE id=?", (profile.source_id,)):
+            reason = "来源不存在"
+        if reason is None and profile.main_profession_id:
+            parent = one(c, "SELECT entity_type,status FROM entities WHERE id=?", (profile.main_profession_id,))
+            if (profile.main_profession_id == record.id or not parent
+                    or parent["entity_type"] != "profession" or parent["status"] != "active"
+                    or profile.main_profession_id in counts
+                    or mechanics.read(c, profile.main_profession_id).secondary_profile is not None):
+                reason = "关联主职业不存在、已归档或不是可关联的主职业"
+        if reason is None and status == "update" and saved.secondary_profile is None and one(c, """
+            SELECT 1 AS found FROM profession_mechanics_state s
+            JOIN profession_mechanics_versions v ON v.profession_id=s.profession_id AND v.revision=s.revision
+            WHERE json_extract(v.plan_json, '$.secondary_profile.main_profession_id') = ?""", (record.id,)):
+            reason = "该职业已被副职业关联为主职业"
+        if reason is None:
+            changes.append((status, record))
+        result = {"index": index, "id": record.id, "name": record.name,
+                  "status": "conflict" if reason else status, "profile": profile.model_dump()}
+        if reason:
+            result["message"] = reason
+        results.append(result)
+    return changes
+
+
+@app.post("/api/secondary-professions/batch")
+def save_secondary_batch(batch: secondary_professions.Batch):
+    valid, results = secondary_professions.parse(batch)
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE" if batch.commit else "BEGIN")
+        changes = plan_secondary_batch(c, valid, results)
+        results.sort(key=lambda row: row["index"])
+        counts = {key: sum(row["status"] == key for row in results)
+                  for key in ("new", "update", "duplicate", "conflict", "invalid")}
+        saved = batch.commit and not (counts["conflict"] or counts["invalid"])
+        if saved:
+            for status, candidate in changes:
+                if status == "duplicate":
+                    continue
+                if status == "new":
+                    timestamp = now()
+                    insert(c, "entities", {"id": candidate.id, "name": candidate.name, "entity_type": "profession",
+                                          "created_at": timestamp, "updated_at": timestamp})
+                    apply(c, candidate.id, Entry(entity_type="profession", name=candidate.name))
+                    record(c, candidate.id, "创建副职业")
+                plan = mechanics.read(c, candidate.id)
+                mechanics.replace(c, candidate.id, plan.model_copy(update={"secondary_profile": candidate.profile}),
+                                  change_note="保存副职业配置")
+        return {"counts": counts, "records": results, "committed": saved}
 
 
 @app.get("/api/professions/{profession_id}/mechanics/history")
@@ -507,6 +600,7 @@ def restore_profession_mechanics(profession_id: str, request: MechanicsRestore):
         restored.revision = request.expected_revision
         if entity(c, profession_id)["source_type"] == "canon":
             restored.route_graph = current.route_graph
+            restored.secondary_profile = current.secondary_profile
         mechanics.replace(c, profession_id, restored, change_note=f"恢复至成长配置 V{request.revision}")
         return mechanics.read(c, profession_id)
 

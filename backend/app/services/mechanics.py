@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from .storage import StorageError
 from .profession_routes import RouteGraph
+from .secondary_professions import SecondaryProfile
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 Level = Annotated[int, Field(strict=True, ge=1, le=10000)]
@@ -126,6 +127,7 @@ class Plan(Model):
     transitions: list[Transition] = Field(default_factory=list)
     revision: int = Field(default=0, ge=0)
     route_graph: RouteGraph | None = Field(default=None, exclude_if=lambda value: value is None)
+    secondary_profile: SecondaryProfile | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Progress(Model):
@@ -201,9 +203,9 @@ def read(conn, profession_id):
         SELECT s.revision, v.plan_json FROM profession_mechanics_state s
         LEFT JOIN profession_mechanics_versions v ON v.profession_id=s.profession_id AND v.revision=s.revision
         WHERE s.profession_id=?""", (profession_id,)).fetchone()
-    graph = json.loads(state["plan_json"]).get("route_graph") if state and state["plan_json"] else None
+    metadata = json.loads(state["plan_json"]) if state and state["plan_json"] else {}
     return Plan(stages=stages, transitions=transitions, revision=state["revision"] if state else 0,
-                route_graph=graph)
+                route_graph=metadata.get("route_graph"), secondary_profile=metadata.get("secondary_profile"))
 
 
 def validate_database(conn):
