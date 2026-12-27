@@ -74,3 +74,17 @@ class ProfessionRoutesTests(unittest.TestCase):
         self.assertEqual(self.client.put(self.url,json={"revision":0,"graph":bad}).status_code,400)
         self.assertEqual(self.client.put("/api/professions/canon/route",json={"revision":0,"graph":self.graph}).status_code,409)
         self.assertEqual(self.client.get(self.url).json()["revision"],0)
+
+    def test_restore_growth_keeps_current_route_extension(self):
+        mechanics_url = "/api/professions/custom/mechanics"
+        first = {"stages":[{"stage_key":"base","name":"基础","max_level":1}],"revision":0}
+        self.assertEqual(self.client.put(mechanics_url,json=first).status_code,200)
+        route = self.client.get(self.url).json(); route["graph"]["system"]="保留路线"
+        self.assertEqual(self.client.put(self.url,json=route).status_code,200)
+        current = self.client.get(mechanics_url).json()
+        changed = {"stages":[{"stage_key":"later","name":"后续","max_level":2}],"revision":current["revision"]}
+        self.assertEqual(self.client.put(mechanics_url,json=changed).status_code,200)
+        current = self.client.get(mechanics_url).json()
+        restored = self.client.post("/api/professions/custom/mechanics/restore",json={"revision":1,"expected_revision":current["revision"]})
+        self.assertEqual(restored.status_code,200,restored.text)
+        self.assertEqual(self.client.get(self.url).json()["graph"]["system"],"保留路线")

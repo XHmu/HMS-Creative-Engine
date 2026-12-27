@@ -482,7 +482,7 @@ def save_profession_route(profession_id: str, route: profession_routes.RouteDocu
             unchanged = original and node.model_dump(exclude={"created_at", "updated_at"}) == original.model_dump(
                 exclude={"created_at", "updated_at"})
             node.updated_at = original.updated_at if unchanged else timestamp
-        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": route.graph}), change_note="保存职业路线")
+        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": route.graph, "secondary_profile": plan.secondary_profile}), change_note="保存职业路线")
         return profession_routes.RouteDocument(revision=plan.revision+1, graph=route.graph)
 
 
@@ -655,9 +655,8 @@ def restore_profession_mechanics(profession_id: str, request: MechanicsRestore):
             fail(f"职业成长配置已更新：当前 V{current.revision}，请重新加载后再恢复。", 409)
         restored = mechanics.historical_plan(c, profession_id, request.revision)
         restored.revision = request.expected_revision
-        if entity(c, profession_id)["source_type"] == "canon":
-            restored.route_graph = current.route_graph
-            restored.secondary_profile = current.secondary_profile
+        restored.route_graph = current.route_graph
+        restored.secondary_profile = current.secondary_profile
         mechanics.replace(c, profession_id, restored, change_note=f"恢复至成长配置 V{request.revision}")
         return mechanics.read(c, profession_id)
 
