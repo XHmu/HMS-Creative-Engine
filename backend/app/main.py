@@ -1303,6 +1303,13 @@ def create_observation(payload):
     with transaction() as c:
         require_schema9(c)
         if c.execute("SELECT 1 FROM observations WHERE id=?",(payload.id,)).fetchone(): return {"id":payload.id,"idempotent":True}
+        if not c.execute("SELECT 1 FROM entities WHERE id=?",(payload.subject_entity_id,)).fetchone():
+            fail("Observation subject missing",409)
+        if payload.value_kind == "entity" and (not payload.object_entity_id or not c.execute("SELECT 1 FROM entities WHERE id=?",(payload.object_entity_id,)).fetchone()):
+            fail("Observation object missing",409)
+        for source in payload.sources:
+            if not c.execute("SELECT 1 FROM source_references WHERE id=?",(source.source_id,)).fetchone():
+                fail("Observation source missing",409)
         if payload.review_status == "verified" and not payload.sources: fail("Schema 9 request rejected",400)
         c.execute("INSERT INTO observations(id,subject_entity_id,predicate_key,value_kind,value_status,value_json,object_entity_id,unit,context_json,document_id,chapter,sequence_in_chapter,story_time_text,assertion_kind,review_status,supersedes_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (payload.id,payload.subject_entity_id,payload.predicate_key,payload.value_kind,payload.value_status,_obs_value(payload),payload.object_entity_id,payload.unit,json.dumps(payload.context,ensure_ascii=False),payload.document_id,payload.chapter,payload.sequence_in_chapter,payload.story_time_text,payload.assertion_kind,payload.review_status,payload.supersedes_id,now()))
         for source in payload.sources: c.execute("INSERT INTO observation_sources(observation_id,source_id,field_path,evidence_role) VALUES(?,?,?,?)",(payload.id,source.source_id,source.field_path,source.evidence_role))
