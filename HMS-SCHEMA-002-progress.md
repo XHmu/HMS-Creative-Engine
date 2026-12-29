@@ -68,3 +68,8 @@
 - 按合同补齐 `/api/v2/entities/{id}/observations`、`/api/v2/characters/{id}/narrative-events` 和 `/api/v2/characters/{id}/narrative-possessions` 只读路径别名。
 - `/api/v2/entities` 增加 `continuity_id`、`entity_type`、`q` 过滤并保持分页上限。
 - 路由定向 20 项及完整 unittest 112 项通过，正式迁移和写入保护不变。
+
+## P1 子任务：查询分页与临时资产合同参数（2026-12-30）
+- 叙事事件查询返回合同要求的 `items,total,limit,offset`，支持分页。
+- 临时资产只读查询补充 `unit`、`limit`、`offset` 参数并保留既有页码兼容路径。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过，正式迁移和写入保护不变。

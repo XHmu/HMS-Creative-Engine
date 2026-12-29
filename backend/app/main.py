@@ -1327,15 +1327,20 @@ def get_source_v2(source_id):
         chapters=rows(c,"SELECT number,title,start_offset,end_offset,index_version FROM document_chapters WHERE document_id=? ORDER BY number",(context["document_id"],)) if context and context.get("document_id") else []
         return {"source":source,"context":context,"chapters":chapters}
 
-def list_staging_assets_v2(kind="", disposition="", q="", batch="", page=1, page_size=50):
+def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", page=1, page_size=50, limit=0, offset=0):
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if kind: where.append("a.kind=?"); args.append(kind)
+        if unit: where.append("a.unit=?"); args.append(unit)
         if q: where.append("(a.asset_id LIKE ? OR a.local_id LIKE ?)"); args.extend([f"%{q}%"]*2)
         clause=" WHERE "+" AND ".join(where) if where else ""
         latest="FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)"
         if disposition: clause += (" AND " if clause else " WHERE ")+"r.disposition=?"; args.append(disposition)
-        total=c.execute("SELECT count(*) "+latest+clause,args).fetchone()[0]; page=max(1,page); page_size=min(100,max(1,page_size))
+        total=c.execute("SELECT count(*) "+latest+clause,args).fetchone()[0]
+        if limit:
+            page_size=min(100,max(1,limit)); page=max(1,(max(0,offset)//page_size)+1)
+        else:
+            page=max(1,page); page_size=min(100,max(1,page_size))
         items=rows(c,"SELECT a.*,r.revision,r.candidate_json,r.disposition,r.reason "+latest+clause+" ORDER BY a.kind,a.local_id LIMIT ? OFFSET ?",args+[page_size,(page-1)*page_size])
         for item in items:
             for key in ("chapters_json","source_refs_json","reference_candidates_json","locator_json","original_payload_json","candidate_json"):
@@ -1392,11 +1397,13 @@ def list_entity_relations_v2(entity_id):
             """, (relation["id"],))
         return {"items": relations, "total": len(relations)}
 
-def list_narrative_events_v2(entity_id):
+def list_narrative_events_v2(entity_id, limit=50, offset=0):
     with transaction() as c:
-        require_schema9(c); events=rows(c,"SELECT e.* FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? ORDER BY e.created_at,e.id",(entity_id,))
+        require_schema9(c); lim=min(200,max(1,limit)); off=max(0,offset)
+        total=c.execute("SELECT count(DISTINCT e.id) FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=?",(entity_id,)).fetchone()[0]
+        events=rows(c,"SELECT DISTINCT e.* FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? ORDER BY e.created_at,e.id LIMIT ? OFFSET ?",(entity_id,lim,off))
         for event in events: event["participants"]=rows(c,"SELECT entity_id,role FROM narrative_event_participants WHERE event_id=? ORDER BY entity_id",(event["id"],))
-        return {"items":events,"total":len(events)}
+        return {"items":events,"total":total,"limit":lim,"offset":off}
 
 def list_narrative_possessions_v2(character_id):
     with transaction() as c:
