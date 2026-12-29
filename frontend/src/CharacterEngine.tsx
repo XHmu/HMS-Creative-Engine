@@ -77,6 +77,7 @@ export function SnapshotPanel({entry,api,attrs,sources,onUse}:{entry:Row,api:Api
  const [reference,setReference]=useState<Row>()
  const [values,setValues]=useState<Row[]>([])
  const [feedback,setFeedback]=useState('')
+ const [abilityFilter,setAbilityFilter]=useState('all');const [sourceFilter,setSourceFilter]=useState('all');const [statusFilter,setStatusFilter]=useState('all')
  const [busy,setBusy]=useState(false)
  useEffect(()=>{let active=true;api(url).then(data=>{if(active){setList(data);setSelected(data[0]?.id||'')}}).catch(e=>{if(active)setFeedback(e.message)});return()=>{active=false}},[api,url])
  useEffect(()=>{let active=true;setSaved(undefined);if(selected)api(url+'/'+selected).then(data=>{if(active)setSaved(data)}).catch(e=>{if(active)setFeedback(e.message)});return()=>{active=false}},[api,url,selected])
@@ -173,6 +174,7 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
  const [instance,setInstance]=useState('')
  const [stages,setStages]=useState<Row[]>([])
  const [feedback,setFeedback]=useState('')
+ const [abilityFilter,setAbilityFilter]=useState('all');const [sourceFilter,setSourceFilter]=useState('all');const [statusFilter,setStatusFilter]=useState('all')
  const [busy,setBusy]=useState(false)
  useEffect(()=>{let live=true;api(url).then(d=>{if(live)setState(d)}).catch(e=>{if(live)setFeedback(e.message)});return()=>{live=false}},[url,api])
  const isProfession=kind.startsWith('profession')
@@ -217,16 +219,19 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
  }
  const instances:Row[]=isProfession?state?.professions??[]:isSkill?state?.skills??[]:state?.equipment??[]
  const definitions=items.filter(x=>x.status==='active'&&x.entity_type===(isProfession?'profession':isSkill?'skill':'equipment'))
- const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=><div key={x.id} className="inset">
-  <strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得
+ const eventFor=(instance:Row)=> (state?.events??[]).find((event:Row)=>event.after?.id===instance.id)
+ const sourceType=(id?:string)=>sources.find(source=>source.id===id)?.canon_evidence?.source_type||sources.find(source=>source.id===id)?.source_type||'unknown'
+ const filteredAbilities=(state?.skills??[]).concat(state?.equipment??[]).filter((item:Row)=>abilityFilter==='all'||(abilityFilter==='equipment'?item.kind==='equipment':abilityFilter==='perk'?item.kind==='perk':item.kind!=='perk')).filter((item:Row)=>sourceFilter==='all'||sourceType(item.source_id)===sourceFilter).filter((item:Row)=>statusFilter==='all'||(statusFilter==='active'?item.active:!item.active))
+ const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=>{const origin=eventFor(x);return <div key={x.id} className="inset">
+  <details><summary><strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得</summary><p>定义 ID {x.definition_id??x.profession_id} · 类别 {x.kind??x.role}</p><p>来源 {sourceLabel(sources,x.source_id)} {origin?.evidence&&'· '+origin.evidence}</p><p>生命周期 {origin?.evidence?.match(/生命周期：([^ ·]+)/)?.[1]||'永久或未说明'}</p><p>此能力保留实际获取来源，不改变人物职业身份。</p></details>
   {isJob?<p>{x.path.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')} · 累计 {x.cumulative_level} 级 · 规则版本 {x.rule_revision}</p>:<p>{x.kind==='perk'?'专长 ':''}等级 {x.level??'未知'} {x.effect_ref&&'· 效果引用 '+x.effect_ref}</p>}
-  <p>来源 {sourceLabel(sources,x.source_id)}</p>
- </div>):<p>暂无记录</p>
+  <p>来源 {sourceLabel(sources,x.source_id)} {origin?.evidence&&'· '+origin.evidence}</p>
+ </div>;}):<p>暂无记录</p>
  return <section className="box form"><h2>职业与成长</h2>
   <details open><summary>主职业</summary>{display((state?.professions??[]).filter((x:Row)=>x.role==='main'),true)}</details>
   <details><summary>副职业</summary>{display((state?.professions??[]).filter((x:Row)=>x.role==='secondary'),true)}</details>
-  <details><summary>技能与专长</summary>{display(state?.skills??[])}</details>
-  <details><summary>装备</summary>{display(state?.equipment??[])}</details>
+  <details open><summary>能力筛选与详情</summary><div className="twocol"><label>类别<select aria-label="能力类别筛选" value={abilityFilter} onChange={e=>setAbilityFilter(e.target.value)}><option value="all">全部</option><option value="skill">技能</option><option value="perk">专长</option><option value="equipment">装备</option></select></label><label>来源<select aria-label="能力来源筛选" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)}><option value="all">全部来源</option><option value="canon">原著</option><option value="fanmade">同人</option><option value="original">原创</option></select></label><label>状态<select aria-label="能力状态筛选" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">全部</option><option value="active">有效</option><option value="inactive">已失效</option></select></label></div>{display(filteredAbilities)}</details>
+  
   <details open><summary>记录成长事件</summary>
    <form onSubmit={e=>{e.preventDefault();void save(e.currentTarget)}}>
     <div className="twocol">
@@ -247,7 +252,7 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
   </details>
   <details><summary>成长事件时间线</summary>{(state?.events??[]).map((e:Row)=><details key={e.id}>
    <summary>第 {e.chapter} 章 · {events[e.kind]} · {sourceLabel(sources,e.source_id)}</summary>
-   <p>{e.evidence}</p><div className="twocol"><div>变化前<pre>{JSON.stringify(e.before,null,2)}</pre></div><div>变化后<pre>{JSON.stringify(e.after,null,2)}</pre></div></div>
+   <p>来源类型 {sourceType(e.source_id)} · 事件 ID {e.id} · 获取定义 {e.after?.definition_id||e.after?.id||"—"}</p><p>{e.evidence||"未提供事件证据"}</p><div className="twocol"><div>变化前<pre>{JSON.stringify(e.before,null,2)}</pre></div><div>变化后<pre>{JSON.stringify(e.after,null,2)}</pre></div></div>
   </details>)}</details>
   {feedback&&<p role="status">{feedback}</p>}
  </section>
@@ -340,3 +345,4 @@ export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api
    onRemoveInput={id=>setSnapshotInputs(current=>current.filter(row=>row.attribute_id!==id))}/>
  </>
 }
+

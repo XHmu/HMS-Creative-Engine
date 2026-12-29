@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, mechanics, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -421,8 +421,217 @@ def put_profession_mechanics(profession_id: str, plan: mechanics.Plan):
         current = mechanics.read(c, profession_id)
         if plan.revision != current.revision:
             fail(f"职业成长配置已更新：当前 V{current.revision}，你的页面为 V{plan.revision}。请重新加载后再保存。", 409)
-        mechanics.replace(c, profession_id, plan)
+        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": current.route_graph, "secondary_profile": current.secondary_profile}))
         return mechanics.read(c, profession_id)
+
+
+@app.get("/api/professions/{profession_id}/route")
+def get_profession_route(profession_id: str):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        plan = mechanics.read(c, profession_id)
+        graph = plan.route_graph
+        if graph is None:
+            profession = entity(c, profession_id)
+            graph = profession_routes.RouteGraph(
+                system=profession["name"],
+                nodes=[profession_routes.RouteNode(
+                    id=stage.stage_key, name=stage.name, max_level=stage.max_level,
+                    source_type="unknown", x=60+index%5*220, y=80+index//5*125,
+                ) for index, stage in enumerate(plan.stages)],
+                links=[profession_routes.RouteLink(
+                    id=f"link_{index}", source=edge.from_stage, target=edge.to_stage,
+                    kind="progression", condition=f"前置职阶达到 Lv.{edge.required_level}",
+                ) for index, edge in enumerate(plan.transitions)],
+            )
+        return profession_routes.RouteDocument(revision=plan.revision, graph=graph)
+
+
+def check_profession_route_sources(c, graph):
+    for node in graph.nodes:
+        if node.source_id and not one(c, "SELECT id FROM source_references WHERE id=?", (node.source_id,)):
+            fail("路线职阶引用了不存在的来源")
+
+
+@app.post("/api/professions/{profession_id}/route/preview")
+def preview_profession_route(profession_id: str, route: profession_routes.RouteDocument):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        check_profession_route_sources(c, route.graph)
+        return route
+
+
+@app.put("/api/professions/{profession_id}/route")
+def save_profession_route(profession_id: str, route: profession_routes.RouteDocument):
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        require_profession(c, profession_id)
+        if entity(c, profession_id)["source_type"] == "canon":
+            fail("原著职业路线保留为基准，请复制到创作职业后编辑", 409)
+        plan = mechanics.read(c, profession_id)
+        if plan.secondary_profile is not None:
+            fail("副职业使用轻量编辑器", 409)
+        if route.revision != plan.revision:
+            fail("路线版本已更新，请刷新后重新编辑", 409)
+        previous = {node.id: node for node in plan.route_graph.nodes} if plan.route_graph else {}
+        timestamp = now()
+        check_profession_route_sources(c, route.graph)
+        for node in route.graph.nodes:
+            original = previous.get(node.id)
+            node.created_at = original.created_at if original else timestamp
+            unchanged = original and node.model_dump(exclude={"created_at", "updated_at"}) == original.model_dump(
+                exclude={"created_at", "updated_at"})
+            node.updated_at = original.updated_at if unchanged else timestamp
+        mechanics.replace(c, profession_id, plan.model_copy(update={"route_graph": route.graph, "secondary_profile": plan.secondary_profile}), change_note="保存职业路线")
+        return profession_routes.RouteDocument(revision=plan.revision+1, graph=route.graph)
+
+
+@app.post("/api/abilities/batch")
+def save_abilities_batch(batch: ability_import.Batch):
+    valid, results = ability_import.parse(batch)
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        seen = set()
+        changes = []
+        for index, record in valid:
+            reason = None
+            status = "new"
+            if record.id in seen:
+                reason = "批次内 ID 重复"
+            seen.add(record.id)
+            existing = one(c, "SELECT * FROM entities WHERE id=?", (record.id,))
+            entity_type = "equipment" if record.kind == "equipment" else "skill"
+            if existing:
+                if existing["entity_type"] != entity_type or existing["status"] != "active":
+                    reason = reason or "ID 已被其他实体占用"
+                elif existing["name"] != record.name:
+                    reason = reason or "同一 ID 名称不同"
+                else:
+                    status = "duplicate"
+            if record.acquisition:
+                character = one(c, "SELECT entity_type,status FROM entities WHERE id=?", (record.acquisition.character_id,))
+                if not character or character["entity_type"] != "character" or character["status"] != "active":
+                    reason = reason or "获取人物不存在或已归档"
+                if record.acquisition.source_id and not one(c, "SELECT id FROM source_references WHERE id=?", (record.acquisition.source_id,)):
+                    reason = reason or "获取来源不存在"
+            if reason:
+                results.append({"index":index,"id":record.id,"name":record.name,"status":"conflict","message":reason})
+            else:
+                results.append({"index":index,"id":record.id,"name":record.name,"status":status,
+                                "kind":record.kind,"acquisition":record.acquisition.model_dump() if record.acquisition else None})
+                if status != "duplicate": changes.append(record)
+        results.sort(key=lambda row: row["index"])
+        counts={key:sum(row["status"]==key for row in results) for key in ("new","update","duplicate","conflict","invalid")}
+        committed=batch.commit and not (counts["conflict"] or counts["invalid"])
+        if committed:
+            for record in changes:
+                entity_type="equipment" if record.kind=="equipment" else "skill"
+                if not one(c,"SELECT id FROM entities WHERE id=?",(record.id,)):
+                    timestamp=now()
+                    insert(c,"entities",{"id":record.id,"name":record.name,"entity_type":entity_type,
+                        "source_type":record.source_type,"canon_status":record.canon_status,
+                        "created_at":timestamp,"updated_at":timestamp})
+                    apply(c,record.id,Entry(id=record.id,name=record.name,entity_type=entity_type,
+                        source_type=record.source_type,canon_status=record.canon_status,detail=record.detail))
+                    globals()["record"](c,record.id,"批量能力定义导入")
+                if record.acquisition:
+                    command=character_growth.Command(kind=("equipment_acquired" if record.kind=="equipment" else "skill_acquired"),
+                        chapter=record.acquisition.chapter,expected_growth_revision=character_growth.revision(c,record.acquisition.character_id),
+                        expected_epoch=REVISION_EPOCH,source_id=record.acquisition.source_id,
+                        evidence="获取方式："+record.acquisition.method+" · 生命周期："+record.acquisition.lifecycle+(" · 截止章节："+str(record.acquisition.expires_chapter) if record.acquisition.expires_chapter is not None else "")+(" · "+record.acquisition.evidence if record.acquisition.evidence else ""),definition_id=record.id,
+                        level=record.acquisition.level,effect_ref=record.acquisition.effect_ref,
+                        skill_kind="perk" if record.kind=="perk" else "skill")
+                    character_growth.apply(c,record.acquisition.character_id,command,now())
+        return {"counts":counts,"records":results,"committed":committed}
+@app.get("/api/professions/{profession_id}/secondary")
+def get_secondary_profession(profession_id: str):
+    with transaction() as c:
+        require_profession(c, profession_id)
+        current = entity(c, profession_id)
+        plan = mechanics.read(c, profession_id)
+        return {"id": profession_id, "name": current["name"], "revision": plan.revision,
+                "profile": plan.secondary_profile, "editable": (
+                    current["source_type"] == "fanmade" and current["status"] == "active"
+                    and plan.route_graph is None)}
+
+
+def plan_secondary_batch(c, valid, results):
+    counts = {}
+    for _, record in valid:
+        counts[record.id] = counts.get(record.id, 0) + 1
+    changes = []
+    for index, record in valid:
+        current = one(c, "SELECT * FROM entities WHERE id=?", (record.id,))
+        reason = None
+        status = "new"
+        if counts[record.id] > 1:
+            reason = "批次内 ID 重复"
+        elif current is not None:
+            if current["entity_type"] != "profession" or current["source_type"] != "fanmade" or current["status"] != "active":
+                reason = "ID 已被其他资料、原著或归档职业占用"
+            else:
+                saved = mechanics.read(c, record.id)
+                if saved.route_graph is not None:
+                    reason = "该职业已有主职业路线"
+                elif current["name"] != record.name:
+                    reason = "同一 ID 名称不同，请在职业档案中修改名称"
+                elif saved.secondary_profile == record.profile:
+                    status = "duplicate"
+                elif saved.revision != record.revision:
+                    reason = "版本已更新，请刷新后重新预览"
+                else:
+                    status = "update"
+        elif record.revision != 0:
+            reason = "新副职业的版本必须为 0"
+        profile = record.profile
+        if reason is None and profile.source_id and not one(c, "SELECT id FROM source_references WHERE id=?", (profile.source_id,)):
+            reason = "来源不存在"
+        if reason is None and profile.main_profession_id:
+            parent = one(c, "SELECT entity_type,status FROM entities WHERE id=?", (profile.main_profession_id,))
+            if (profile.main_profession_id == record.id or not parent
+                    or parent["entity_type"] != "profession" or parent["status"] != "active"
+                    or profile.main_profession_id in counts
+                    or mechanics.read(c, profile.main_profession_id).secondary_profile is not None):
+                reason = "关联主职业不存在、已归档或不是可关联的主职业"
+        if reason is None and status == "update" and saved.secondary_profile is None and one(c, """
+            SELECT 1 AS found FROM profession_mechanics_state s
+            JOIN profession_mechanics_versions v ON v.profession_id=s.profession_id AND v.revision=s.revision
+            WHERE json_extract(v.plan_json, '$.secondary_profile.main_profession_id') = ?""", (record.id,)):
+            reason = "该职业已被副职业关联为主职业"
+        if reason is None:
+            changes.append((status, record))
+        result = {"index": index, "id": record.id, "name": record.name,
+                  "status": "conflict" if reason else status, "profile": profile.model_dump()}
+        if reason:
+            result["message"] = reason
+        results.append(result)
+    return changes
+
+
+@app.post("/api/secondary-professions/batch")
+def save_secondary_batch(batch: secondary_professions.Batch):
+    valid, results = secondary_professions.parse(batch)
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE" if batch.commit else "BEGIN")
+        changes = plan_secondary_batch(c, valid, results)
+        results.sort(key=lambda row: row["index"])
+        counts = {key: sum(row["status"] == key for row in results)
+                  for key in ("new", "update", "duplicate", "conflict", "invalid")}
+        saved = batch.commit and not (counts["conflict"] or counts["invalid"])
+        if saved:
+            for status, candidate in changes:
+                if status == "duplicate":
+                    continue
+                if status == "new":
+                    timestamp = now()
+                    insert(c, "entities", {"id": candidate.id, "name": candidate.name, "entity_type": "profession",
+                                          "created_at": timestamp, "updated_at": timestamp})
+                    apply(c, candidate.id, Entry(entity_type="profession", name=candidate.name))
+                    record(c, candidate.id, "创建副职业")
+                plan = mechanics.read(c, candidate.id)
+                mechanics.replace(c, candidate.id, plan.model_copy(update={"secondary_profile": candidate.profile}),
+                                  change_note="保存副职业配置")
+        return {"counts": counts, "records": results, "committed": saved}
 
 
 @app.get("/api/professions/{profession_id}/mechanics/history")
@@ -446,6 +655,8 @@ def restore_profession_mechanics(profession_id: str, request: MechanicsRestore):
             fail(f"职业成长配置已更新：当前 V{current.revision}，请重新加载后再恢复。", 409)
         restored = mechanics.historical_plan(c, profession_id, request.revision)
         restored.revision = request.expected_revision
+        restored.route_graph = current.route_graph
+        restored.secondary_profile = current.secondary_profile
         mechanics.replace(c, profession_id, restored, change_note=f"恢复至成长配置 V{request.revision}")
         return mechanics.read(c, profession_id)
 
@@ -617,6 +828,32 @@ def copy_character_snapshot(eid: str, snapshot_id: str, request: character_snaps
         if context is None:
             context = {"state_json": "null", "growth_revision": 0}
         return persist_character_snapshot(c, eid, copy, context)
+
+
+@app.post("/api/growth-events/batch")
+def save_growth_batch(batch: growth_import.Batch):
+    valid, results = growth_import.parse(batch)
+    with transaction() as c:
+        c.execute("BEGIN IMMEDIATE")
+        revisions = {}; changes=[]
+        for index, record in valid:
+            reason=None
+            if not one(c,"SELECT id FROM entities WHERE id=? AND entity_type='character' AND status='active'",(record.character_id,)): reason="人物不存在或已归档"
+            if record.source_id and not one(c,"SELECT id FROM source_references WHERE id=?",(record.source_id,)): reason=reason or "来源不存在"
+            current=revisions.get(record.character_id, character_growth.revision(c,record.character_id) if reason is None else 0)
+            if reason is None: revisions[record.character_id]=current+1;changes.append((record,current))
+            results.append({"index":index,"status":"conflict" if reason else "new","character_id":record.character_id,"kind":record.kind,**({"message":reason} if reason else {})})
+        results.sort(key=lambda row:row["index"]);counts={key:sum(row["status"]==key for row in results) for key in ("new","update","duplicate","conflict","invalid")};committed=batch.commit and not (counts["conflict"] or counts["invalid"])
+        if committed:
+            for record,current in changes: character_growth.apply(c,record.character_id,character_growth.Command(**{key:value for key,value in record.model_dump().items() if key != "character_id"},expected_growth_revision=current,expected_epoch=REVISION_EPOCH),now())
+        return {"counts":counts,"records":results,"committed":committed}
+
+
+@app.get("/api/characters/{eid}/state")
+def get_character_state(eid: str, chapter: int):
+    with transaction() as c:
+        require_character(c, eid)
+        return character_state.state_at(c, eid, chapter)
 
 
 @app.get("/api/characters/{eid}/growth")
@@ -859,3 +1096,4 @@ def index():
     if not (DIST/"index.html").exists(): fail("前端尚未构建",503)
     return FileResponse(DIST/"index.html")
 if (DIST/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=DIST/"assets"),name="assets")
+

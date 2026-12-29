@@ -35,7 +35,7 @@ if __name__=="__main__":
                 page.get_by_role("button",name="系统设置").click()
                 page.get_by_text("数据模式：自定义 / 测试目录").wait_for()
                 page.get_by_text("当前数据目录："+str(Path(temp).resolve()),exact=True).wait_for()
-                page.get_by_text("Character Engine 0.5.0-dev · 本地 SQLite · 简体中文").wait_for()
+                page.get_by_text("Character Engine 0.7.0-dev · 本地 SQLite · 简体中文").wait_for()
                 browser.close()
                 print("PASS: actual data directory and mode in browser")
         finally:
