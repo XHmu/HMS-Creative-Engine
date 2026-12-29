@@ -1355,10 +1355,15 @@ def patch_staging_asset_v2(asset_id,payload):
         revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False),payload.disposition,payload.reason,"api",now()))
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
 
-def list_entities_v2(limit=50, offset=0):
+def list_entities_v2(continuity_id="", entity_type="", q="", limit=50, offset=0):
     with transaction() as c:
-        require_schema9(c); total=c.execute("SELECT count(*) FROM entities").fetchone()[0]; lim=min(200,max(1,limit)); off=max(0,offset)
-        items=rows(c,"SELECT e.*,x.continuity_id,x.identity_status FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id ORDER BY e.id LIMIT ? OFFSET ?",(lim,off))
+        require_schema9(c); where=[]; args=[]
+        if continuity_id: where.append("x.continuity_id=?"); args.append(continuity_id)
+        if entity_type: where.append("e.entity_type=?"); args.append(entity_type)
+        if q: where.append("(e.id LIKE ? OR e.name LIKE ?)"); args.extend([f"%{q}%"] * 2)
+        clause=" WHERE "+" AND ".join(where) if where else ""
+        total=c.execute("SELECT count(*) FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause,args).fetchone()[0]; lim=min(200,max(1,limit)); off=max(0,offset)
+        items=rows(c,"SELECT e.*,x.continuity_id,x.identity_status FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause+" ORDER BY e.id LIMIT ? OFFSET ?",args+[lim,off])
         return {"items":items,"total":total,"limit":lim,"offset":off}
 
 def list_entity_relations_v2(entity_id):
@@ -1428,12 +1433,15 @@ app.add_api_route("/api/v2/continuities", create_continuity, methods=["POST"], s
 app.add_api_route("/api/v2/continuities/{continuity_id}", get_continuity_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations", create_observation, methods=["POST"], status_code=201)
 app.add_api_route("/api/v2/observations/{entity_id}", list_observations_v2, methods=["GET"])
+app.add_api_route("/api/v2/entities/{entity_id}/observations", list_observations_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations/{observation_id}/sources", observation_sources_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities", list_entities_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{entity_id}", get_entity_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{entity_id}/relations", list_entity_relations_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{entity_id}/narrative-events", list_narrative_events_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{character_id}/possessions", list_narrative_possessions_v2, methods=["GET"])
+app.add_api_route("/api/v2/characters/{entity_id}/narrative-events", list_narrative_events_v2, methods=["GET"])
+app.add_api_route("/api/v2/characters/{character_id}/narrative-possessions", list_narrative_possessions_v2, methods=["GET"])
 app.add_api_route("/api/v2/sources/{source_id}", get_source_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets", list_staging_assets_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}", get_staging_asset_v2, methods=["GET"])

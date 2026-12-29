@@ -63,3 +63,8 @@
 - 新增只读 `/api/v2/continuities/{id}`，返回连续性元数据及其 `entity_context` 关联实体和身份状态。
 - 路由回归覆盖连续性详情接口，定向 20 项和完整 unittest 112 项通过。
 - 正式环境迁移、连续性写入和全书导入仍未开放。
+
+## P1 子任务：Schema 9 API 合同路径兼容（2026-12-30）
+- 按合同补齐 `/api/v2/entities/{id}/observations`、`/api/v2/characters/{id}/narrative-events` 和 `/api/v2/characters/{id}/narrative-possessions` 只读路径别名。
+- `/api/v2/entities` 增加 `continuity_id`、`entity_type`、`q` 过滤并保持分页上限。
+- 路由定向 20 项及完整 unittest 112 项通过，正式迁移和写入保护不变。
