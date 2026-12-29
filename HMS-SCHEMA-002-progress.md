@@ -1,0 +1,41 @@
+# HMS-SCHEMA-002 阶段二实施进度
+
+## 已实施
+
+- 新增 `tools/migrate_schema9_temp.py`
+- 新增 `tests/test_schema9_temp_migration.py`
+- Schema 8 临时副本迁移至 Schema 9
+- 使用规范包 `schema_extension.sql`、`seed_contract.sql`、`staging_schema.sql`
+- 迁移结果 62 张表，`PRAGMA user_version=9`
+- integrity_check 通过
+- foreign_key_check 通过
+- 源数据库未写入
+- `backend/app/services/storage.py` 已登记 Schema 9 共有表和临时表合同，明确正式 54 表、临时 62 表目标
+- 迁移工具支持 `--formal` 生成不含 staging 表的 54 表兼容副本
+- `/api/schema9/status` 提供只读合同就绪状态，不触发迁移
+- `storage.initialize` 可识别 Schema 9 兼容副本并保持原版本，不会降级或重写
+- `/api/v2/schema`、`/api/v2/continuities`、`/api/v2/entities` 已实现基础合同
+- `/api/v2/observations` 创建、分页查询和证据来源查询已实现最小值类型与临时写入保护
+- `/api/v2/staging/assets` 分页、详情及 CAS 修订接口已实现，原始 payload 保持不可变
+- `/api/v2/entities/{id}/relations`、人物叙事事件和叙事拥有状态查询已实现
+- `/api/v2/sources/{id}` 已提供来源、章节和核验上下文详情
+- `HMS_ENVIRONMENT=formal|temp` 已接入启动脚本和服务端写入权限判断
+- 前端新增 Schema 9 目录页面，接入环境状态、实体查询、详情和观察记录查看
+- Schema 9 目录页面已接入临时审核资产分页、详情和 CAS 审核状态修改
+- 旧 `/api/entities` 创建/编辑在 Schema 9 下维护 `entity_context`，新实体默认进入历史待核连续性
+- 统一实体类型扩展至组织、地点、任务、机制等 generic 类型，不创建空壳专表
+- 迁移时旧实体自动回填 `cont_legacy_unresolved` / `legacy_unresolved` 上下文
+
+## 当前限制
+
+正式启动器和正式数据库仍未接入自动迁移。后续需要继续实现 schema 模式识别、/api/v2 只读合同、连续性和观察服务，并在临时库验证。
+
+## 测试
+
+`tests.test_schema9_temp_migration`、`tests.test_migration_safety_boundaries`、`tests.test_api` 通过。现有工作区原有未提交改动均保留。
+
+本轮额外验证：Schema 9、迁移边界和 API 相关 unittest 全部通过，`npm run build` 通过，正式库只读 `integrity_check=ok`、Schema 8、28 表。
+
+后续回归：在测试子进程临时设置 `GIT_CONFIG_COUNT=0` 后，完整 `unittest discover` 共 110 项全部通过。该环境变量仅作用于测试子进程，未修改全局 Git 配置。
+
+本轮前端构建在新增目录页面后再次通过。

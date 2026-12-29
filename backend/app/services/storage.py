@@ -12,6 +12,7 @@ import tempfile
 import uuid
 
 SCHEMA_VERSION = 8
+SCHEMA9_VERSION = 9
 SUPPORTED = {0, 1, 2, 3, 4, 5, 6, 7, 8}
 V4_TABLES = ("profession_stages", "profession_stage_growth", "profession_stage_transitions")
 V5_TABLES = ("profession_mechanics_state", "profession_mechanics_versions")
@@ -20,6 +21,54 @@ V7_TABLES = ("character_snapshots", "snapshot_attribute_values")
 V8_TABLES = ("character_professions", "character_profession_stages", "growth_events",
              "character_skill_instances", "character_equipment_instances", "character_snapshot_context")
 ALL_ADDED_TABLES = V4_TABLES + V5_TABLES + V6_TABLES + V7_TABLES + V8_TABLES
+# Schema 002 is additive. These names mirror the checked-in implementation
+# contract and are used by migration and read-only verification tools while
+# the formal runtime remains Schema 8 until an approved publication.
+SCHEMA9_COMMON_TABLES = (
+    "continuities", "entity_context", "source_documents", "document_chapters",
+    "source_reference_context", "predicate_definitions", "observations",
+    "observation_sources", "relation_context", "relation_sources",
+    "ability_definition_context", "item_definition_context", "item_profiles",
+    "narrative_events", "narrative_event_participants", "narrative_event_sources",
+    "narrative_event_changes", "narrative_possessions", "possession_observations",
+    "acquisition_events", "acquisition_sources", "narrative_snapshot_context",
+    "snapshot_field_sources", "mechanism_versions", "mechanism_version_sources",
+    "import_lineage",
+)
+SCHEMA9_STAGING_TABLES = (
+    "staging_packages", "staging_assets", "staging_asset_revisions",
+    "staging_entity_resolutions", "staging_issues", "staging_issue_revisions",
+    "staging_import_runs", "staging_import_results",
+)
+SCHEMA9_COMMON_TABLE_COUNT = len(SCHEMA9_COMMON_TABLES) + 28
+SCHEMA9_TEMP_TABLE_COUNT = SCHEMA9_COMMON_TABLE_COUNT + len(SCHEMA9_STAGING_TABLES)
+
+def schema9_tables(base_tables, *, include_staging=False):
+    """Return the additive Schema 9 table contract for a known Schema 8 base."""
+    names = tuple(base_tables) + SCHEMA9_COMMON_TABLES
+    return names + (SCHEMA9_STAGING_TABLES if include_staging else ())
+
+def validate_schema9(c):
+    """Validate cross-table invariants that SQLite CHECK/FK constraints cannot express."""
+    if version(c) != SCHEMA9_VERSION:
+        return
+    entity_count=c.execute("SELECT count(*) FROM entities").fetchone()[0]
+    context_count=c.execute("SELECT count(*) FROM entity_context").fetchone()[0]
+    if entity_count != context_count:
+        raise StorageError("Schema 9 entity_context 未覆盖全部实体")
+    if c.execute("SELECT count(*) FROM entity_context x LEFT JOIN continuities k ON k.id=x.continuity_id WHERE k.id IS NULL").fetchone()[0]:
+        raise StorageError("Schema 9 存在无效连续性引用")
+    continuities={row["id"]:row["parent_id"] for row in c.execute("SELECT id,parent_id FROM continuities")}
+    for continuity_id in continuities:
+        seen=set(); current=continuity_id
+        while current is not None:
+            if current in seen:
+                raise StorageError("Schema 9 连续性父链存在循环："+continuity_id)
+            seen.add(current); current=continuities.get(current)
+    if c.execute("SELECT count(*) FROM observations o LEFT JOIN predicate_definitions p ON p.key=o.predicate_key WHERE p.key IS NULL").fetchone()[0]:
+        raise StorageError("Schema 9 存在未知观察谓词")
+    if c.execute("SELECT count(*) FROM narrative_event_participants p LEFT JOIN narrative_events e ON e.id=p.event_id LEFT JOIN entities x ON x.id=p.entity_id WHERE e.id IS NULL OR x.id IS NULL").fetchone()[0]:
+        raise StorageError("Schema 9 存在孤立叙事参与者")
 TIME_COLUMNS = {
     "growth_events": ("created_at",),
     "character_snapshots": ("created_at",),
@@ -181,6 +230,13 @@ def initialize(db, backups, schema, tables, *, repair, validate):
         with closing(connect(db, readonly=True)) as c, closing(sqlite3.connect(":memory:")) as canonical:
             canonical.executescript(schema)
             v=version(c)
+            if v == SCHEMA9_VERSION:
+                names={r["name"] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+                required=set(tables) | set(SCHEMA9_COMMON_TABLES)
+                if not required <= names:
+                    raise StorageError("Schema 9 数据库缺少共有表："+str(sorted(required-names)))
+                validate(c)
+                return None
             if v not in SUPPORTED:
                 raise StorageError("不支持的数据库版本："+str(v))
             if v==SCHEMA_VERSION and schema_signature(c)==schema_signature(canonical):
@@ -198,9 +254,23 @@ def initialize(db, backups, schema, tables, *, repair, validate):
     return original
 
 def stage_replace(db, backups, schema, tables, *, source=None, payload=None, repair, validate, label):
+    # A Schema 9 backup must round-trip as Schema 9. Rebuilding it from the
+    # Schema 8 canonical script would silently drop catalog and staging tables.
+    source_version = None
+    if source is not None:
+        with closing(connect(source, readonly=True)) as inspected:
+            source_version = version(inspected)
     with tempfile.TemporaryDirectory(prefix="hms-stage-",dir=Path(db).parent) as d:
         candidate=Path(d)/"candidate.db"
-        build_candidate(candidate,schema,tables,source=source,payload=payload,repair=repair,validate=validate)
+        if source_version == SCHEMA9_VERSION and payload is None:
+            copy_database(source, candidate)
+            with closing(connect(candidate)) as migrated:
+                with migrated:
+                    repair(migrated)
+                    validate(migrated)
+                structural_check(migrated)
+        else:
+            build_candidate(candidate,schema,tables,source=source,payload=payload,repair=repair,validate=validate)
         saved=make_backup(db,backups,label)
         copy_database(candidate,db)
         return saved
