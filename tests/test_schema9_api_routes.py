@@ -13,6 +13,7 @@ class Schema9ApiRouteTests(unittest.TestCase):
         }
         expected = {
             ("/api/v2/continuities", "POST"),
+            ("/api/v2/continuities/{continuity_id}", "GET"),
             ("/api/v2/observations", "POST"),
             ("/api/v2/observations/{entity_id}", "GET"),
             ("/api/v2/observations/{observation_id}/sources", "GET"),

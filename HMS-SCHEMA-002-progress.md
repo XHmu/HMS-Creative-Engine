@@ -58,3 +58,8 @@
 - 新增只读 `/api/v2/entities/{id}/relations`，返回既有 `entity_relations` 及 `relation_context` 时间、断言、审核状态和 `relation_sources` 证据。
 - 路由回归覆盖新增接口，定向 20 项与完整 unittest 112 项通过。
 - 正式环境仍拒绝 Schema 9 写入与迁移，关系写入和全书导入尚未开放。
+
+## P1 子任务：连续性详情查询（2026-12-30）
+- 新增只读 `/api/v2/continuities/{id}`，返回连续性元数据及其 `entity_context` 关联实体和身份状态。
+- 路由回归覆盖连续性详情接口，定向 20 项和完整 unittest 112 项通过。
+- 正式环境迁移、连续性写入和全书导入仍未开放。

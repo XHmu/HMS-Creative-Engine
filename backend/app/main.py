@@ -1410,8 +1410,22 @@ def list_continuities():
     with transaction() as c:
         require_schema9(c)
         return rows(c,"SELECT id,name,kind,parent_id FROM continuities ORDER BY id")
+
+def get_continuity_v2(continuity_id):
+    with transaction() as c:
+        require_schema9(c)
+        continuity = one(c, "SELECT id,name,kind,parent_id FROM continuities WHERE id=?", (continuity_id,))
+        if not continuity:
+            fail("Schema 9 resource missing", 404)
+        continuity["entities"] = rows(c, """
+            SELECT e.id,e.entity_type,e.name,e.status,e.current_version,x.identity_status
+            FROM entity_context x JOIN entities e ON e.id=x.entity_id
+            WHERE x.continuity_id=? ORDER BY e.id
+        """, (continuity_id,))
+        return continuity
 app.add_api_route("/api/v2/continuities", list_continuities, methods=["GET"])
 app.add_api_route("/api/v2/continuities", create_continuity, methods=["POST"], status_code=201)
+app.add_api_route("/api/v2/continuities/{continuity_id}", get_continuity_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations", create_observation, methods=["POST"], status_code=201)
 app.add_api_route("/api/v2/observations/{entity_id}", list_observations_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations/{observation_id}/sources", observation_sources_v2, methods=["GET"])
