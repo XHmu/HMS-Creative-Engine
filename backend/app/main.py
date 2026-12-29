@@ -221,6 +221,13 @@ async def lifespan(app):
 app=FastAPI(title="HMS Creative Engine",version=VERSION,lifespan=lifespan)
 @app.exception_handler(storage.StorageError)
 def storage_error(request,exc): return JSONResponse({"detail":str(exc)},400)
+@app.exception_handler(HTTPException)
+def http_error(request,exc):
+    if request.url.path.startswith("/api/v2/"):
+        detail=exc.detail
+        message=detail if isinstance(detail,str) else "Schema 9 request rejected"
+        return JSONResponse({"code":exc.status_code,"message":message,"details":{}},exc.status_code)
+    return JSONResponse({"detail":exc.detail},exc.status_code,headers=exc.headers)
 @app.middleware("http")
 async def local_only(request:Request,call_next):
     if request.headers.get("host","").split(":")[0] not in ("127.0.0.1","localhost","testserver"):
