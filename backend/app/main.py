@@ -1330,18 +1330,20 @@ def list_observations_v2(entity_id, predicate_key="", review_status="", limit=50
 def observation_sources_v2(observation_id):
     with transaction() as c:
         require_schema9(c)
+        if not c.execute("SELECT 1 FROM observations WHERE id=?", (observation_id,)).fetchone():
+            fail("Schema 9 resource missing",404)
         return rows(c,"SELECT os.source_id,s.title AS work_title,coalesce(s.chapter_number,ctx.chapter) AS chapter,coalesce(ctx.locator_short,s.location) AS locator_short,coalesce(ctx.verification_status,'unverified') AS verification_status,os.evidence_role,os.field_path FROM observation_sources os JOIN source_references s ON s.id=os.source_id LEFT JOIN source_reference_context ctx ON ctx.source_id=os.source_id WHERE os.observation_id=? ORDER BY os.source_id,os.field_path",(observation_id,))
 
 def get_entity_v2(entity_id):
     with transaction() as c:
         require_schema9(c); e=one(c,"SELECT * FROM entities WHERE id=?",(entity_id,))
-        if not e: fail("Schema 9 request rejected",403)
+        if not e: fail("Schema 9 resource missing",404)
         return {**e, **(one(c,"SELECT continuity_id,identity_status FROM entity_context WHERE entity_id=?",(entity_id,)) or {})}
 
 def get_source_v2(source_id):
     with transaction() as c:
         require_schema9(c); source=one(c,"SELECT * FROM source_references WHERE id=?",(source_id,))
-        if not source: fail("Schema 9 request rejected",403)
+        if not source: fail("Schema 9 resource missing",404)
         context=one(c,"SELECT c.*,d.title AS document_title,d.edition FROM source_reference_context c LEFT JOIN source_documents d ON d.id=c.document_id WHERE c.source_id=?",(source_id,))
         chapters=rows(c,"SELECT number,title,start_offset,end_offset,index_version FROM document_chapters WHERE document_id=? ORDER BY number",(context["document_id"],)) if context and context.get("document_id") else []
         return {"source":source,"context":context,"chapters":chapters}
