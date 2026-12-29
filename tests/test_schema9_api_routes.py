@@ -18,6 +18,7 @@ class Schema9ApiRouteTests(unittest.TestCase):
             ("/api/v2/observations/{observation_id}/sources", "GET"),
             ("/api/v2/entities", "GET"),
             ("/api/v2/entities/{entity_id}", "GET"),
+            ("/api/v2/entities/{entity_id}/relations", "GET"),
             ("/api/v2/entities/{entity_id}/narrative-events", "GET"),
             ("/api/v2/entities/{character_id}/possessions", "GET"),
             ("/api/v2/sources/{source_id}", "GET"),

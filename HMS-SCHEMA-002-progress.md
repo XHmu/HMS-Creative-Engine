@@ -53,3 +53,8 @@
 - 新增 `tests/test_schema9_api_routes.py` 验证完整路由方法集合。
 - 定向回归 20 项通过，完整 unittest 112 项通过。
 - 当前未完成：正式环境 Schema 9 迁移仍按既有合同保持禁用。
+
+## P1 子任务：实体关系上下文查询（2026-12-30）
+- 新增只读 `/api/v2/entities/{id}/relations`，返回既有 `entity_relations` 及 `relation_context` 时间、断言、审核状态和 `relation_sources` 证据。
+- 路由回归覆盖新增接口，定向 20 项与完整 unittest 112 项通过。
+- 正式环境仍拒绝 Schema 9 写入与迁移，关系写入和全书导入尚未开放。

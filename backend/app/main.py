@@ -1361,6 +1361,32 @@ def list_entities_v2(limit=50, offset=0):
         items=rows(c,"SELECT e.*,x.continuity_id,x.identity_status FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id ORDER BY e.id LIMIT ? OFFSET ?",(lim,off))
         return {"items":items,"total":total,"limit":lim,"offset":off}
 
+def list_entity_relations_v2(entity_id):
+    with transaction() as c:
+        require_schema9(c)
+        entity = one(c, "SELECT id FROM entities WHERE id=?", (entity_id,))
+        if not entity:
+            fail("Schema 9 resource missing", 404)
+        relations = rows(c, """
+            SELECT r.id,r.source_entity_id,r.target_entity_id,r.relation_type,r.direction,r.metadata,
+                   rc.document_id,rc.first_chapter,rc.last_chapter,rc.assertion_kind,rc.review_status,
+                   target.name AS target_name, source.name AS source_name
+            FROM entity_relations r
+            LEFT JOIN relation_context rc ON rc.relation_id=r.id
+            JOIN entities source ON source.id=r.source_entity_id
+            JOIN entities target ON target.id=r.target_entity_id
+            WHERE r.source_entity_id=? OR r.target_entity_id=?
+            ORDER BY r.id
+        """, (entity_id, entity_id))
+        for relation in relations:
+            relation["sources"] = rows(c, """
+                SELECT rs.source_id,s.title AS work_title,rs.evidence_role
+                FROM relation_sources rs
+                JOIN source_references s ON s.id=rs.source_id
+                WHERE rs.relation_id=? ORDER BY rs.source_id
+            """, (relation["id"],))
+        return {"items": relations, "total": len(relations)}
+
 def list_narrative_events_v2(entity_id):
     with transaction() as c:
         require_schema9(c); events=rows(c,"SELECT e.* FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? ORDER BY e.created_at,e.id",(entity_id,))
@@ -1391,6 +1417,7 @@ app.add_api_route("/api/v2/observations/{entity_id}", list_observations_v2, meth
 app.add_api_route("/api/v2/observations/{observation_id}/sources", observation_sources_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities", list_entities_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{entity_id}", get_entity_v2, methods=["GET"])
+app.add_api_route("/api/v2/entities/{entity_id}/relations", list_entity_relations_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{entity_id}/narrative-events", list_narrative_events_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{character_id}/possessions", list_narrative_possessions_v2, methods=["GET"])
 app.add_api_route("/api/v2/sources/{source_id}", get_source_v2, methods=["GET"])
