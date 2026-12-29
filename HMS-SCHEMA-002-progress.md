@@ -39,3 +39,17 @@
 后续回归：在测试子进程临时设置 `GIT_CONFIG_COUNT=0` 后，完整 `unittest discover` 共 110 项全部通过。该环境变量仅作用于测试子进程，未修改全局 Git 配置。
 
 本轮前端构建在新增目录页面后再次通过。
+
+## P1 环境恢复复核（2026-12-30）
+- 按项目约定使用 `.venv\Scripts\python.exe`，版本依赖为 FastAPI 0.141.1、Uvicorn 0.52.1、Pydantic 2.13.4。
+- 已将损坏的 `backend/app/main.py` 原样备份至项目外 `D:\Documents\HMS-Creative-Engine\HMS-Temp-Data\recovery-backups\main.py.20261230-045106.broken`，SHA256=`56EB3D63FE92BD3B3C16FDF5B598BACE96FECDC3212C91BB144F2CF2EC7C25F3`，并恢复为 HEAD 版本，未提交恢复动作。
+- `python -m py_compile backend/app/main.py` 通过。
+- Schema 9 定向回归 `tests.test_schema9_temp_migration tests.test_migration_safety_boundaries tests.test_api` 19 项通过。
+- 完整 `unittest discover -s tests -p test*.py` 111 项通过。
+- 当前未继续 P1 功能开发，待协调器确认下一子任务。
+
+## P1 子任务：Schema 9 v2 路由接线（2026-12-30）
+- 将既有 continuity、observation、entity、source、staging、narrative 业务处理器注册为 FastAPI `/api/v2` 路由，未改变正式库写入保护。
+- 新增 `tests/test_schema9_api_routes.py` 验证完整路由方法集合。
+- 定向回归 20 项通过，完整 unittest 112 项通过。
+- 当前未完成：正式环境 Schema 9 迁移仍按既有合同保持禁用。
