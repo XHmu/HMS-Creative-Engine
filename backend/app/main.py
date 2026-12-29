@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
@@ -228,6 +230,11 @@ def http_error(request,exc):
         message=detail if isinstance(detail,str) else "Schema 9 request rejected"
         return JSONResponse({"code":exc.status_code,"message":message,"details":{}},exc.status_code)
     return JSONResponse({"detail":exc.detail},exc.status_code,headers=exc.headers)
+@app.exception_handler(RequestValidationError)
+def request_validation_error(request,exc):
+    if request.url.path.startswith("/api/v2/"):
+        return JSONResponse({"code":422,"message":"Schema 9 request validation failed","details":{"errors":exc.errors()}},422)
+    return JSONResponse({"detail":jsonable_encoder(exc.errors())},422)
 @app.middleware("http")
 async def local_only(request:Request,call_next):
     if request.headers.get("host","").split(":")[0] not in ("127.0.0.1","localhost","testserver"):
