@@ -1278,6 +1278,18 @@ def create_continuity(payload):
     if runtime_environment() != "temp": fail("Schema 9 request rejected",403)
     with transaction() as c:
         require_schema9(c)
+        if payload.parent_id == payload.id:
+            fail("Continuity parent cycle",409)
+        if payload.parent_id:
+            seen=set(); current=payload.parent_id
+            while current:
+                if current in seen or current == payload.id:
+                    fail("Continuity parent cycle",409)
+                seen.add(current)
+                parent=one(c,"SELECT parent_id FROM continuities WHERE id=?",(current,))
+                if not parent:
+                    fail("Continuity parent missing",409)
+                current=parent["parent_id"]
         c.execute("INSERT INTO continuities(id,name,kind,parent_id) VALUES(?,?,?,?)", (payload.id,payload.name.strip(),payload.kind,payload.parent_id))
         return dict(c.execute("SELECT id,name,kind,parent_id FROM continuities WHERE id=?",(payload.id,)).fetchone())
 
