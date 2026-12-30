@@ -1383,6 +1383,7 @@ def create_observation(payload: ObservationCreate):
         return {"id":payload.id,"idempotent":False}
 
 def list_observations_v2(entity_id, predicate_key="", review_status="", limit=50, offset=0):
+    limit=int(limit); offset=int(offset)
     with transaction() as c:
         require_schema9(c); where=["o.subject_entity_id=?"]; args=[entity_id]
         if predicate_key: where.append("o.predicate_key=?"); args.append(predicate_key)
@@ -1416,6 +1417,7 @@ def get_source_v2(source_id):
         return {"source":source,"context":context,"chapters":chapters}
 
 def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", page=1, page_size=50, limit=0, offset=0):
+    page=int(page); page_size=int(page_size); limit=int(limit); offset=int(offset)
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if kind: where.append("a.kind=?"); args.append(kind)
@@ -1472,6 +1474,7 @@ def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
 
 def list_entities_v2(continuity_id="", entity_type="", q="", limit=50, offset=0):
+    limit=int(limit); offset=int(offset)
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if continuity_id: where.append("x.continuity_id=?"); args.append(continuity_id)
@@ -1509,6 +1512,7 @@ def list_entity_relations_v2(entity_id):
         return {"items": relations, "total": len(relations)}
 
 def list_narrative_events_v2(entity_id, limit=50, offset=0):
+    limit=int(limit); offset=int(offset)
     with transaction() as c:
         require_schema9(c); lim=min(200,max(1,limit)); off=max(0,offset)
         if not c.execute("SELECT 1 FROM entities WHERE id=?", (entity_id,)).fetchone():

@@ -188,6 +188,15 @@ class Schema9V2HttpTests(unittest.TestCase):
         self.assertEqual(accepted.json()["total"], 1)
         self.assertEqual(accepted.json()["items"][0]["asset_id"], "asset-rev")
 
+    # Regression: numeric query params arrive as strings over real HTTP and must be coerced
+    def test_list_endpoints_accept_string_limit_offset(self):
+        entities = self.client.get("/api/v2/entities", params={"limit": "2", "offset": "0"})
+        self.assertEqual(entities.status_code, 200)
+        self.assertEqual(entities.json()["limit"], 2)
+        staging = self.client.get("/api/v2/staging/assets", params={"limit": "2", "offset": "0"})
+        self.assertEqual(staging.status_code, 200)
+        self.assertEqual(staging.json()["page_size"], 2)
+
     # P1.6: editing does not mutate original_payload; revisions accumulate
     def test_patch_preserves_original_payload_and_accumulates_revisions(self):
         detail_before = self.client.get("/api/v2/staging/assets/asset-a1").json()["asset"]
