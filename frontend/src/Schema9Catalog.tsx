@@ -25,7 +25,6 @@ const SOURCE_TYPE:Row={canon:'原著',derived:'原著推导',fanmade:'原创',mo
 const CANON_STATUS:Row={verified:'已核实',inferred:'推导',proposed:'待确认',disputed:'有争议',deprecated:'已废弃'};
 const PREDICATE_LABELS:Row={level:'等级',name:'名称',title:'头衔',gender:'性别',race:'种族',age:'年龄',birth_date:'出生日期',origin:'出身地',faction:'所属势力',profession:'职业',status:'状态',description:'描述',height:'身高',weight:'体重',stamina:'体力',strength:'力量',agility:'敏捷',spirit:'精神',intelligence:'智力',hp:'生命值',mp:'法力值',luck:'幸运',charm:'魅力'};
 const UNKNOWN_STATUSES=new Set(['unknown','not_provided','not_applicable','temporary_unavailable']);
-const TERMINAL_DISP=new Set(['accepted','duplicate','rejected','unsupported']);
 
 const labelOf=(m:Row,k:any)=>k===null||k===undefined?'—':(m[k]??String(k));
 type FieldType='text'|'number'|'boolean'|'null'|'json';
@@ -260,7 +259,7 @@ export default function Schema9Catalog({api}:{api:Api}){
   async function reviewAsset(disposition:string){
     if(!selectedAsset)return;
     if(schema?.mode!=='temp'){setAssetMsg({type:'error',text:'当前为正式环境，审核写入已禁用。'});return}
-    if(TERMINAL_DISP.has(disposition)&&!assetReason.trim()){setAssetMsg({type:'error',text:'终态审核（接受/重复/拒绝/不支持）必须填写原因。'});return}
+    if(disposition!=='unreviewed'&&!assetReason.trim()){setAssetMsg({type:'error',text:'审核（待人工审核/接受/重复/拒绝/不支持）必须填写原因。'});return}
     if(!candidateValid){setAssetMsg({type:'error',text:'候选字段有误，请修正后再提交（重名、空字段名或无效类型值均不允许）。'});return}
     setAssetSaving(true);setAssetMsg(null);
     try{
@@ -419,7 +418,7 @@ function StagingAssetDetail(props:any){
       {isTemp&&<button className="light" onClick={onAddField}>+ 添加字段</button>}
     </div>
     {isTemp?<>
-      <div className="row"><label>审核原因 <input value={assetReason} onChange={e=>onReason(e.target.value)} placeholder="终态审核必填"/></label><span>终态（接受/重复/拒绝/不支持）必须填写原因</span></div>
+      <div className="row"><label>审核原因 <input value={assetReason} onChange={e=>onReason(e.target.value)} placeholder="审核必填（未审核除外）"/></label><span>除「未审核」外均需填写原因（对齐数据库约束）</span></div>
       <div className="row">
         <button disabled={assetSaving} onClick={()=>void onReview('accepted')}>接受</button>
         <button className="light" disabled={assetSaving} onClick={()=>void onReview('needs_review')}>待人工审核</button>

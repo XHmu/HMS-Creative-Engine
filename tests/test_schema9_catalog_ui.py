@@ -189,7 +189,7 @@ def make_handler(state, force_schema_status=None):
                             status = 409; payload = {"code": 409, "message": "revision conflict", "details": {}}
                         else:
                             disp = body.get("disposition", "unreviewed")
-                            if disp in ("accepted", "duplicate", "rejected", "unsupported") and not (body.get("reason") or "").strip():
+                            if disp != "unreviewed" and not (body.get("reason") or "").strip():
                                 status = 400; payload = {"code": 400, "message": "reason required", "details": {}}
                             else:
                                 state["revision"][aid] = cur + 1
@@ -353,7 +353,7 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("候选字段（可编辑）", exact=False).wait_for()
             # terminal disposition without reason -> client-side error
             page.get_by_role("button", name="接受").click()
-            page.get_by_text("终态审核（接受/重复/拒绝/不支持）必须填写原因。", exact=False).wait_for()
+            page.get_by_text("审核（待人工审核/接受/重复/拒绝/不支持）必须填写原因。", exact=False).wait_for()
             page.get_by_label("审核原因", exact=True).fill("来源已核验")
             # first submit triggers a simulated 409 conflict and auto-reloads latest revision
             page.get_by_role("button", name="接受").click()
@@ -365,6 +365,22 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("审核已提交", exact=False).wait_for()
             page.get_by_text("修订 4", exact=False).wait_for()
             page.get_by_text("当前状态 已接受", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_needs_review_requires_reason(self):
+        # CHECK-aligned: needs_review (like every non-unreviewed disposition) requires a reason
+        state = make_staging_state([_staging_asset("asset-nr", "local-nr", {"name": "x"})], conflict_once=False)
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时审核资产 1", exact=False).wait_for()
+            self._open_staging(page, "local-nr")
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核（待人工审核/接受/重复/拒绝/不支持）必须填写原因。", exact=False).wait_for()
+            assert page.get_by_text("审核已提交", exact=False).count() == 0
+            page.get_by_label("审核原因", exact=True).fill("需复核")
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            page.get_by_text("修订 2", exact=False).wait_for()
+            page.get_by_text("当前状态 待人工审核", exact=False).wait_for()
             assert not errors, errors
 
     def test_consecutive_review_restores_saving_button(self):
@@ -394,6 +410,7 @@ class Schema9CatalogUiTests(unittest.TestCase):
                 assert row.locator('select[aria-label="字段类型"]').input_value() == "text", k
                 assert row.locator('input[aria-label="字段值"]').input_value() == raw, k
             self._field_row(page, "code").locator('input[aria-label="字段值"]').fill("00456")
+            page.get_by_label("审核原因", exact=True).fill("需复核")
             page.get_by_role("button", name="待人工审核").click()
             page.get_by_text("审核已提交", exact=False).wait_for()
             row = self._field_row(page, "code")
