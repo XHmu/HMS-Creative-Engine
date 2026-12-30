@@ -16,8 +16,12 @@ a database from scratch and does NOT touch the formal database.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import os
 import sqlite3
 import sys
+import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -174,16 +178,155 @@ def migrate(target_db: Path, *, version: str = MIGRATION_VERSION,
             "status": "applied", "tables_created": 1}
 
 
+def _data_fingerprint(c, tables: list[str]) -> dict[str, str]:
+    fp: dict[str, str] = {}
+    for t in sorted(tables):
+        rows = [dict(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY rowid")]
+        fp[t] = hashlib.sha256(
+            json.dumps(rows, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return fp
+
+
+def _drill_snapshot(path: Path) -> dict:
+    with closing(storage.connect(path, readonly=True)) as c:
+        tables = sorted({r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")})
+        return {
+            "user_version": storage.version(c),
+            "tables": tables,
+            "row_counts": {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables},
+            "data_fingerprint": _data_fingerprint(c, tables),
+            "schema_signature": storage.schema_signature(c),
+        }
+
+
+def _safe_restore(backup: Path, target: Path) -> None:
+    """Restore target from backup atomically: stage to a temp file, verify, then replace.
+
+    A corrupt or un-restorable backup never overwrites the target — the target
+    retains its current state.
+    """
+    with tempfile.TemporaryDirectory(prefix="hms-restore-") as tmp:
+        staged = Path(tmp) / "restore.db"
+        try:
+            storage.copy_database(backup, staged)
+        except Exception as exc:  # noqa: BLE001
+            raise MigrationError(f"备份恢复拷贝失败：{exc}") from exc
+        with closing(storage.connect(staged, readonly=True)) as c:
+            if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise MigrationError("恢复目标完整性校验失败，拒绝覆盖原目标")
+        os.replace(staged, target)
+
+
+def backup_and_drill(target_db: Path, *, backup_dir: Path | None = None,
+                     _inject_failure: bool = False, _corrupt_backup: bool = False) -> dict:
+    """Backup → migrate → verify → restore → verify-consistency drill (temp-only).
+
+    Exercises the full formal-migration approval-package flow on an explicit
+    temporary formal-compatible DB. ``_inject_failure`` rolls back the migration
+    and asserts no half-state; ``_corrupt_backup`` verifies a damaged backup is
+    refused and the target is not overwritten with garbage.
+    """
+    target = Path(target_db)
+    _assert_safe_target(target)
+    if not target.is_file():
+        raise FileNotFoundError(f"目标库不存在：{target}")
+    with closing(storage.connect(target, readonly=True)) as c:
+        if not _table_exists(c, "entities"):
+            raise MigrationError("目标库不是 formal-compatible（缺少 entities 表）")
+        baseline = _drill_snapshot(target)
+
+    with tempfile.TemporaryDirectory(prefix="hms-drill-") as tmp:
+        bdir = Path(backup_dir) if backup_dir is not None else Path(tmp)
+        # 1. backup
+        backup = storage.make_backup(target, bdir, "pre-migration-drill")
+        with closing(storage.connect(backup, readonly=True)) as bc:
+            if bc.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise MigrationError("备份物理完整性检查失败")
+
+        # 2a. injected-failure path: rollback must leave no half-state
+        if _inject_failure:
+            try:
+                migrate(target, _inject_failure=True)
+            except RuntimeError:
+                pass  # expected: rollback exercised
+            after_fail = _drill_snapshot(target)
+            with closing(storage.connect(target, readonly=True)) as c:
+                has_table = _table_exists(c, "promotion_audits")
+            if has_table:
+                raise MigrationError("注入失败后残留 promotion_audits 半成品表")
+            if after_fail["tables"] != baseline["tables"]:
+                raise MigrationError("回滚后表集合变化")
+            if after_fail["row_counts"] != baseline["row_counts"]:
+                raise MigrationError("回滚后行数变化")
+            return {"status": "rolled_back", "baseline": baseline, "after": after_fail}
+
+        # 2b. apply migration
+        migrate(target)
+
+        # 3. verify post-migration
+        post = _drill_snapshot(target)
+        new_tables = {"promotion_audits", "promotion_audit_migrations"}
+        if set(post["tables"]) != set(baseline["tables"]) | new_tables:
+            raise MigrationError("迁移后表集合不匹配")
+        for t in baseline["tables"]:
+            if post["row_counts"][t] != baseline["row_counts"][t]:
+                raise MigrationError(f"既有表 {t} 行数变化")
+            if post["data_fingerprint"][t] != baseline["data_fingerprint"][t]:
+                raise MigrationError(f"既有表 {t} 数据指纹变化")
+        if post["user_version"] != baseline["user_version"]:
+            raise MigrationError("user_version 变化")
+        with closing(storage.connect(target, readonly=True)) as c:
+            _validate_structure(c)
+
+        # 4. restore from backup
+        if _corrupt_backup:
+            backup.write_bytes(b"CORRUPT_BACKUP_FILE")
+            try:
+                _safe_restore(backup, target)
+            except MigrationError:
+                pass  # expected: corrupt backup refused
+            else:
+                raise MigrationError("损坏的备份应被拒绝，但恢复未报错")
+            retained = _drill_snapshot(target)
+            return {"status": "restore_skipped_corrupt_backup",
+                    "post_migration": post, "retained": retained}
+
+        _safe_restore(backup, target)
+
+        # 5. verify restored == baseline (structure + data)
+        restored = _drill_snapshot(target)
+        if restored["tables"] != baseline["tables"]:
+            raise MigrationError("恢复后表集合不匹配")
+        if restored["row_counts"] != baseline["row_counts"]:
+            raise MigrationError("恢复后行数不匹配")
+        if restored["data_fingerprint"] != baseline["data_fingerprint"]:
+            raise MigrationError("恢复后数据指纹不匹配")
+        if restored["schema_signature"] != baseline["schema_signature"]:
+            raise MigrationError("恢复后 schema 签名不匹配")
+        with closing(storage.connect(target, readonly=True)) as c:
+            if _table_exists(c, "promotion_audits"):
+                raise MigrationError("恢复后 promotion_audits 仍存在")
+        return {"status": "restored", "baseline": baseline,
+                "post_migration": post, "restored": restored}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="migrate_promotion_audits",
         description="promotion_audits 版本化迁移演练（仅显式临时测试库；正式库连接前拒绝）")
     parser.add_argument("--target-db", type=Path, required=True, help="显式临时测试库路径（须已存在）")
     parser.add_argument("--version", type=str, default=MIGRATION_VERSION)
+    parser.add_argument("--drill", action="store_true",
+                        help="执行备份→迁移→校验→恢复→校验的完整演练（仅临时库）")
+    parser.add_argument("--backup-dir", type=Path, default=None, help="演练备份目录（默认临时目录）")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
     try:
-        result = migrate(args.target_db, version=args.version)
+        if args.drill:
+            result = backup_and_drill(args.target_db, backup_dir=args.backup_dir)
+        else:
+            result = migrate(args.target_db, version=args.version)
     except MigrationSafetyError as exc:
         sys.stderr.write(f"安全拒绝：{exc}\n")
         return EXIT_SAFETY

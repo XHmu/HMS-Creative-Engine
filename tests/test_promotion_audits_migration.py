@@ -20,7 +20,7 @@ from backend.app.services import storage
 from tools.migrate_schema9_temp import copy_and_migrate
 from tools.migrate_promotion_audits import (
     EXPECTED_COLUMNS, EXPECTED_INDEXES, MIGRATION_VERSION,
-    MigrationError, MigrationSafetyError, migrate,
+    MigrationError, MigrationSafetyError, backup_and_drill, migrate,
 )
 
 SOURCE = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
@@ -142,6 +142,68 @@ class PromotionAuditsMigrationDrillTests(unittest.TestCase):
         self.assertTrue(target.is_file())
         migrate(target)
         self.assertIn("promotion_audits", self._tables(target))
+
+    def test_backup_and_drill_restores_to_baseline(self):
+        target = self._fresh_target("drill.db")
+        before_tables = self._tables(target)
+        result = backup_and_drill(target)
+        self.assertEqual(result["status"], "restored")
+        # after restore: promotion_audits gone, table set back to baseline,
+        # existing data fingerprint unchanged (drill asserts this internally)
+        self.assertNotIn("promotion_audits", self._tables(target))
+        self.assertNotIn("promotion_audit_migrations", self._tables(target))
+        self.assertEqual(self._tables(target), before_tables)
+        self.assertEqual(result["restored"]["tables"], result["baseline"]["tables"])
+        self.assertEqual(result["restored"]["data_fingerprint"],
+                         result["baseline"]["data_fingerprint"])
+        self.assertEqual(result["post_migration"]["user_version"],
+                         result["baseline"]["user_version"])
+
+    def test_drill_post_migration_adds_only_new_tables(self):
+        target = self._fresh_target("drillpost.db")
+        result = backup_and_drill(target)
+        post = result["post_migration"]
+        baseline = result["baseline"]
+        self.assertEqual(set(post["tables"]),
+                         set(baseline["tables"]) | {"promotion_audits", "promotion_audit_migrations"})
+        # existing tables: row counts and data fingerprints unchanged by migration
+        for t in baseline["tables"]:
+            self.assertEqual(post["row_counts"][t], baseline["row_counts"][t], t)
+            self.assertEqual(post["data_fingerprint"][t], baseline["data_fingerprint"][t], t)
+
+    def test_drill_injected_failure_rolls_back_no_half(self):
+        target = self._fresh_target("drillfail.db")
+        before = self._tables(target)
+        result = backup_and_drill(target, _inject_failure=True)
+        self.assertEqual(result["status"], "rolled_back")
+        self.assertEqual(self._tables(target), before)
+        self.assertNotIn("promotion_audits", self._tables(target))
+
+    def test_drill_corrupt_backup_refused_and_target_not_garbage(self):
+        target = self._fresh_target("drillcorrupt.db")
+        result = backup_and_drill(target, _corrupt_backup=True)
+        self.assertEqual(result["status"], "restore_skipped_corrupt_backup")
+        # target retains the post-migration state (not overwritten with garbage)
+        self.assertIn("promotion_audits", self._tables(target))
+        with closing(storage.connect(target, readonly=True)) as c:
+            self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_drill_protected_path_rejected_before_connect(self):
+        with self.assertRaises(MigrationSafetyError):
+            backup_and_drill(PROD_DB)
+        with self.assertRaises(MigrationSafetyError):
+            backup_and_drill(shared_data_dir(PROJECT_ROOT) / "nope.db")
+
+    def test_drill_production_untouched(self):
+        prod_before = _snapshot(PROD_DB) if PROD_DB.is_file() else None
+        target = self._fresh_target("drillprod.db")
+        backup_and_drill(target)
+        if prod_before is not None:
+            self.assertEqual(_snapshot(PROD_DB), prod_before)
+            with closing(storage.connect(PROD_DB, readonly=True)) as c:
+                names = {r[0] for r in c.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='promotion_audits'")}
+            self.assertEqual(names, set())
 
 
 if __name__ == "__main__":
