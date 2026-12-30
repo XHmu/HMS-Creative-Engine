@@ -137,6 +137,23 @@ class Schema9ApiRouteTests(unittest.TestCase):
                 main.get_staging_asset_v2("missing")
         self.assertEqual(raised.exception.status_code, 404)
 
+    def test_observation_sources_missing_observation_is_404(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE observations (id TEXT PRIMARY KEY);
+            CREATE TABLE observation_sources (observation_id TEXT, source_id TEXT, field_path TEXT, evidence_role TEXT);
+            CREATE TABLE source_references (id TEXT PRIMARY KEY, title TEXT, chapter_number INTEGER, location TEXT);
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            with self.assertRaises(main.HTTPException) as raised:
+                main.observation_sources_v2("missing")
+        self.assertEqual(raised.exception.status_code, 404)
+
     def test_entity_query_filters_by_continuity_type_and_name(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
