@@ -1342,7 +1342,11 @@ def create_observation(payload):
         for source in payload.sources:
             if not c.execute("SELECT 1 FROM source_references WHERE id=?",(source.source_id,)).fetchone():
                 fail("Observation source missing",409)
-        if payload.review_status == "verified" and not payload.sources: fail("Schema 9 request rejected",400)
+        source_keys={(source.source_id,source.field_path,source.evidence_role) for source in payload.sources}
+        if len(source_keys) != len(payload.sources):
+            fail("Observation sources duplicated",409)
+        if payload.review_status == "verified" and not any(source.evidence_role == "supports" for source in payload.sources):
+            fail("Verified observation requires supporting evidence",400)
         try:
             context_json=json.dumps(payload.context,ensure_ascii=False,allow_nan=False)
         except (TypeError, ValueError):

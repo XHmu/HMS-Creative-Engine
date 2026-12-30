@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：证据来源关联一致性（2026-12-30）
+- verified observation 必须至少包含 supports 证据，来源关联键重复会返回 409，避免矛盾或重复证据记录。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：观察 JSON 边界校验（2026-12-30）
 - observation `value_json` 与 `context_json` 写入使用严格 JSON 序列化，拒绝 NaN、Infinity 和不可序列化对象并返回 400。
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
