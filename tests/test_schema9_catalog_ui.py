@@ -681,9 +681,13 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("正式环境不会自动迁移", exact=False).wait_for()
             # current page origin is shown read-only
             page.get_by_text("当前页面地址：" + BASE, exact=False).wait_for()
-            # the other (temp) environment's fixed address + startup script is hinted
+            # the other (temp) environment's fixed address + startup script is hinted.
+            # scope the URL to its own paragraph: when the UI test port equals 18082 the
+            # "当前页面地址" line also renders 18082, so an unscoped get_by_text would hit
+            # Playwright strict mode (2 matches). Product behaviour is correct; only the
+            # test selector must be disambiguated.
             page.get_by_text("临时环境地址", exact=False).wait_for()
-            page.get_by_text("http://127.0.0.1:18082", exact=False).wait_for()
+            page.locator("p").filter(has_text="临时环境地址").get_by_text("http://127.0.0.1:18082").wait_for()
             page.get_by_text("start_temp.bat", exact=False).wait_for()
             page.get_by_text("一次只连接一个后端", exact=False).wait_for()
             page.get_by_text("本页不提供启动环境、迁移或写入控件。", exact=False).wait_for()
@@ -704,9 +708,10 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("正式目录就绪：是", exact=False).wait_for()
             page.get_by_text("临时目录就绪：是", exact=False).wait_for()
             page.get_by_text("当前页面地址：" + BASE, exact=False).wait_for()
-            # the other (formal) environment's fixed address + startup script is hinted
+            # the other (formal) environment's fixed address + startup script is hinted.
+            # scope the URL to its own paragraph so it stays unique even if HMS_UI_PORT=8000.
             page.get_by_text("正式环境地址", exact=False).wait_for()
-            page.get_by_text("http://127.0.0.1:8000", exact=False).wait_for()
+            page.locator("p").filter(has_text="正式环境地址").get_by_text("http://127.0.0.1:8000").wait_for()
             page.get_by_text("start.bat", exact=False).wait_for()
             page.get_by_text("一次只连接一个后端", exact=False).wait_for()
             assert page.get_by_text("Schema 9 升级需等待批准", exact=False).count() == 0
