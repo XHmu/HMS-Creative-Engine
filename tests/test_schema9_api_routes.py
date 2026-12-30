@@ -32,6 +32,21 @@ class Schema9ApiRouteTests(unittest.TestCase):
         self.assertEqual(result["limit"], 200)
         self.assertEqual(result["offset"], 0)
 
+    def test_observation_query_pagination_bounds_are_normalized(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE observations (id TEXT, subject_entity_id TEXT, predicate_key TEXT, review_status TEXT, value_json TEXT, context_json TEXT, document_id TEXT, chapter INTEGER, sequence_in_chapter INTEGER);
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            result = main.list_observations_v2("entity-1", limit=500, offset=-4)
+        self.assertEqual(result["limit"], 200)
+        self.assertEqual(result["offset"], 0)
+
     def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
         with self.assertRaises(ValidationError):
             main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")
