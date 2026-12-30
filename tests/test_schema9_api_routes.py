@@ -1,9 +1,16 @@
 import unittest
 
 from backend.app import main
+from pydantic import ValidationError
 
 
 class Schema9ApiRouteTests(unittest.TestCase):
+    def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
+        with self.assertRaises(ValidationError):
+            main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")
+        with self.assertRaises(ValidationError):
+            main.StagingAssetPatch(expected_revision=0, candidate={}, disposition="unreviewed", extra_field=True)
+
     def test_schema9_business_handlers_are_exposed(self):
         routes = {
             (route.path, method)

@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：审核输入边界回归覆盖（2026-12-30）
+- 新增回归断言覆盖 staging `expected_revision >= 0` 与未知字段拒绝，确保 CAS 审核请求不会绕过输入合同。
+- 定向 Schema 9 测试 21 项及完整 unittest 113 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：审核 disposition 理由边界（2026-12-30）
 - staging accepted、duplicate、rejected、unsupported 审核状态均要求非空 reason，防止无依据的终态审核记录。
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
