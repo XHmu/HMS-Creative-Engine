@@ -2,7 +2,9 @@ import sqlite3, tempfile, unittest, uuid
 from contextlib import closing
 from unittest.mock import patch
 from pathlib import Path
+from tools import migrate_schema9_temp
 from tools.migrate_schema9_temp import copy_and_migrate
+from backend.app.core.config import shared_data_dir
 from backend.app.services import storage
 from backend.app import main
 
@@ -158,5 +160,35 @@ class Schema9MigrationTests(unittest.TestCase):
                 self.assertEqual(events["items"][0]["participants"][0]["role"],"subject")
                 self.assertEqual(len(possessions["instances"]),1)
                 self.assertEqual(possessions["observations"][0]["state"],"owned")
+
+    def test_migration_rejects_destination_inside_formal_dir(self):
+        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        forbidden = shared_data_dir() / f"trae-forbidden-{uuid.uuid4().hex}.db"
+        try:
+            with self.assertRaises(ValueError):
+                copy_and_migrate(source, forbidden)
+            self.assertFalse(forbidden.exists())
+        finally:
+            if forbidden.exists():
+                forbidden.unlink()
+
+    def test_migration_failure_removes_partial_and_preserves_source(self):
+        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        before = source.read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "schema9.db"
+            partial = destination.with_name(destination.name + ".partial")
+            def broken_contract_sql(name):
+                if name == "schema_extension.sql":
+                    return "THIS IS NOT VALID SQL;"
+                return migrate_schema9_temp.contract_sql(name)
+            with patch.object(migrate_schema9_temp, "contract_sql", broken_contract_sql):
+                with self.assertRaises(Exception):
+                    copy_and_migrate(source, destination)
+            self.assertFalse(destination.exists())
+            self.assertFalse(partial.exists())
+            self.assertEqual(source.read_bytes(), before)
+            with sqlite3.connect(source) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
 
 if __name__ == "__main__": unittest.main()

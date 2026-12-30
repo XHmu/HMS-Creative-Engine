@@ -222,7 +222,10 @@ async def lifespan(app):
             except asyncio.CancelledError: pass
 app=FastAPI(title="HMS Creative Engine",version=VERSION,lifespan=lifespan)
 @app.exception_handler(storage.StorageError)
-def storage_error(request,exc): return JSONResponse({"detail":str(exc)},400)
+def storage_error(request,exc):
+    if request.url.path.startswith("/api/v2/"):
+        return JSONResponse({"code":400,"message":str(exc),"details":{}},400)
+    return JSONResponse({"detail":str(exc)},400)
 @app.exception_handler(HTTPException)
 def http_error(request,exc):
     if request.url.path.startswith("/api/v2/"):
@@ -245,9 +248,15 @@ async def local_only(request:Request,call_next):
         return JSONResponse({"detail":"拒绝跨站请求"},403)
     return await call_next(request)
 @app.exception_handler(sqlite3.IntegrityError)
-def integrity(request,exc): return JSONResponse({"detail":"数据冲突或关联对象不存在："+str(exc)},409)
+def integrity(request,exc):
+    if request.url.path.startswith("/api/v2/"):
+        return JSONResponse({"code":409,"message":"数据冲突或关联对象不存在","details":{"error":str(exc)}},409)
+    return JSONResponse({"detail":"数据冲突或关联对象不存在："+str(exc)},409)
 @app.exception_handler(sqlite3.DatabaseError)
-def db_error(request,exc): return JSONResponse({"detail":"数据库操作失败："+str(exc)},400)
+def db_error(request,exc):
+    if request.url.path.startswith("/api/v2/"):
+        return JSONResponse({"code":400,"message":"数据库操作失败","details":{"error":str(exc)}},400)
+    return JSONResponse({"detail":"数据库操作失败："+str(exc)},400)
 @app.get("/api/health")
 def health():
     with transaction() as c:
@@ -1410,6 +1419,7 @@ def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", pag
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if kind: where.append("a.kind=?"); args.append(kind)
+        if batch: where.append("a.unit=?"); args.append(batch)
         if unit: where.append("a.unit=?"); args.append(unit)
         if q: where.append("(a.asset_id LIKE ? OR a.local_id LIKE ?)"); args.extend([f"%{q}%"]*2)
         clause=" WHERE "+" AND ".join(where) if where else ""
@@ -1431,17 +1441,34 @@ def get_staging_asset_v2(asset_id):
     if not result["items"] or result["items"][0]["asset_id"] != asset_id: fail("Schema 9 resource missing",404)
     return {"asset":result["items"][0]}
 
+def list_staging_asset_revisions_v2(asset_id):
+    with transaction() as c:
+        require_schema9(c)
+        if not c.execute("SELECT 1 FROM staging_assets WHERE asset_id=?", (asset_id,)).fetchone():
+            fail("Schema 9 resource missing",404)
+        items=rows(c,"SELECT revision,candidate_json,disposition,reason,edited_by,edited_at FROM staging_asset_revisions WHERE asset_id=? ORDER BY revision ASC",(asset_id,))
+        for item in items:
+            item["candidate"]=json.loads(item.pop("candidate_json")) if item.get("candidate_json") else {}
+        return {"asset_id":asset_id,"revisions":items,"total":len(items)}
+
+def _validate_candidate(candidate):
+    try:
+        json.dumps(candidate, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        fail("候选字段包含无法序列化的值（如 NaN、Infinity 或非 JSON 类型）",400)
+
 def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
     if runtime_environment() != "temp": fail("正式环境禁止修改临时资产",403)
     with transaction() as c:
         require_schema9(c)
         if not c.execute("SELECT 1 FROM staging_assets WHERE asset_id=?", (asset_id,)).fetchone():
             fail("Schema 9 resource missing",404)
-        if payload.disposition in {"accepted","duplicate","rejected","unsupported"} and not (payload.reason or "").strip():
+        if payload.disposition != "unreviewed" and not (payload.reason or "").strip():
             fail("Reviewed staging disposition requires reason",400)
         current=c.execute("SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=?",(asset_id,)).fetchone()[0] or 0
         if current != payload.expected_revision: fail("暂存资产版本冲突",409)
-        revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False),payload.disposition,payload.reason,"api",now()))
+        _validate_candidate(payload.candidate)
+        revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False,allow_nan=False),payload.disposition,payload.reason,"api",now()))
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
 
 def list_entities_v2(continuity_id="", entity_type="", q="", limit=50, offset=0):
@@ -1542,3 +1569,4 @@ app.add_api_route("/api/v2/sources/{source_id}", get_source_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets", list_staging_assets_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}", get_staging_asset_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}", patch_staging_asset_v2, methods=["PATCH"])
+app.add_api_route("/api/v2/staging/assets/{asset_id}/revisions", list_staging_asset_revisions_v2, methods=["GET"])
