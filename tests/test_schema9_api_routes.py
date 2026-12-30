@@ -81,6 +81,26 @@ class Schema9ApiRouteTests(unittest.TestCase):
         self.assertEqual(result["limit"], 200)
         self.assertEqual(result["offset"], 0)
 
+    def test_entity_query_filters_by_continuity_type_and_name(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE entities (id TEXT PRIMARY KEY, entity_type TEXT, name TEXT, status TEXT, current_version INTEGER);
+            CREATE TABLE entity_context (entity_id TEXT, continuity_id TEXT, identity_status TEXT);
+            INSERT INTO entities VALUES ('entity-1','character','Alice','active',1);
+            INSERT INTO entities VALUES ('entity-2','character','Bob','active',1);
+            INSERT INTO entity_context VALUES ('entity-1','cont-a','candidate');
+            INSERT INTO entity_context VALUES ('entity-2','cont-b','candidate');
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            result = main.list_entities_v2(continuity_id="cont-a", entity_type="character", q="Ali")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["id"], "entity-1")
+
     def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
         with self.assertRaises(ValidationError):
             main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")
