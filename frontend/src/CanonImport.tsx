@@ -41,6 +41,8 @@ export default function CanonImport({api,onImport}:{
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [pilotPreview,setPilotPreview]=useState<PilotPreview>();
+  const [schemaMode,setSchemaMode]=useState<string>();
+  const [schemaDb,setSchemaDb]=useState<string>();
   const [staging,setStaging]=useState<StagingPreview>();
   const [stagingKind,setStagingKind]=useState('');
   const [stagingDisposition,setStagingDisposition]=useState('');
@@ -64,6 +66,8 @@ export default function CanonImport({api,onImport}:{
   const [stagingPage,setStagingPage]=useState(1);
   const [stagingSort,setStagingSort]=useState('conflict_first');
   useEffect(()=>{api('/pilot/preview','GET',undefined).then(value=>setPilotPreview(value as unknown as PilotPreview)).catch(()=>setPilotPreview({available:false,message:'临时预览不可用'}))},[]);
+  useEffect(()=>{api('/v2/schema','GET',undefined).then(value=>{const s=value as {mode?:string;db_identity?:string};setSchemaMode(s.mode);setSchemaDb(s.db_identity)}).catch(()=>{})},[]);
+  const isFormal=schemaMode==='formal';
   useEffect(()=>{
     const params=new URLSearchParams();
     if(stagingKind) params.set('kind',stagingKind);
@@ -139,6 +143,7 @@ export default function CanonImport({api,onImport}:{
 
   return <section className="box">
     <h2>原著资料导入</h2>
+    <p>当前环境：{isFormal?'正式环境（仅预览，禁止写入）':schemaMode==='temp'?'临时环境（可预览与写入）':'环境检测中…'}{schemaDb?` · 数据库标识 ${schemaDb}`:''}</p>
     <div className="inset"><b>001—100 临时资料只读预览</b>{pilotPreview?.available&&pilotPreview.preview?<><p>该区域仅展示预览统计，不会执行正式导入。</p><p>{Object.entries(pilotPreview.preview.totals).map(([k,n])=>`${k} ${n}`).join(' · ')}</p><p>职业冲突 {pilotPreview.preview.profession_conflicts.length} · 重复记录 {Object.values(pilotPreview.preview.duplicate_ids).reduce((sum,group)=>sum+Object.keys(group).length,0)}</p><p>冲突 ID：{pilotPreview.preview.profession_conflicts.join('、')}。双方原始定义均保留，不会自动覆盖。</p><p>职业关联状态：技能 {pilotPreview.preview.association_quality.skill_profession.status}，装备 {pilotPreview.preview.association_quality.equipment_profession.status}。{pilotPreview.preview.association_quality.skill_profession.reason}，不计为冲突或否定事实。</p><p>技能/装备字段差异：{Object.entries(pilotPreview.preview.field_structure_differences).map(([kind,value])=>`${kind}（${value.status}）`).join('、')||'无'}。可安全合并仅限 {pilotPreview.preview.resolution_policy.safe_to_merge.join('、')}；其余需人工审核，原始记录保留。</p><p>{Object.entries(pilotPreview.preview.batches).map(([batch,data])=>`${batch}：证据缺失 ${Object.entries(data).filter(([key])=>key.endsWith('_missing_evidence')).reduce((sum,[,n])=>sum+n,0)} · 待审核 ${Object.entries(data).filter(([key])=>key.endsWith('_manual_review')).reduce((sum,[,n])=>sum+n,0)}`).join('；')}</p></>:<p>{pilotPreview?.message||'暂无临时导入预览'}</p>}</div>
     <div className="inset" aria-label="Schema 002 staging 只读审核">
       <b>Schema 002 staging 只读审核</b>
@@ -180,8 +185,12 @@ export default function CanonImport({api,onImport}:{
     <button disabled={busy||!candidate} onClick={()=>void execute(false)}>预览导入</button>
     {report&&<>
       <p role="status">{report.committed?'已提交':'预览结果'} · {Object.entries(report.counts).map(([key,n])=>labels[key]+' '+n).join(' · ')}</p>
-      {!report.committed&&!report.counts.invalid&&!report.counts.conflict&&report.counts.new>0&&
+      {!report.committed&&(report.counts.conflict>0||report.counts.invalid>0)&&
+        <p role="alert">本批存在冲突或无效记录，不可写入。请先在临时环境处理冲突、修正无效记录后重新预览。</p>}
+      {!report.committed&&!report.counts.invalid&&!report.counts.conflict&&report.counts.new>0&&!isFormal&&
         <button disabled={busy} onClick={()=>{if(confirm('确认写入本批原著候选快照？')) void execute(true)}}>确认写入</button>}
+      {!report.committed&&!report.counts.invalid&&!report.counts.conflict&&report.counts.new>0&&isFormal&&
+        <p role="status">正式环境禁止写入：已隐藏「确认写入」。请切换到临时环境后再写入本批候选。</p>}
       {report.records.map(record=><details key={record.index} open={record.status==='new'||record.status==='conflict'}>
         <summary>第 {record.index} 条 · {labels[record.status]} {record.incoming?.original_name}</summary>
         {record.incoming&&<>

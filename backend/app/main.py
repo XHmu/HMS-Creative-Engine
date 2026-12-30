@@ -902,6 +902,8 @@ def persist_character_snapshot(c, eid, request, captured_context=None):
 
 @app.post("/api/canon/import")
 def import_canon(batch: canon_import.Batch, commit: bool = False):
+    if commit and runtime_environment() != "temp":
+        fail("正式环境禁止执行原著资料导入", 403)
     with transaction() as c:
         c.execute("BEGIN IMMEDIATE" if commit else "BEGIN")
         report, candidates = canon_import.plan(c, batch)
