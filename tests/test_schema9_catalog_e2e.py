@@ -19,6 +19,7 @@ screenshots-manifest.json 记录路径与 SHA256，避免重复运行污染工�
 import hashlib
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -236,7 +237,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         for i in range(1, 4):
             _open_staging(page, f"lr{i}")
             page.get_by_label("审核原因", exact=True).fill(f"已核验 {i}")
-            btn = page.get_by_role("button", name="接受")
+            btn = page.get_by_role("button", name="接受", exact=True)
             assert not btn.is_disabled()
             btn.click()
             page.get_by_text("审核已提交", exact=False).wait_for()
@@ -250,7 +251,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         _open_staging(page, "lrev")
         for k in range(2):
             page.get_by_label("审核原因", exact=True).fill(f"第{k+1}次修订")
-            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_role("button", name="待人工审核", exact=True).click()
             page.get_by_text("审核已提交", exact=False).wait_for()
         page.get_by_text("修订 3", exact=False).wait_for()
         page.get_by_text("修订历史 3", exact=False).wait_for()
@@ -273,7 +274,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
             self.assertEqual(row.locator('input[aria-label="字段值"]').input_value(), raw, k)
         _field_row(page, "code").locator('input[aria-label="字段值"]').fill("00456")
         page.get_by_label("审核原因", exact=True).fill("类型保留复核")
-        page.get_by_role("button", name="待人工审核").click()
+        page.get_by_role("button", name="待人工审核", exact=True).click()
         page.get_by_text("审核已提交", exact=False).wait_for()
         self.assertEqual(_field_row(page, "code").locator('select[aria-label="字段类型"]').input_value(), "text")
         self.assertEqual(_field_row(page, "code").locator('input[aria-label="字段值"]').input_value(), "00456")
@@ -292,7 +293,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         self.assertEqual(rows.nth(1).locator('input[aria-label="字段名"]').input_value(), "b")
         self.assertEqual(rows.nth(1).locator('input[aria-label="字段值"]').input_value(), "vb")
         page.get_by_label("审核原因", exact=True).fill("x")
-        page.get_by_role("button", name="待人工审核").click()
+        page.get_by_role("button", name="待人工审核", exact=True).click()
         page.get_by_text("候选字段存在错误", exact=False).wait_for()
         assert not errors, errors
 
@@ -302,7 +303,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         page.get_by_placeholder("名称或 ID").fill(self.entity_id)
         page.wait_for_timeout(500)
         page.get_by_role("row").filter(has_text=self.entity_id).get_by_role("button", name="查看详情").click()
-        page.get_by_text("观察记录", exact=False).wait_for()
+        page.get_by_text(re.compile(r"观察记录\s+\d+")).wait_for()
         page.get_by_role("button", name="证据").first.click()
         page.get_by_role("button", name="来源详情").first.wait_for()
         page.get_by_role("button", name="来源详情").first.click()
@@ -327,7 +328,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         page.get_by_role("row").filter(has_text="lr1").get_by_role("button", name="查看").click()
         page.get_by_text("候选字段（只读）", exact=False).wait_for()
         page.get_by_text("当前为正式环境，审核写入已禁用", exact=False).wait_for()
-        self.assertEqual(page.get_by_role("button", name="接受").count(), 0)
+        self.assertEqual(page.get_by_role("button", name="接受", exact=True).count(), 0)
         self._shot(page, "06-formal-readonly.png")
         status, body = _http_json(self.formal_base, "/api/v2/staging/assets/asset-r1",
                                   {"expected_revision": 1, "candidate": {}, "disposition": "accepted", "reason": "x"}, "PATCH")

@@ -9,6 +9,7 @@ the formal-mode read-only behaviour without touching the real database.
 """
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -149,6 +150,42 @@ def make_handler(state, force_schema_status=None, delays=None):
                     payload = state["schema"]
             elif path == "/api/v2/continuities":
                 payload = state["continuities"]
+            elif path == "/api/v2/catalog/facets":
+                ents = state["entities"]
+                def _pairs(d):
+                    arr = [{"key": k, "count": v} for k, v in d.items() if v]
+                    arr.sort(key=lambda x: (-x["count"], x["key"]))
+                    return arr
+                by_type, by_cont, by_id = {}, {}, {}
+                for e in ents:
+                    by_type[e["entity_type"]] = by_type.get(e["entity_type"], 0) + 1
+                    cid = e.get("continuity_id") or "__none__"
+                    by_cont[cid] = by_cont.get(cid, 0) + 1
+                    ids = e.get("identity_status") or "__none__"
+                    by_id[ids] = by_id.get(ids, 0) + 1
+                cont_map = {c["id"]: c for c in state["continuities"]}
+                by_cont_arr = []
+                for cid, cnt in by_cont.items():
+                    c = cont_map.get(cid)
+                    by_cont_arr.append({"id": cid, "name": c["name"] if c else "未归属",
+                                        "kind": c["kind"] if c else None, "count": cnt})
+                by_cont_arr.sort(key=lambda x: x["name"])
+                staging = state["staging"]
+                by_disp, by_kind = {}, {}
+                for a in staging:
+                    dk = a.get("disposition") or "__none__"
+                    by_disp[dk] = by_disp.get(dk, 0) + 1
+                    by_kind[a["kind"]] = by_kind.get(a["kind"], 0) + 1
+                by_rs, obs_total = {}, 0
+                for v in state["observations"].values():
+                    for o in v:
+                        obs_total += 1
+                        by_rs[o["review_status"]] = by_rs.get(o["review_status"], 0) + 1
+                payload = {"schema_version": 9,
+                    "entities": {"total": len(ents), "by_type": _pairs(by_type),
+                                 "by_continuity": by_cont_arr, "by_identity": _pairs(by_id)},
+                    "staging": {"total": len(staging), "by_disposition": _pairs(by_disp), "by_kind": _pairs(by_kind)},
+                    "observations": {"total": obs_total, "by_review_status": _pairs(by_rs)}}
             elif path == "/api/v2/entities" and segs[-1] == "entities":
                 items = state["entities"]
                 if qs.get("q"):
@@ -356,8 +393,8 @@ class Schema9CatalogUiTests(unittest.TestCase):
         with self._open(state) as (page, errors):
             page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
             page.get_by_text("类型：人物（character）", exact=False).wait_for()
-            page.get_by_text("连续性：主线", exact=False).wait_for()
-            page.get_by_text("身份状态：已确认", exact=False).wait_for()
+            page.get_by_text("连续性：主线", exact=True).wait_for()
+            page.get_by_text("身份状态：已确认", exact=True).wait_for()
             # observations: known 83, unknown -> 未知 (not 0/null), explicit_zero -> 0
             page.get_by_text("等级", exact=False).wait_for()
             page.get_by_role("cell", name="83").wait_for()
@@ -391,16 +428,16 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_role("row").filter(has_text="local-1").get_by_role("button", name="查看").click()
             page.get_by_text("候选字段（可编辑）", exact=False).wait_for()
             # terminal disposition without reason -> client-side error
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("审核（待人工审核/接受/重复/拒绝/不支持）必须填写原因。", exact=False).wait_for()
             page.get_by_label("审核原因", exact=True).fill("来源已核验")
             # first submit triggers a simulated 409 conflict and auto-reloads latest revision
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("修订冲突", exact=False).wait_for()
             page.get_by_text("修订 3", exact=False).wait_for()
             # second submit succeeds
             page.get_by_label("审核原因", exact=True).fill("来源已核验")
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("审核已提交", exact=False).wait_for()
             page.get_by_text("修订 4", exact=False).wait_for()
             page.get_by_text("当前状态 已接受", exact=False).wait_for()
@@ -430,7 +467,7 @@ class Schema9CatalogUiTests(unittest.TestCase):
             for i in range(1, 4):
                 self._open_staging(page, f"local-{i}")
                 page.get_by_label("审核原因", exact=True).fill(f"已核验 {i}")
-                accept = page.get_by_role("button", name="接受")
+                accept = page.get_by_role("button", name="接受", exact=True)
                 assert not accept.is_disabled()
                 accept.click()
                 page.get_by_text("审核已提交", exact=False).wait_for()
@@ -469,7 +506,7 @@ class Schema9CatalogUiTests(unittest.TestCase):
             row.locator('select[aria-label="字段类型"]').select_option("number")
             page.get_by_text("改用文本类型保留原文", exact=False).wait_for()
             page.get_by_label("审核原因", exact=True).fill("x")
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("候选字段存在错误", exact=False).wait_for()
             row.locator('select[aria-label="字段类型"]').select_option("text")
             page.get_by_text("候选字段存在错误", exact=False).wait_for(state="hidden")
@@ -493,7 +530,7 @@ class Schema9CatalogUiTests(unittest.TestCase):
             assert rows.nth(1).locator('input[aria-label="字段名"]').input_value() == "b"
             assert rows.nth(1).locator('input[aria-label="字段值"]').input_value() == "vb"
             page.get_by_label("审核原因", exact=True).fill("x")
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("候选字段存在错误", exact=False).wait_for()
             rows.nth(0).locator('input[aria-label="字段名"]').fill("a")
             page.get_by_text("候选字段存在错误", exact=False).wait_for(state="hidden")
@@ -566,11 +603,11 @@ class Schema9CatalogUiTests(unittest.TestCase):
             self._open_staging(page, "local-c")
             self._field_row(page, "name").locator('input[aria-label="字段值"]').fill("未提交修改")
             page.get_by_label("审核原因", exact=True).fill("冲突保留")
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("修订冲突", exact=False).wait_for()
             page.get_by_text("修订 2", exact=False).wait_for()
             assert self._field_row(page, "name").locator('input[aria-label="字段值"]').input_value() == "未提交修改"
-            page.get_by_role("button", name="接受").click()
+            page.get_by_role("button", name="接受", exact=True).click()
             page.get_by_text("审核已提交", exact=False).wait_for()
             page.get_by_text("修订 3", exact=False).wait_for()
             assert not errors, errors
@@ -598,8 +635,8 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_role("row").filter(has_text="local-1").get_by_role("button", name="查看").click()
             page.get_by_text("候选字段（只读）", exact=False).wait_for()
             page.get_by_text("当前为正式环境，审核写入已禁用", exact=False).wait_for()
-            assert page.get_by_role("button", name="接受").count() == 0
-            assert page.get_by_role("button", name="拒绝").count() == 0
+            assert page.get_by_role("button", name="接受", exact=True).count() == 0
+            assert page.get_by_role("button", name="拒绝", exact=True).count() == 0
             assert not errors, errors
 
     def test_empty_and_unready_states(self):
@@ -621,6 +658,25 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("Schema 9 未就绪", exact=False).wait_for()
             assert not errors, errors
             browser.close()
+
+
+    def test_category_browser_facets_filter_entities_and_staging(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_text("分类浏览与计数", exact=False).wait_for()
+            page.get_by_role("button", name=re.compile(r"人物\s*2")).wait_for()
+            page.get_by_role("button", name=re.compile(r"物品\s*21")).wait_for()
+            page.get_by_text(re.compile(r"已核实\s*2")).wait_for()
+            page.get_by_role("button", name=re.compile(r"人物\s*2")).click()
+            page.get_by_text("实体 2/2", exact=False).wait_for()
+            self.assertEqual(page.get_by_label("实体类型").input_value(), "character")
+            page.get_by_role("button", name="清除实体筛选").click()
+            page.get_by_text("实体 20/25", exact=False).wait_for()
+            page.get_by_role("button", name=re.compile(r"已接受\s*1")).click()
+            page.get_by_text("临时审核资产 1", exact=False).wait_for()
+            self.assertEqual(page.get_by_role("row").filter(has_text="local-2").count(), 1)
+            self.assertEqual(page.get_by_role("row").filter(has_text="local-1").count(), 0)
+            assert not errors, errors
 
 
 if __name__ == "__main__":

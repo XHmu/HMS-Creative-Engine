@@ -95,6 +95,36 @@ function Pager({offset,limit,total,onChange,label}:{offset:number;limit:number;t
   </div>;
 }
 
+function Chip({label,count,active,onClick,title}:{label:string;count:number;active:boolean;onClick?:()=>void;title?:string}){
+  return <button className={active?'':'light'} style={{margin:'2px'}} onClick={onClick} title={title}>{label} <b>{count}</b></button>;
+}
+function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onClear}:{
+  facets:Row|null;loading:boolean;error:string;stagingEnabled:boolean;
+  active:{entityType:string;continuityId:string;identityStatus:string;disposition:string;kind:string};
+  onPick:(section:string,key:string)=>void;onClear:()=>void;
+}){
+  const tlabel=Object.fromEntries(ENTITY_TYPES.map(t=>[t.key,t.label]));
+  const anyActive=!!(active.entityType||active.continuityId||active.identityStatus);
+  return <details className="inset" open><summary>分类浏览与计数 {anyActive&&<button className="light" style={{marginLeft:8}} onClick={(e)=>{e.stopPropagation();onClear()}}>清除实体筛选</button>}</summary>
+    {loading?<p>加载分类统计…</p>:
+     error?<p className="notice error">分类统计加载失败：{error}</p>:
+     !facets?<p className="notice">暂无分类统计。</p>:<>
+    <div className="inset"><b>实体</b> · 共 {facets.entities?.total??0}
+      <div>类型：{(facets.entities?.by_type??[]).map((x:Row)=><Chip key={x.key} label={labelOf(tlabel,x.key)} count={x.count} active={active.entityType===x.key} onClick={()=>onPick('type',x.key)} title={x.key}/>)}</div>
+      <div>连续性：{(facets.entities?.by_continuity??[]).map((x:Row)=><Chip key={x.id} label={x.name} count={x.count} active={active.continuityId===x.id} onClick={()=>onPick('continuity',x.id)} title={x.id}/>)}</div>
+      <div>身份状态：{(facets.entities?.by_identity??[]).map((x:Row)=><Chip key={x.key} label={labelOf(IDENTITY,x.key)} count={x.count} active={active.identityStatus===x.key} onClick={()=>onPick('identity',x.key)} title={x.key}/>)}</div>
+    </div>
+    {stagingEnabled&&<div className="inset"><b>审核资产</b> · 共 {facets.staging?.total??0}
+      <div>审核状态：{(facets.staging?.by_disposition??[]).map((x:Row)=><Chip key={x.key} label={labelOf(DISPOSITION,x.key)} count={x.count} active={active.disposition===x.key} onClick={()=>onPick('disposition',x.key)} title={x.key}/>)}</div>
+      <div>类型：{(facets.staging?.by_kind??[]).map((x:Row)=><Chip key={x.key} label={x.key} count={x.count} active={active.kind===x.key} onClick={()=>onPick('kind',x.key)}/>)}</div>
+    </div>}
+    <div className="inset"><b>观察记录审核状态</b> · 共 {facets.observations?.total??0}（概览，详情见实体观察记录）
+      <div>{(facets.observations?.by_review_status??[]).map((x:Row)=><span key={x.key} style={{margin:'2px 6px'}}>{labelOf(OBS_REVIEW,x.key)} <b>{x.count}</b></span>)}</div>
+    </div>
+    </>}
+  </details>;
+}
+
 export default function Schema9Catalog({api}:{api:Api}){
   const LIMIT=20,SLIMIT=20;
   const [schema,setSchema]=useState<Row|undefined>();
@@ -102,9 +132,12 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [schemaError,setSchemaError]=useState('');
   const [continuities,setContinuities]=useState<Row[]>([]);
   const contMap=useMemo(()=>{const m:Row={};for(const c of continuities)m[c.id]=c.name;return m},[continuities]);
+  const [facets,setFacets]=useState<Row|null>(null);
+  const [facetsLoading,setFacetsLoading]=useState(false),[facetsError,setFacetsError]=useState('');
 
   const [q,setQ]=useState(''),[qDeb,setQDeb]=useState('');
   const [entityType,setEntityType]=useState(''),[continuityId,setContinuityId]=useState('');
+  const [identityStatus,setIdentityStatus]=useState('');
   const [offset,setOffset]=useState(0);
   const [entities,setEntities]=useState<Row[]>([]),[total,setTotal]=useState(0);
   const [entitiesLoading,setEntitiesLoading]=useState(false),[entitiesError,setEntitiesError]=useState('');
@@ -140,30 +173,37 @@ export default function Schema9Catalog({api}:{api:Api}){
   const candidate=useMemo(()=>{const o:Row={};for(const f of fields)o[f.key]=f.value;return o},[fields]);
 
   useEffect(()=>{const t=setTimeout(()=>setQDeb(q),350);return ()=>clearTimeout(t)},[q]);
-  useEffect(()=>{setOffset(0)},[qDeb,entityType,continuityId]);
+  useEffect(()=>{setOffset(0)},[qDeb,entityType,continuityId,identityStatus]);
   useEffect(()=>{setStagingOffset(0)},[sf]);
 
+  const loadFacets=useCallback(async()=>{
+    setFacetsLoading(true);setFacetsError('');
+    try{const f=await api('/v2/catalog/facets');setFacets(f)}
+    catch(e:any){setFacetsError(String(e?.message??e))}
+    finally{setFacetsLoading(false)}
+  },[api]);
   const loadSchema=useCallback(async()=>{
     setSchemaLoading(true);setSchemaError('');
     try{
       const s=await api('/v2/schema');setSchema(s);
       const cs=await api('/v2/continuities').catch(()=>[]as Row[]);
       setContinuities(Array.isArray(cs)?cs:[]);
-    }catch(e:any){setSchema(undefined);setContinuities([]);setSchemaError(e?.status===503?'Schema 9 未就绪，请先完成数据迁移后重试。':String(e?.message??e))}
+      void loadFacets();
+    }catch(e:any){setSchema(undefined);setContinuities([]);setFacets(null);setSchemaError(e?.status===503?'Schema 9 未就绪，请先完成数据迁移后重试。':String(e?.message??e))}
     finally{setSchemaLoading(false)}
-  },[api]);
+  },[api,loadFacets]);
   useEffect(()=>{void loadSchema()},[loadSchema]);
 
   useEffect(()=>{
     if(!schema)return;let active=true;
     setEntitiesLoading(true);setEntitiesError('');
     const p=new URLSearchParams();
-    if(qDeb)p.set('q',qDeb);if(entityType)p.set('entity_type',entityType);if(continuityId)p.set('continuity_id',continuityId);
+    if(qDeb)p.set('q',qDeb);if(entityType)p.set('entity_type',entityType);if(continuityId)p.set('continuity_id',continuityId);if(identityStatus)p.set('identity_status',identityStatus);
     p.set('limit',String(LIMIT));p.set('offset',String(offset));
     api('/v2/entities?'+p.toString()).then(r=>{if(active){setEntities(r.items??[]);setTotal(r.total??0)}})
       .catch(e=>{if(active)setEntitiesError(String(e?.message??e))}).finally(()=>{if(active)setEntitiesLoading(false)});
     return ()=>{active=false};
-  },[schema,qDeb,entityType,continuityId,offset,api]);
+  },[schema,qDeb,entityType,continuityId,identityStatus,offset,api]);
 
   const loadStaging=useCallback(async()=>{
     if(!schema?.staging_enabled)return;
@@ -311,6 +351,7 @@ export default function Schema9Catalog({api}:{api:Api}){
       await api('/v2/staging/assets/'+encodeURIComponent(selectedAsset.asset_id),'PATCH',{expected_revision:selectedAsset.revision,candidate,disposition,reason:assetReason||undefined});
       setAssetReason('');
       await loadStaging();await openAsset(selectedAsset.asset_id);
+      void loadFacets();
       setAssetMsg({type:'info',text:'审核已提交'});
     }catch(e:any){
       if(e?.status===409){await reloadAsset(selectedAsset.asset_id);setAssetMsg({type:'conflict',text:'修订冲突：该资产已被更新，已载入最新版本；你的未提交修改已保留，请核对后重新提交。'})}
@@ -320,6 +361,15 @@ export default function Schema9Catalog({api}:{api:Api}){
 
   const obsGroups=useMemo(()=>{const m:Record<string,Row[]>={};for(const o of obs)(m[o.predicate_key]??=[]).push(o);return Object.entries(m)},[obs]);
   const isTemp=schema?.mode==='temp';
+  const pickCategory=useCallback((section:string,key:string)=>{
+    if(section==='type'){setEntityType(key);setOffset(0)}
+    else if(section==='continuity'){setContinuityId(key);setOffset(0)}
+    else if(section==='identity'){setIdentityStatus(key);setOffset(0)}
+    else if(section==='disposition'){setSf(s=>({...s,disposition:key}))}
+    else if(section==='kind'){setSf(s=>({...s,kind:key}))}
+  },[]);
+  const clearEntityFilters=useCallback(()=>{setQ('');setEntityType('');setContinuityId('');setIdentityStatus('');setOffset(0)},[]);
+  const facetActive={entityType,continuityId,identityStatus,disposition:sf.disposition,kind:sf.kind};
 
   return <section className="box">
     <div className="heading"><div><h2>Schema 9 资料目录</h2><p>查询连续性、统一实体、观察记录与临时审核资产。</p></div><button className="light" onClick={()=>void loadSchema()}>刷新</button></div>
@@ -328,10 +378,14 @@ export default function Schema9Catalog({api}:{api:Api}){
     {schema&&<>
       <div className="inset"><b>{isTemp?'临时环境':'正式环境'}</b><span> · Schema {schema.schema_version} · 目录 {schema.catalog_tables} 表 · 临时审核 {schema.staging_enabled?'已启用':'未启用'}</span>{!isTemp&&<span> · 审核写入已禁用（仅临时环境可写）</span>}</div>
 
+      <CategoryBrowser facets={facets} loading={facetsLoading} error={facetsError} stagingEnabled={!!schema.staging_enabled}
+        active={facetActive} onPick={pickCategory} onClear={clearEntityFilters}/>
+
       <div className="row">
         <label>搜索 <input value={q} onChange={e=>setQ(e.target.value)} placeholder="名称或 ID"/></label>
         <label>实体类型 <select value={entityType} onChange={e=>setEntityType(e.target.value)}><option value="">全部类型</option>{ENTITY_TYPES.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select></label>
         <label>连续性 <select value={continuityId} onChange={e=>setContinuityId(e.target.value)}><option value="">全部连续性</option>{continuities.map(c=><option key={c.id} value={c.id}>{c.name}（{labelOf(CONT_KIND,c.kind)}）</option>)}</select></label>
+        <label>身份状态 <select value={identityStatus} onChange={e=>setIdentityStatus(e.target.value)}><option value="">全部</option>{Object.entries(IDENTITY).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
         <span>{entitiesLoading?'加载中…':`实体 ${entities.length}/${total}`}</span>
       </div>
       {entitiesError&&<p className="notice error">{entitiesError}</p>}

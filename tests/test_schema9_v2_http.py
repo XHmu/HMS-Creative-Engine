@@ -237,6 +237,93 @@ class Schema9V2HttpTests(unittest.TestCase):
                 "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0]
         self.assertEqual(after_tables, before_tables)
 
+    # Module 1: catalog facets read-only aggregate over real HTTP
+    def test_catalog_facets_structure_and_counts(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            exp_total_e = db.execute("SELECT count(*) FROM entities").fetchone()[0]
+            exp_total_s = db.execute("SELECT count(*) FROM staging_assets").fetchone()[0]
+            exp_total_o = db.execute("SELECT count(*) FROM observations").fetchone()[0]
+            exp_disp = {row[0] or "__none__": row[1] for row in db.execute(
+                "SELECT r.disposition, count(*) FROM staging_assets a "
+                "LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id "
+                "AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id) "
+                "GROUP BY r.disposition")}
+        r = self.client.get("/api/v2/catalog/facets")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["schema_version"], 9)
+        self.assertEqual(body["entities"]["total"], exp_total_e)
+        self.assertEqual(body["staging"]["total"], exp_total_s)
+        self.assertEqual(body["observations"]["total"], exp_total_o)
+        # every by_* breakdown sums to its section total
+        self.assertEqual(sum(x["count"] for x in body["entities"]["by_type"]), exp_total_e)
+        self.assertEqual(sum(x["count"] for x in body["entities"]["by_continuity"]), exp_total_e)
+        self.assertEqual(sum(x["count"] for x in body["entities"]["by_identity"]), exp_total_e)
+        self.assertEqual(sum(x["count"] for x in body["staging"]["by_disposition"]), exp_total_s)
+        self.assertEqual(sum(x["count"] for x in body["staging"]["by_kind"]), exp_total_s)
+        self.assertEqual(sum(x["count"] for x in body["observations"]["by_review_status"]), exp_total_o)
+        # no zero-count entries anywhere
+        for section in body:
+            if not isinstance(body[section], dict):
+                continue
+            for key, val in body[section].items():
+                if key.startswith("by_"):
+                    self.assertTrue(all(x["count"] > 0 for x in val), f"{section}.{key} has zero-count entry")
+        # by_type sorted by count DESC
+        counts = [x["count"] for x in body["entities"]["by_type"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+        # by_continuity carries id/name/kind/count
+        for c in body["entities"]["by_continuity"]:
+            for fld in ("id", "name", "kind", "count"):
+                self.assertIn(fld, c)
+        # latest-revision disposition matches a direct DB query
+        got_disp = {x["key"]: x["count"] for x in body["staging"]["by_disposition"]}
+        self.assertEqual(got_disp, exp_disp)
+        # fixture invariants: asset-rev latest is accepted; all fixture assets are kind=candidate
+        self.assertIn("accepted", got_disp)
+        self.assertEqual({x["key"] for x in body["staging"]["by_kind"]}, {"candidate"})
+
+    # Module 1: facets is read-only and stays readable in formal mode
+    def test_catalog_facets_readable_in_formal_mode(self):
+        with patch.object(main, "runtime_environment", lambda: "formal"):
+            r = self.client.get("/api/v2/catalog/facets")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["schema_version"], 9)
+
+    # Module 1: non-Schema-9 database returns 503 with v2 envelope
+    def test_catalog_facets_503_when_not_schema9(self):
+        with patch.object(storage, "version", lambda c: 8):
+            r = self.client.get("/api/v2/catalog/facets")
+            self.assertEqual(r.status_code, 503)
+            self.assertEqual(r.json()["code"], 503)
+
+    # Module 1: entities list supports the new read-only identity_status filter
+    def test_entities_filter_by_identity_status(self):
+        facets = self.client.get("/api/v2/catalog/facets").json()
+        keys = [x["key"] for x in facets["entities"]["by_identity"]]
+        self.assertTrue(keys, "fixture should expose at least one identity_status")
+        target = keys[0]
+        r = self.client.get("/api/v2/entities", params={"identity_status": target, "limit": "200"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertGreater(body["total"], 0)
+        for e in body["items"]:
+            self.assertEqual(e["identity_status"], target)
+        expected = next(x["count"] for x in facets["entities"]["by_identity"] if x["key"] == target)
+        self.assertEqual(body["total"], expected)
+        # combines with entity_type
+        if body["items"]:
+            et = body["items"][0]["entity_type"]
+            combo = self.client.get("/api/v2/entities",
+                                    params={"identity_status": target, "entity_type": et, "limit": "200"}).json()
+            self.assertLessEqual(combo["total"], body["total"])
+            for e in combo["items"]:
+                self.assertEqual(e["identity_status"], target)
+                self.assertEqual(e["entity_type"], et)
+        # omitting the param preserves full-list behaviour
+        full = self.client.get("/api/v2/entities", params={"limit": "1"}).json()
+        self.assertEqual(full["total"], facets["entities"]["total"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

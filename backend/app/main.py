@@ -1473,12 +1473,58 @@ def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
         revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False,allow_nan=False),payload.disposition,payload.reason,"api",now()))
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
 
-def list_entities_v2(continuity_id="", entity_type="", q="", limit=50, offset=0):
+def catalog_facets_v2():
+    with transaction() as c:
+        require_schema9(c)
+        out = {"schema_version": storage.version(c), "entities": {}, "staging": {}, "observations": {}}
+        out["entities"]["total"] = c.execute("SELECT count(*) FROM entities").fetchone()[0]
+        by_type = rows(c, "SELECT entity_type AS key, count(*) AS count FROM entities GROUP BY entity_type ORDER BY count DESC, key ASC")
+        out["entities"]["by_type"] = [{"key": r["key"], "count": r["count"]} for r in by_type if r["count"]]
+        by_cont = rows(c, """
+            SELECT COALESCE(x.continuity_id, '__none__') AS id,
+                   COALESCE(k.name, '未归属') AS name,
+                   k.kind AS kind,
+                   count(*) AS count
+            FROM entities e
+            LEFT JOIN entity_context x ON x.entity_id=e.id
+            LEFT JOIN continuities k ON k.id=x.continuity_id
+            GROUP BY COALESCE(x.continuity_id, '__none__'), COALESCE(k.name, '未归属'), k.kind
+            ORDER BY name ASC
+        """)
+        out["entities"]["by_continuity"] = [{"id": r["id"], "name": r["name"], "kind": r["kind"], "count": r["count"]} for r in by_cont if r["count"]]
+        by_id = rows(c, "SELECT COALESCE(x.identity_status, '__none__') AS key, count(*) AS count FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id GROUP BY COALESCE(x.identity_status, '__none__') ORDER BY count DESC, key ASC")
+        out["entities"]["by_identity"] = [{"key": r["key"], "count": r["count"]} for r in by_id if r["count"]]
+        actual = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        staging_present = {"staging_assets", "staging_asset_revisions"} <= actual
+        if staging_present:
+            out["staging"]["total"] = c.execute("SELECT count(*) FROM staging_assets").fetchone()[0]
+            by_disp = rows(c, """
+                SELECT COALESCE(r.disposition, '__none__') AS key, count(*) AS count
+                FROM staging_assets a
+                LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id
+                    AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)
+                GROUP BY COALESCE(r.disposition, '__none__')
+                ORDER BY count DESC, key ASC
+            """)
+            out["staging"]["by_disposition"] = [{"key": r["key"], "count": r["count"]} for r in by_disp if r["count"]]
+            by_kind = rows(c, "SELECT kind AS key, count(*) AS count FROM staging_assets GROUP BY kind ORDER BY count DESC, key ASC")
+            out["staging"]["by_kind"] = [{"key": r["key"], "count": r["count"]} for r in by_kind if r["count"]]
+        else:
+            out["staging"]["total"] = 0
+            out["staging"]["by_disposition"] = []
+            out["staging"]["by_kind"] = []
+        out["observations"]["total"] = c.execute("SELECT count(*) FROM observations").fetchone()[0]
+        by_rs = rows(c, "SELECT review_status AS key, count(*) AS count FROM observations GROUP BY review_status ORDER BY count DESC, key ASC")
+        out["observations"]["by_review_status"] = [{"key": r["key"], "count": r["count"]} for r in by_rs if r["count"]]
+        return out
+
+def list_entities_v2(continuity_id="", entity_type="", identity_status="", q="", limit=50, offset=0):
     limit=int(limit); offset=int(offset)
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if continuity_id: where.append("x.continuity_id=?"); args.append(continuity_id)
         if entity_type: where.append("e.entity_type=?"); args.append(entity_type)
+        if identity_status: where.append("x.identity_status=?"); args.append(identity_status)
         if q: where.append("(e.id LIKE ? OR e.name LIKE ?)"); args.extend([f"%{q}%"] * 2)
         clause=" WHERE "+" AND ".join(where) if where else ""
         total=c.execute("SELECT count(*) FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause,args).fetchone()[0]; lim=min(200,max(1,limit)); off=max(0,offset)
@@ -1574,3 +1620,4 @@ app.add_api_route("/api/v2/staging/assets", list_staging_assets_v2, methods=["GE
 app.add_api_route("/api/v2/staging/assets/{asset_id}", get_staging_asset_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}", patch_staging_asset_v2, methods=["PATCH"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}/revisions", list_staging_asset_revisions_v2, methods=["GET"])
+app.add_api_route("/api/v2/catalog/facets", catalog_facets_v2, methods=["GET"])
