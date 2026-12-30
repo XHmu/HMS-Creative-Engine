@@ -148,6 +148,7 @@ class Schema9ApiRouteTests(unittest.TestCase):
             INSERT INTO staging_assets VALUES ('asset-2','candidate','local-2','unit-b','sha','{}');
             INSERT INTO staging_asset_revisions VALUES ('asset-1',1,'{}','unreviewed',NULL,'test','now');
             INSERT INTO staging_asset_revisions VALUES ('asset-2',1,'{}','unreviewed',NULL,'test','now');
+            INSERT INTO staging_asset_revisions VALUES ('asset-2',2,'{}','accepted','reason','test','now');
         """)
         @contextmanager
         def transaction():
@@ -156,6 +157,9 @@ class Schema9ApiRouteTests(unittest.TestCase):
             result = main.list_staging_assets_v2(unit="unit-b")
         self.assertEqual(result["total"], 1)
         self.assertEqual(result["items"][0]["asset_id"], "asset-2")
+        with patch.object(main, "transaction", transaction):
+            combined = main.list_staging_assets_v2(unit="unit-b", disposition="accepted")
+        self.assertEqual(combined["total"], 1)
 
     def test_observation_sources_missing_observation_is_404(self):
         connection = sqlite3.connect(":memory:")

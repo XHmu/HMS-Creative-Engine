@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：临时资产组合筛选回归（2026-12-30）
+- 增加 staging assets unit 与 disposition 组合筛选回归，确认组合条件按最新审核 revision 正确过滤。
+- 定向 Schema 9 测试 40 项及完整 unittest 132 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：临时资产 unit 筛选回归（2026-12-30）
 - 增加 staging assets unit 过滤回归，确认只返回匹配 unit 的资产。
 - 定向 Schema 9 测试 40 项及完整 unittest 132 项通过。
