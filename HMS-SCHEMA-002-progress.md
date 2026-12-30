@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：Schema 9 请求未知字段拒绝（2026-12-30）
+- Continuity、Observation、ObservationSourceLink 和 StagingAssetPatch 模型启用 `extra=forbid`，未知 JSON 字段进入统一 422 错误包络。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：验证错误包络一致性（2026-12-30）
 - `/api/v2` 请求校验失败统一返回 `{code:422,message,details.errors}`，并使用 JSON 可编码错误详情。
 - 旧 `/api` 校验响应保持原有 `detail` 结构，完整回归 112 项通过。

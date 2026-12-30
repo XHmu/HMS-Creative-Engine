@@ -1246,15 +1246,18 @@ if (DIST/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=DIST/"ass
 
 # Reconstructed Schema 9 compatibility API
 class ContinuityCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     id: str
     name: str
     kind: Literal["canon", "fanwork", "original", "legacy_unresolved"]
     parent_id: str | None = None
 class ObservationSourceLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     source_id: str
     field_path: str = "$"
     evidence_role: Literal["supports", "contradicts", "context"]
 class ObservationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     id: str
     subject_entity_id: str
     predicate_key: str
@@ -1273,6 +1276,7 @@ class ObservationCreate(BaseModel):
     supersedes_id: str | None = None
     sources: list[ObservationSourceLink] = []
 class StagingAssetPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     expected_revision: int
     candidate: dict[str, Any]
     disposition: Literal["unreviewed", "needs_review", "accepted", "duplicate", "rejected", "unsupported"]
