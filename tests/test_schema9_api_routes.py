@@ -96,6 +96,26 @@ class Schema9ApiRouteTests(unittest.TestCase):
                 main.create_observation(payload)
         self.assertEqual(raised.exception.status_code, 409)
 
+    def test_observation_rejects_missing_evidence_source(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE entities (id TEXT PRIMARY KEY);
+            CREATE TABLE source_references (id TEXT PRIMARY KEY, title TEXT);
+            CREATE TABLE observations (id TEXT PRIMARY KEY, subject_entity_id TEXT, predicate_key TEXT, value_kind TEXT, value_status TEXT, value_json TEXT, object_entity_id TEXT, unit TEXT, context_json TEXT, document_id TEXT, chapter INTEGER, sequence_in_chapter INTEGER, story_time_text TEXT, assertion_kind TEXT, review_status TEXT, supersedes_id TEXT, created_at TEXT);
+            CREATE TABLE observation_sources (observation_id TEXT, source_id TEXT, field_path TEXT, evidence_role TEXT);
+            INSERT INTO entities VALUES ('entity-1');
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        payload = main.ObservationCreate(id="obs-2", subject_entity_id="entity-1", predicate_key="level", value_kind="number", value_status="known", value=1, assertion_kind="inference", review_status="unreviewed", sources=[main.ObservationSourceLink(source_id="source-404", evidence_role="supports")])
+        with patch.object(main, "transaction", transaction), patch.object(main, "runtime_environment", lambda: "temp"):
+            with self.assertRaises(main.HTTPException) as raised:
+                main.create_observation(payload)
+        self.assertEqual(raised.exception.status_code, 409)
+
     def test_schema9_business_handlers_are_exposed(self):
         routes = {
             (route.path, method)
