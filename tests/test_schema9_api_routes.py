@@ -91,15 +91,18 @@ class Schema9ApiRouteTests(unittest.TestCase):
             INSERT INTO entities VALUES ('entity-1','character','Alice','active',1);
             INSERT INTO entities VALUES ('entity-2','character','Bob','active',1);
             INSERT INTO entity_context VALUES ('entity-1','cont-a','candidate');
-            INSERT INTO entity_context VALUES ('entity-2','cont-b','candidate');
+            INSERT INTO entity_context VALUES ('entity-2','cont-a','candidate');
         """)
         @contextmanager
         def transaction():
             yield connection
         with patch.object(main, "transaction", transaction):
             result = main.list_entities_v2(continuity_id="cont-a", entity_type="character", q="Ali")
+            paged = main.list_entities_v2(continuity_id="cont-a", entity_type="character", limit=1, offset=1)
         self.assertEqual(result["total"], 1)
         self.assertEqual(result["items"][0]["id"], "entity-1")
+        self.assertEqual(paged["total"], 2)
+        self.assertEqual(paged["items"][0]["id"], "entity-2")
 
     def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
         with self.assertRaises(ValidationError):
