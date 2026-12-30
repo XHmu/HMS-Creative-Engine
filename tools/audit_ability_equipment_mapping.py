@@ -3,6 +3,7 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
+from contextlib import closing
 
 KINDS = {"skill", "perk", "equipment", "specialty", "talent", "ability", "technique", "knowledge", "blueprint", "consumable", "material", "unknown"}
 STATUSES = {"candidate", "needs_review", "approved", "rejected", "disputed", "unknown"}
@@ -36,9 +37,18 @@ def audit_records(records):
     return {"records": len(records), "findings": findings, "summary": {"finding_count": len(findings)}}
 
 def audit_database(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        valid_sources = {row["id"] for row in db.execute("SELECT id FROM source_references")} if "source_references" in tables else set()
+        entity_links = {}
+        field_links = {}
+        if "entity_sources" in tables:
+            for link in db.execute("SELECT entity_id,source_id,evidence_type,confidence FROM entity_sources"):
+                if link["source_id"] in valid_sources: entity_links.setdefault(link["entity_id"], []).append(dict(link))
+        if "field_provenance" in tables:
+            for link in db.execute("SELECT entity_id,field_path,source_id,evidence_type FROM field_provenance"):
+                if link["source_id"] in valid_sources: field_links.setdefault(link["entity_id"], []).append(dict(link))
         rows = []
         if "entities" in tables:
             for row in db.execute("SELECT id,name,entity_type,source_type,canon_status,metadata FROM entities WHERE entity_type IN ('skill','equipment')"):
@@ -46,6 +56,7 @@ def audit_database(path):
                 try: item["detail"] = json.loads(item.pop("metadata") or "{}")
                 except json.JSONDecodeError: item["detail"] = {}
                 item["kind"] = item.pop("entity_type")
+                item["evidence_refs"] = entity_links.get(item["id"], []) + field_links.get(item["id"], [])
                 rows.append(item)
         report = audit_records(rows)
         report["database"] = str(Path(path).resolve())
@@ -66,7 +77,8 @@ def main():
         report = audit_records(json.loads(args.json_path.read_text(encoding="utf-8")))
         report["input"] = str(args.json_path.resolve())
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 2 if report.get("integrity_check") not in (None, "ok") or report.get("foreign_key_violations", 0) else 0
+    if report.get("integrity_check") not in (None, "ok") or report.get("foreign_key_violations", 0): return 3
+    return 2 if report.get("findings") else 0
 
 if __name__ == "__main__":
     raise SystemExit(main())

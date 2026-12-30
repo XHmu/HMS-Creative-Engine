@@ -330,19 +330,30 @@ export function CalculationPanel({id,api,attrs,sources,items,generation,snapshot
  </form></details>
 }
 
+function TimelinePanel({id,api,sources}:{id:string,api:Api,sources:Row[]}){
+ const [timeline,setTimeline]=useState<Row|null>(null)
+ useEffect(()=>{let live=true;api(prefix(id)+'/timeline').then(value=>{if(live)setTimeline(value)}).catch(()=>{if(live)setTimeline({snapshots:[],growth_events:[]})});return()=>{live=false}},[id,api])
+ const source=(sourceId?:string)=>sourceLabel(sources,sourceId)
+ const entries=[...(timeline?.snapshots??[]).map((x:Row)=>({...x,kind:'snapshot'})),...(timeline?.growth_events??[]).map((x:Row)=>({...x,kind:'growth'}))].sort((a:Row,b:Row)=>a.chapter-b.chapter||(a.created_at||'').localeCompare(b.created_at||''))
+ return <details className="box" open><summary>章节成长时间线</summary>{entries.length?<div className="tablewrap"><table className="timeline-table"><thead><tr><th>章节</th><th>类型</th><th>来源 / 证据</th><th>变化</th></tr></thead><tbody>{entries.map((x:Row,i)=><tr key={(x.id||x.snapshot_id)+i}><td>第{x.chapter}章</td><td>{x.kind==='snapshot'?'人物快照':'成长事件 · '+x.kind}</td><td>{source(x.source_id)} · {x.evidence||'未提供证据'}</td><td>{x.kind==='snapshot'?x.name:<details><summary>查看 before / after</summary><div className="twocol"><pre>{x.before_json}</pre><pre>{x.after_json}</pre></div></details>}</td></tr>)}</tbody></table></div>:<p>暂无章节快照或成长事件记录。</p>}</details>
+}
+
 export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api:Api,items:Row[],sources:Row[]}){
  const [attrs,setAttrs]=useState<Row[]>([])
  const [snapshotInputs,setSnapshotInputs]=useState<SnapshotSelection[]>([])
  const [generation,setGeneration]=useState(0)
  const [error,setError]=useState('')
+ const [capabilities,setCapabilities]=useState<Row>()
  useEffect(()=>{let live=true;api('/mechanics/attributes').then(data=>{if(live)setAttrs(data)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[api])
+ useEffect(()=>{let live=true;api(prefix(entry.id)+'/simulation-capabilities').then(data=>{if(live)setCapabilities(data)}).catch(()=>{});return()=>{live=false}},[api,entry.id])
  return <>
   {error&&<p role="alert">{error}</p>}
+  {capabilities&&<section className="box"><h3>模拟能力状态</h3><p>快照是原著记录，不是模拟结果。未知字段保持未知，不转换为 0。</p><p><b>可执行：</b> {capabilities.safe.join('、')}</p><p><b>当前阻塞：</b> {capabilities.blocked.join('、')}</p><p>{capabilities.reasons.join('；')}</p>{!capabilities.instances.professions&&!capabilities.instances.skills&&!capabilities.instances.equipment&&<p className="quality-note">交付包未提供可安全建立的职业、技能或装备拥有实例，空列表不代表人物明确没有能力。</p>}</section>}
   <SnapshotPanel entry={entry} api={api} attrs={attrs} sources={sources}
    onUse={input=>setSnapshotInputs(current=>[...current.filter(row=>row.attribute_id!==input.attribute_id),input])}/>
   <GrowthPanel id={entry.id} api={api} items={items} sources={sources} onChanged={()=>setGeneration(n=>n+1)}/>
+  <TimelinePanel id={entry.id} api={api} sources={sources}/>
   <CalculationPanel id={entry.id} api={api} attrs={attrs} sources={sources} items={items} generation={generation} snapshotInputs={snapshotInputs}
    onRemoveInput={id=>setSnapshotInputs(current=>current.filter(row=>row.attribute_id!==id))}/>
  </>
 }
-

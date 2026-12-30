@@ -3,7 +3,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from test_character_ui import main
+from tests.test_character_ui import main
 
 
 def workflow(page):

@@ -1,0 +1,35 @@
+{
+  "head": "8eb9cfffa95da7de7f3c5686a50397a259cf83a4",
+  "branch": "feature/0.6.0-profession-routes",
+  "schema_version": 8,
+  "json_exchange_version": 7,
+  "formal_database_accessed": false,
+  "remote_reverified": false,
+  "backend_modules": [
+    {"module":"main.py","status":"implemented","role":"FastAPI routes, transactions, entity CRUD, imports, snapshots and state"},
+    {"module":"character_snapshots.py","status":"implemented","role":"snapshot and attribute validation"},
+    {"module":"character_growth.py","status":"implemented","role":"profession, skill, perk, equipment instances and events"},
+    {"module":"character_state.py","status":"partial","role":"chapter-bounded state reconstruction"},
+    {"module":"character_calculation.py","status":"partial","role":"declarative calculation and evidence trace"},
+    {"module":"mechanics.py","status":"implemented","role":"profession DAG, growth, revisions and history"},
+    {"module":"profession_routes.py","status":"implemented","role":"route graph design and validation"},
+    {"module":"secondary_professions.py","status":"implemented","role":"lightweight profile and JSON/CSV batch"},
+    {"module":"ability_import.py","status":"implemented","role":"skill, perk, equipment definition and acquisition batch"},
+    {"module":"growth_import.py","status":"implemented","role":"growth event batch"},
+    {"module":"canon_import.py","status":"implemented","role":"canon candidate import and evidence checks"},
+    {"module":"storage.py","status":"implemented","role":"Schema 8 staging, backup, restore and validation"}
+  ],
+  "frontend_modules": [
+    {"module":"App.tsx","status":"implemented","role":"navigation and entity editor"},
+    {"module":"CharacterEngine.tsx","status":"partial","role":"character panel, snapshots, abilities, timeline and calculation"},
+    {"module":"Mechanics.tsx","status":"implemented","role":"profession growth configuration editor"},
+    {"module":"ProfessionRoutes.tsx","status":"implemented","role":"visual route editor"},
+    {"module":"SecondaryProfessions.tsx","status":"implemented","role":"secondary profession editor and batch preview"},
+    {"module":"AbilityImport.tsx","status":"implemented","role":"ability definition editor, filters and batch import"},
+    {"module":"CanonImport.tsx","status":"implemented","role":"canon candidate preview and commit"},
+    {"module":"CanonEvidence.tsx","status":"implemented","role":"source, evidence and verification display"}
+  ],
+  "database_tables": ["entities","entity_aliases","source_references","entity_sources","field_provenance","character_profiles","professions","skills","equipment","attribute_definitions","rule_sets","entity_versions","entity_relations","profession_stages","profession_stage_growth","profession_stage_transitions","profession_mechanics_state","profession_mechanics_versions","attribute_definition_metadata","attribute_definition_sources","character_snapshots","snapshot_attribute_values","character_professions","character_profession_stages","growth_events","character_skill_instances","character_equipment_instances","character_snapshot_context"],
+  "long_term_gap": {"unified_character_model":"partial","unknown_state_taxonomy":"partial","canon_inference_simulation_isolation":"partial","canon_fanmade_management":"partial","continuity_timeline_world_state":"partial","completeness_L0_L4":"not_implemented","completeness_vs_simulation_readiness":"not_implemented","unified_state_model":"partial","rule_inheritance_override":"partial","complete_growth_simulation":"partial"},
+  "recommended_next_sequence": ["complete chapter state replay","standardize ability lifecycle and evidence types","add continuity conflict and adjudication","define completeness and simulation readiness separately","evaluate Schema 9 only after service-level model stabilizes"]
+}

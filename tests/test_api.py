@@ -37,6 +37,97 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual((trace["after"],trace["input_kind"],trace["source_id"],trace["evidence_level"]),
                          (12,"manual",source["id"],"手工测试"))
 
+    def test_health_reports_data_counts(self):
+        payload = self.client.get("/api/health").json()
+        self.assertEqual(payload["version"], "0.7.0-dev")
+        self.assertEqual(payload["schema_version"], 8)
+        self.assertTrue({
+            "entities", "source_references", "character_snapshots",
+            "growth_events", "skills", "equipment",
+        }.issubset(payload["counts"]))
+        self.assertIn("skill_source_linked", payload["counts"])
+        self.assertIn("profession_source_pending", payload["counts"])
+        self.assertIn("character_skill_instances", payload["counts"])
+        self.assertEqual(payload["counts"]["character_skill_instances"], 0)
+        schema9 = self.client.get("/api/schema9/status").json()
+        self.assertEqual(schema9["schema_version"], 8)
+        self.assertEqual(schema9["formal_target"]["table_count"], 54)
+        self.assertFalse(schema9["formal_target"]["ready"])
+        v2_schema = self.client.get("/api/v2/schema").json()
+        self.assertEqual(v2_schema["architecture"], "HMS-SCHEMA-002")
+        self.assertEqual(v2_schema["schema_version"], 8)
+        self.assertFalse(v2_schema["staging_enabled"])
+        self.assertEqual(self.client.get("/api/v2/continuities").status_code, 503)
+        preview = self.client.get("/api/pilot/preview")
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn("available", preview.json())
+        self.assertEqual(self.client.get("/api/characters/missing-character/timeline").status_code, 404)
+        preview_path = Path(main.DATA).parent / "import_preview.json"
+        preview_path.write_text("{invalid", encoding="utf-8")
+        try:
+            self.assertFalse(self.client.get("/api/pilot/preview").json()["available"])
+        finally:
+            preview_path.unlink(missing_ok=True)
+        self.assertGreaterEqual(payload["counts"]["entities"], 1)
+
+    def test_character_source_snapshot_and_growth_queries(self):
+        c = self.client
+        source = c.post("/api/sources", json={"title":"章节查询测试来源", "chapter_number": 3}).json()
+        before = c.get("/api/entities/old_character").json()
+        snapshot = c.post("/api/characters/old_character/snapshots", json={
+            "chapter": 3, "name": "旧版资料 · 第3章", "source_id": source["id"],
+            "evidence": "测试证据", "attributes": [],
+            "expected_version": before["current_version"],
+            "expected_revision": before["revision_token"],
+        })
+        self.assertEqual(snapshot.status_code, 201, snapshot.text)
+        listed = c.get("/api/characters/old_character/snapshots")
+        self.assertEqual(listed.status_code, 200)
+        self.assertTrue(any(row["chapter"] == 3 for row in listed.json()))
+        state = c.get("/api/characters/old_character/growth")
+        self.assertEqual(state.status_code, 200)
+        event = c.post("/api/characters/old_character/growth", json={
+            "kind": "manual_adjustment", "chapter": 3,
+            "expected_growth_revision": state.json()["revision"],
+            "expected_epoch": state.json()["epoch"],
+            "source_id": source["id"], "evidence": "测试成长事件",
+            "before": {"level": 1}, "after": {"level": 2},
+        })
+        self.assertEqual(event.status_code, 201, event.text)
+        self.assertGreater(event.json()["revision"], state.json()["revision"])
+        timeline = c.get("/api/characters/old_character/timeline")
+        self.assertEqual(timeline.status_code, 200)
+        self.assertTrue(any(item["chapter"] == 3 for item in timeline.json()["snapshots"]))
+        self.assertTrue(any(item["chapter"] == 3 for item in timeline.json()["growth_events"]))
+        snapshot = next(item for item in timeline.json()["snapshots"] if item["chapter"] == 3)
+        self.assertTrue(snapshot["source_id"])
+        capabilities = c.get("/api/characters/old_character/simulation-capabilities").json()
+        self.assertIn("chapter_snapshot_reading", capabilities["safe"])
+        self.assertIn("ownership_inference", capabilities["blocked"])
+        self.assertEqual(capabilities["instances"]["skills"], 0)
+        self.assertTrue(any("交付包" in reason for reason in capabilities["reasons"]))
+        self.assertIn("chapter_snapshot_reading", capabilities["safe"])
+        self.assertIn("rule_version_growth", capabilities["safe"])
+
+    def test_ability_source_trace_round_trip(self):
+        c = self.client
+        source = c.post("/api/sources", json={"title":"技能装备来源测试", "chapter_number": 12}).json()
+        skill = c.post("/api/entities", json={
+            "name": "来源追溯技能", "entity_type": "skill",
+            "sources": [{"source_id": source["id"], "evidence_type": "explicit", "notes": "PILOT 001-050; raw record SK-001"}],
+            "detail": {"skill_category": "skill"},
+        })
+        equipment = c.post("/api/entities", json={
+            "name": "来源追溯装备", "entity_type": "equipment",
+            "sources": [{"source_id": source["id"], "evidence_type": "explicit", "notes": "PILOT 051-100; source_record_id EQ-002"}],
+            "detail": {"equipment_type": "test"},
+        })
+        self.assertEqual(c.get("/api/entities/" + skill.json()["id"]).json()["sources"][0]["notes"], "PILOT 001-050; raw record SK-001")
+        self.assertEqual(c.get("/api/entities/" + equipment.json()["id"]).json()["sources"][0]["notes"], "PILOT 051-100; source_record_id EQ-002")
+        versions = c.get("/api/entities/" + skill.json()["id"] + "/versions")
+        self.assertEqual(versions.status_code, 200)
+        self.assertEqual(versions.json()[0]["version_number"], 1)
+
     def test_manual_simulation_does_not_require_canon_source(self):
         attr = self.client.post("/api/mechanics/attributes", json={"key":"simulation_test","name":"模拟测试"}).json()
         response = self.client.post("/api/characters/old_character/calculate", json={"base":[{
