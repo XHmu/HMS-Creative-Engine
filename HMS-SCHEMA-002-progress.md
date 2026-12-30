@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：叙事查询实体边界（2026-12-30）
+- narrative-events 查询要求实体存在，narrative-possessions 查询要求 character 类型实体存在，缺失资源统一返回 404。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：证据来源关联一致性（2026-12-30）
 - verified observation 必须至少包含 supports 证据，来源关联键重复会返回 409，避免矛盾或重复证据记录。
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。

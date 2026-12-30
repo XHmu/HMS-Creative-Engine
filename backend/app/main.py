@@ -1461,6 +1461,8 @@ def list_entity_relations_v2(entity_id):
 def list_narrative_events_v2(entity_id, limit=50, offset=0):
     with transaction() as c:
         require_schema9(c); lim=min(200,max(1,limit)); off=max(0,offset)
+        if not c.execute("SELECT 1 FROM entities WHERE id=?", (entity_id,)).fetchone():
+            fail("Schema 9 resource missing",404)
         total=c.execute("SELECT count(DISTINCT e.id) FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=?",(entity_id,)).fetchone()[0]
         events=rows(c,"SELECT DISTINCT e.* FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? ORDER BY e.created_at,e.id LIMIT ? OFFSET ?",(entity_id,lim,off))
         for event in events: event["participants"]=rows(c,"SELECT entity_id,role FROM narrative_event_participants WHERE event_id=? ORDER BY entity_id",(event["id"],))
@@ -1468,7 +1470,10 @@ def list_narrative_events_v2(entity_id, limit=50, offset=0):
 
 def list_narrative_possessions_v2(character_id):
     with transaction() as c:
-        require_schema9(c); instances=rows(c,"SELECT * FROM narrative_possessions WHERE character_id=? ORDER BY id",(character_id,)); observations=rows(c,"SELECT * FROM possession_observations WHERE character_id=? ORDER BY id",(character_id,)); return {"instances":instances,"observations":observations}
+        require_schema9(c)
+        if not c.execute("SELECT 1 FROM entities WHERE id=? AND entity_type='character'", (character_id,)).fetchone():
+            fail("Schema 9 resource missing",404)
+        instances=rows(c,"SELECT * FROM narrative_possessions WHERE character_id=? ORDER BY id",(character_id,)); observations=rows(c,"SELECT * FROM possession_observations WHERE character_id=? ORDER BY id",(character_id,)); return {"instances":instances,"observations":observations}
 
 
 
