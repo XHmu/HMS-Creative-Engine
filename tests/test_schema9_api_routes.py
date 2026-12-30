@@ -16,6 +16,22 @@ class Schema9ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(json.loads(response.body), {"code": 404, "message": "missing", "details": {}})
 
+    def test_entity_query_pagination_bounds_are_normalized(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE entities (id TEXT PRIMARY KEY, entity_type TEXT, name TEXT, status TEXT, current_version INTEGER);
+            CREATE TABLE entity_context (entity_id TEXT, continuity_id TEXT, identity_status TEXT);
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            result = main.list_entities_v2(limit=500, offset=-3)
+        self.assertEqual(result["limit"], 200)
+        self.assertEqual(result["offset"], 0)
+
     def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
         with self.assertRaises(ValidationError):
             main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")
