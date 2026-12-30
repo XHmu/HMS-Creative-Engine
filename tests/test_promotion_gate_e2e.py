@@ -69,9 +69,13 @@ def _prepare_promo_db(data_dir):
         pkg = "e" * 64
         c.execute("INSERT INTO staging_packages(sha256,package_name,asset_schema,source_book_sha256,row_count,imported_at) VALUES(?,?,?,?,?,?)",
                   (pkg, "promo-e2e", "test", None, 7, "2026-12-31T00:00:00+00:00"))
-        def asset(aid, lid, orig, srefs, rcands):
+        def asset(aid, lid, orig, srefs, rcands, kind="character"):
+            # kind defaults to a registry-registered kind (character) so the
+            # phase-4 acceptance criteria (eligibility/evidence/target) keep
+            # validating what they were written for; phase-5 missing-kind
+            # blocking is exercised by the dedicated HTTP/unit tests.
             c.execute("INSERT INTO staging_assets(asset_id,package_sha256,unit,kind,local_id,chapters_json,source_refs_json,reference_candidates_json,locator_json,original_payload_json,row_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                      (aid, pkg, "e2e-promo", "candidate", lid, "[]", json.dumps(srefs, ensure_ascii=False), json.dumps(rcands, ensure_ascii=False), "{}", json.dumps(orig, ensure_ascii=False), "f" * 64))
+                      (aid, pkg, "e2e-promo", kind, lid, "[]", json.dumps(srefs, ensure_ascii=False), json.dumps(rcands, ensure_ascii=False), "{}", json.dumps(orig, ensure_ascii=False), "f" * 64))
         def rev(aid, cand, disp, reason):
             c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",
                       (aid, 1, json.dumps(cand, ensure_ascii=False), disp, reason, "e2e", "2026-12-31T00:00:00+00:00"))
@@ -82,6 +86,7 @@ def _prepare_promo_db(data_dir):
         asset("p-hassrc", "lhs", {"name": "有来源"}, [{"source_id": source_id}], [])
         asset("p-target", "lt", {"name": "目标实体"}, [{"source_id": source_id}], [])
         asset("p-badreason", "lbr", {"name": "原因空白"}, [], [])
+        asset("p-unmapped-kind", "luk", {"name": "未映射种类"}, [{"source_id": source_id}], [], kind="candidate")
         rev("p-ok", {"name": "候选OK"}, "accepted", "已核验")
         rev("p-needs", {"name": "待审"}, "needs_review", "待人工")
         rev("p-rejected", {"name": "被拒"}, "rejected", "不要")
@@ -89,6 +94,7 @@ def _prepare_promo_db(data_dir):
         rev("p-hassrc", {"name": "有来源"}, "accepted", "已核验来源")
         rev("p-target", {"name": "目标实体"}, "accepted", "已核验目标")
         rev("p-badreason", {"name": "原因空白"}, "accepted", "\t")  # anomaly: tab passes SQLite CHECK
+        rev("p-unmapped-kind", {"name": "未映射种类"}, "accepted", "已核验来源")
         c.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
                   ("p-target", 1, "primary", 0, "目标实体", entity_id, "confirmed", "匹配"))
         c.commit()
@@ -230,6 +236,19 @@ class PromotionGateE2ETests(unittest.TestCase):
         self.assertEqual(items["p-target"]["blockers"], [])
         self.assertEqual(body["summary"]["ready"], 1)
 
+    # Phase 5 (HTTP): unregistered kind -> missing_kind_mapping, decision=blocked
+    def test_unregistered_kind_missing_mapping_blocked(self):
+        _, body = _http_json(self.temp_base, "/api/v2/staging/promotion-preview", {"unit": "e2e-promo"})
+        items = {it["asset_id"]: it for it in body["items"]}
+        it = items["p-unmapped-kind"]
+        self.assertTrue(it["eligible"])  # accepted + reason, but still blocked
+        self.assertIn("missing_kind_mapping", [b["code"] for b in it["blockers"]])
+        self.assertEqual(it["review_decision"], "blocked")
+        self.assertIn("blocked", it["decision_codes"])
+        self.assertFalse(it["mapping"]["defined"])
+        self.assertIsNone(it["mapping"]["entity_type"])
+        self.assertFalse(it["formal_tables"]["mapping_defined"])
+
     # Criterion 2 (HTTP): revision change -> 409
     def test_revision_change_conflict_409(self):
         before = _http_json(self.temp_base, "/api/v2/staging/promotion-preview", {"asset_id": "p-ok"})[1]
@@ -288,6 +307,10 @@ class PromotionGateE2ETests(unittest.TestCase):
         page.get_by_role("button", name="生成预演").click()
         page.get_by_text("候选总数", exact=False).wait_for()
         self._shot(page, "promo-01-overview.png")
+        # Phase 5: mapping registry line + decision summary cards render
+        page.locator(".inset").filter(has_text="映射注册表").wait_for()
+        for txt in ("就绪（无阻塞）", "待补证据"):
+            page.locator(".cards .card").filter(has_text=txt).wait_for()
         # eligible + blocked visible
         page.get_by_text("可晋升（通过审核门槛）", exact=False).wait_for()
         # switch to approval gate view (scope to the 视图 select; option/h3 both contain 待批准项)
@@ -306,6 +329,10 @@ class PromotionGateE2ETests(unittest.TestCase):
         page.get_by_role("row").filter(has_text="p-target").get_by_role("button", name="查看详情").click()
         page.get_by_text("预演 diff", exact=False).wait_for()
         self._shot(page, "promo-03-diff-readonly.png")
+        # Phase 5: unregistered kind detail shows kind-not-mapped blocked decision
+        page.get_by_role("row").filter(has_text="p-unmapped-kind").get_by_role("button", name="查看详情").click()
+        page.get_by_text("kind 未映射", exact=False).wait_for()
+        self._shot(page, "promo-05-unmapped-kind-blocked.png")
         assert not errors, errors
 
     # Criterion 2 (UI): 409 preserves selection state, offers re-read
