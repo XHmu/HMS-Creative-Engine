@@ -1,0 +1,376 @@
+"""Browser interaction tests for the Schema 9 catalog frontend.
+
+The real FastAPI server is started on port 18082 with a throwaway HMS_DATA_DIR
+(so it serves frontend/dist and the legacy /api endpoints). Every /api/v2 call
+is intercepted with Playwright page.route and answered with contract-shaped mock
+data, which lets us deterministically exercise pagination, search, filters,
+structured detail, evidence drill-down, the staging editor, 409 conflicts and
+the formal-mode read-only behaviour without touching the real database.
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = int(os.environ.get("HMS_UI_PORT", "18082"))
+BASE = f"http://127.0.0.1:{PORT}"
+CHROMIUM = os.environ.get("CHROMIUM_PATH")
+SERVER: "subprocess.Popen | None" = None
+TEMP_DIR: "tempfile.TemporaryDirectory | None" = None
+
+
+def _entity(i, etype="character", cont="cont-main", name=None):
+    return {
+        "id": f"ent-{i:02d}", "entity_type": etype,
+        "name": name or f"实体{i:02d}", "description": f"描述{i:02d}",
+        "source_type": "canon", "canon_status": "verified", "status": "active",
+        "current_version": 1, "metadata": {"k": i}, "created_at": "2026-01-01T00:00:00",
+        "updated_at": "2026-01-01T00:00:00", "continuity_id": cont, "identity_status": "confirmed",
+    }
+
+
+def build_state(mode="temp", empty_entities=False):
+    entities = [] if empty_entities else [
+        _entity(1, "character", "cont-main", "阿尔法"),
+        _entity(2, "character", "cont-main", "贝塔"),
+        _entity(3, "profession", "cont-main", "战士"),
+        _entity(4, "skill", "cont-other", "搜索目标"),
+    ] + [_entity(i, "item", "cont-other") for i in range(5, 26)]
+    return {
+        "schema": {"architecture": "HMS-SCHEMA-002", "schema_version": 9, "mode": mode,
+                   "catalog_tables": 16, "staging_enabled": True, "db_identity": "mock"},
+        "continuities": [{"id": "cont-main", "name": "主线", "kind": "canon", "parent_id": None},
+                         {"id": "cont-other", "name": "支线", "kind": "fanwork", "parent_id": None}],
+        "entities": entities,
+        "observations": {"ent-01": [
+            {"id": "obs-1", "subject_entity_id": "ent-01", "predicate_key": "level",
+             "value_kind": "number", "value_status": "known", "value": 83, "unit": "级",
+             "assertion_kind": "canon_explicit", "review_status": "verified", "chapter": 232, "context": {}},
+            {"id": "obs-2", "subject_entity_id": "ent-01", "predicate_key": "gender",
+             "value_kind": "text", "value_status": "unknown", "value": None, "unit": None,
+             "assertion_kind": "inference", "review_status": "unreviewed", "chapter": None, "context": {}},
+            {"id": "obs-3", "subject_entity_id": "ent-01", "predicate_key": "stamina",
+             "value_kind": "number", "value_status": "explicit_zero", "value": 0, "unit": None,
+             "assertion_kind": "canon_explicit", "review_status": "verified", "chapter": 232, "context": {}},
+        ]},
+        "obs_sources": {"obs-1": [
+            {"source_id": "src-1", "work_title": "原著正文", "chapter": 232, "locator_short": "p.12",
+             "verification_status": "verified", "evidence_role": "supports", "field_path": "$"},
+        ]},
+        "sources": {"src-1": {"source": {"id": "src-1", "title": "原著正文", "source_type": "canon", "location": "vol1"},
+                              "context": {"document_title": "第一卷", "edition": "初版", "locator_short": "p.12"},
+                              "chapters": [{"number": 232, "title": "觉醒", "start_offset": 100, "end_offset": 200, "index_version": 1}]}},
+        "relations": {"ent-01": [
+            {"id": "rel-1", "source_entity_id": "ent-01", "target_entity_id": "faction-x",
+             "relation_type": "所属", "direction": "directed", "metadata": {}, "document_id": None,
+             "first_chapter": 1, "last_chapter": 232, "assertion_kind": "canon_explicit",
+             "review_status": "verified", "target_name": "某势力", "source_name": "阿尔法",
+             "sources": [{"source_id": "src-1", "work_title": "原著正文", "evidence_role": "supports"}]},
+        ]},
+        "staging": [
+            {"asset_id": "asset-1", "kind": "candidate", "local_id": "local-1", "unit": "unit-a",
+             "revision": 2, "disposition": "unreviewed", "reason": None,
+             "candidate": {"name": "候选人物", "level": 83, "meta": {"trait": "brave"}},
+             "original_payload": {"name": "原始人物", "level": 83}, "chapters": [], "source_refs": [],
+             "reference_candidates": [], "locator": {}},
+            {"asset_id": "asset-2", "kind": "candidate", "local_id": "local-2", "unit": "unit-b",
+             "revision": 1, "disposition": "accepted", "reason": "已核验",
+             "candidate": {"name": "已接受"}, "original_payload": {}, "chapters": [], "source_refs": [],
+             "reference_candidates": [], "locator": {}},
+        ],
+        "revision": {"asset-1": 2, "asset-2": 1},
+        "conflict_once": True,
+    }
+
+
+def make_handler(state, force_schema_status=None):
+    def handler(route, request):
+        url = urlparse(request.url)
+        path = url.path
+        qs = parse_qs(url.query)
+        method = request.method
+        segs = [s for s in path.split("/") if s]  # ['api','v2',...]
+        body = {}
+        if method in ("POST", "PATCH") and request.post_data:
+            try: body = json.loads(request.post_data)
+            except Exception: body = {}
+        status = 200
+        try:
+            if path == "/api/v2/schema":
+                if force_schema_status is not None:
+                    status = force_schema_status; payload = {"code": status, "message": "schema not ready", "details": {}}
+                else:
+                    payload = state["schema"]
+            elif path == "/api/v2/continuities":
+                payload = state["continuities"]
+            elif path == "/api/v2/entities" and segs[-1] == "entities":
+                items = state["entities"]
+                if qs.get("q"):
+                    q = qs["q"][0].lower(); items = [e for e in items if q in (e["id"] + e["name"]).lower()]
+                if qs.get("entity_type"): items = [e for e in items if e["entity_type"] == qs["entity_type"][0]]
+                if qs.get("continuity_id"): items = [e for e in items if e["continuity_id"] == qs["continuity_id"][0]]
+                total = len(items)
+                limit = int(qs.get("limit", ["20"])[0]); offset = int(qs.get("offset", ["0"])[0])
+                payload = {"items": items[offset:offset + limit], "total": total, "limit": limit, "offset": offset}
+            elif path.startswith("/api/v2/entities/"):
+                eid = segs[3]
+                if len(segs) == 4:
+                    payload = next((e for e in state["entities"] if e["id"] == eid), None)
+                    if payload is None: status = 404; payload = {"code": 404, "message": "missing", "details": {}}
+                elif len(segs) == 5 and segs[4] == "observations":
+                    items = state["observations"].get(eid, []); limit = int(qs.get("limit", ["50"])[0]); offset = int(qs.get("offset", ["0"])[0])
+                    payload = {"items": items[offset:offset + limit], "total": len(items), "limit": limit, "offset": offset}
+                elif len(segs) == 5 and segs[4] == "relations":
+                    items = state["relations"].get(eid, []); payload = {"items": items, "total": len(items)}
+                elif len(segs) == 5 and segs[4] == "narrative-events":
+                    payload = {"items": [], "total": 0, "limit": 50, "offset": 0}
+                elif len(segs) == 5 and segs[4] == "possessions":
+                    payload = {"instances": [], "observations": []}
+                else:
+                    status = 404; payload = {"code": 404, "message": "not found", "details": {}}
+            elif path.startswith("/api/v2/observations/") and len(segs) == 5 and segs[4] == "sources":
+                oid = segs[3]; payload = state["obs_sources"].get(oid, [])
+            elif path.startswith("/api/v2/sources/") and len(segs) == 4:
+                sid = segs[3]; payload = state["sources"].get(sid)
+                if payload is None: status = 404; payload = {"code": 404, "message": "missing", "details": {}}
+            elif path == "/api/v2/staging/assets" and method == "GET":
+                items = state["staging"]
+                if qs.get("kind"): items = [a for a in items if a["kind"] == qs["kind"][0]]
+                if qs.get("unit"): items = [a for a in items if a["unit"] == qs["unit"][0]]
+                if qs.get("disposition"): items = [a for a in items if a["disposition"] == qs["disposition"][0]]
+                if qs.get("q"):
+                    q = qs["q"][0].lower(); items = [a for a in items if q in (a["asset_id"] + a.get("local_id", "")).lower()]
+                total = len(items)
+                limit = int(qs.get("limit", ["50"])[0]); offset = int(qs.get("offset", ["0"])[0])
+                payload = {"items": items[offset:offset + limit], "total": total, "page": offset // limit + 1, "page_size": limit}
+            elif path.startswith("/api/v2/staging/assets/") and len(segs) == 5:
+                aid = segs[4]
+                asset = next((a for a in state["staging"] if a["asset_id"] == aid), None)
+                if method == "GET":
+                    if asset is None: status = 404; payload = {"code": 404, "message": "missing", "details": {}}
+                    else: payload = {"asset": asset}
+                elif method == "PATCH":
+                    if state["schema"]["mode"] != "temp":
+                        status = 403; payload = {"code": 403, "message": "formal mode forbids writes", "details": {}}
+                    else:
+                        cur = state["revision"].get(aid, 0)
+                        if state["conflict_once"]:
+                            state["conflict_once"] = False
+                            state["revision"][aid] = cur + 1
+                            if asset: asset["revision"] = cur + 1
+                            status = 409; payload = {"code": 409, "message": "revision conflict", "details": {}}
+                        elif cur != body.get("expected_revision"):
+                            status = 409; payload = {"code": 409, "message": "revision conflict", "details": {}}
+                        else:
+                            disp = body.get("disposition", "unreviewed")
+                            if disp in ("accepted", "duplicate", "rejected", "unsupported") and not (body.get("reason") or "").strip():
+                                status = 400; payload = {"code": 400, "message": "reason required", "details": {}}
+                            else:
+                                state["revision"][aid] = cur + 1
+                                if asset:
+                                    asset["revision"] = cur + 1; asset["disposition"] = disp; asset["reason"] = body.get("reason")
+                                    asset["candidate"] = body.get("candidate", {})
+                                payload = {"asset_id": aid, "revision": cur + 1, "disposition": disp}
+                else:
+                    status = 405; payload = {"code": 405, "message": "method not allowed", "details": {}}
+            else:
+                status = 404; payload = {"code": 404, "message": "not found", "details": {}}
+        except Exception as exc:  # pragma: no cover - diagnostic
+            status = 500; payload = {"code": 500, "message": str(exc), "details": {}}
+        route.fulfill(status=status, content_type="application/json; charset=utf-8",
+                      body=json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    return handler
+
+
+def new_page(browser):
+    page = browser.new_page()
+    page.set_default_timeout(8000)
+    return page
+
+
+def go_catalog(page):
+    page.goto(BASE)
+    page.get_by_role("button", name="Schema 9 目录").click()
+
+
+class Schema9CatalogUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        global SERVER, TEMP_DIR
+        with socket.socket() as sock:
+            if sock.connect_ex(("127.0.0.1", PORT)) == 0:
+                raise RuntimeError(f"请先释放 {PORT} 端口")
+        TEMP_DIR = tempfile.TemporaryDirectory()
+        env = {**os.environ, "HMS_DATA_DIR": TEMP_DIR.name, "PYTHONUTF8": "1",
+               "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")}
+        SERVER = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "tests._schema9_catalog_server:app",
+                                   "--host", "127.0.0.1", "--port", str(PORT)], cwd=ROOT, env=env)
+        for _ in range(100):
+            if SERVER.poll() is not None:
+                raise RuntimeError("测试服务启动失败")
+            try:
+                with urlopen(BASE + "/api/health", timeout=.5) as r:
+                    health = json.load(r)
+            except OSError:
+                time.sleep(.1); continue
+            assert health["data_mode"] == "custom"
+            assert Path(health["data_dir"]).resolve() == Path(TEMP_DIR.name).resolve()
+            break
+        else:
+            raise RuntimeError("测试服务未就绪")
+
+    @classmethod
+    def tearDownClass(cls):
+        global SERVER, TEMP_DIR
+        if SERVER is not None:
+            SERVER.terminate()
+            try: SERVER.wait(timeout=10)
+            except Exception: SERVER.kill()
+            SERVER = None
+        if TEMP_DIR is not None:
+            try: TEMP_DIR.cleanup()
+            except Exception: pass
+            TEMP_DIR = None
+
+    @contextmanager
+    def _open(self, state, force_schema_status=None):
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROMIUM)
+            page = new_page(browser)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api/v2/**", make_handler(state, force_schema_status))
+            go_catalog(page)
+            yield page, errors
+            browser.close()
+
+    def test_overview_pagination_and_next_page(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时环境", exact=False).wait_for()
+            page.get_by_text("目录 16 表", exact=False).wait_for()
+            page.get_by_text("实体 20/25", exact=False).wait_for()
+            page.get_by_role("button", name="下一页").first.click()
+            page.get_by_text("实体 5/25", exact=False).wait_for()
+            page.get_by_text("第 2/2 页", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_search_debounce_filters_server_side(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_text("第 1/2 页", exact=False).wait_for()
+            page.get_by_placeholder("名称或 ID").fill("搜索目标")
+            page.wait_for_timeout(500)
+            page.get_by_text("实体 1/1", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="搜索目标").wait_for()
+            assert not errors, errors
+
+    def test_entity_type_and_continuity_filters(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_label("实体类型").select_option(label="人物")
+            page.get_by_text("实体 2/2", exact=False).wait_for()
+            page.get_by_label("连续性").select_option(label="支线（二创）")
+            page.get_by_text("实体 0/0", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_structured_detail_and_unknown_value_display(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
+            page.get_by_text("类型：人物（character）", exact=False).wait_for()
+            page.get_by_text("连续性：主线", exact=False).wait_for()
+            page.get_by_text("身份状态：已确认", exact=False).wait_for()
+            # observations: known 83, unknown -> 未知 (not 0/null), explicit_zero -> 0
+            page.get_by_text("等级", exact=False).wait_for()
+            page.get_by_role("cell", name="83").wait_for()
+            unknown_cells = page.get_by_role("cell", name="未知")
+            assert unknown_cells.count() >= 1
+            page.locator("details", has_text="观察记录 3").get_by_text("0", exact=True).wait_for()
+            # relations rendered with Chinese labels
+            page.get_by_text("关系 1", exact=True).wait_for()
+            page.get_by_text("所属", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_evidence_drilldown_hidden_on_plain_list(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            # plain entity list must not surface evidence wording
+            assert "证据" not in page.locator(".box").first.inner_text()
+            page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
+            page.get_by_text("观察记录 3", exact=False).wait_for()
+            page.get_by_role("button", name="证据").first.click()
+            page.get_by_text("原著正文", exact=False).wait_for()
+            page.get_by_text("已核验", exact=False).wait_for()
+            page.get_by_role("button", name="来源详情").click()
+            page.get_by_text("文档：第一卷", exact=False).wait_for()
+            page.get_by_text("觉醒", exact=True).wait_for()
+            assert not errors, errors
+
+    def test_staging_editor_required_reason_and_conflict(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时审核资产 2", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="local-1").get_by_role("button", name="查看").click()
+            page.get_by_text("候选字段（可编辑）", exact=False).wait_for()
+            # terminal disposition without reason -> client-side error
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("终态审核（接受/重复/拒绝/不支持）必须填写原因。", exact=False).wait_for()
+            page.get_by_label("审核原因", exact=True).fill("来源已核验")
+            # first submit triggers a simulated 409 conflict and auto-reloads latest revision
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("修订冲突", exact=False).wait_for()
+            page.get_by_text("修订 3", exact=False).wait_for()
+            # second submit succeeds
+            page.get_by_label("审核原因", exact=True).fill("来源已核验")
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            page.get_by_text("修订 4", exact=False).wait_for()
+            page.get_by_text("当前状态 已接受", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_formal_mode_hides_review_controls(self):
+        state = build_state(mode="formal")
+        with self._open(state) as (page, errors):
+            page.get_by_text("正式环境", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="local-1").get_by_role("button", name="查看").click()
+            page.get_by_text("候选字段（只读）", exact=False).wait_for()
+            page.get_by_text("当前为正式环境，审核写入已禁用", exact=False).wait_for()
+            assert page.get_by_role("button", name="接受").count() == 0
+            assert page.get_by_role("button", name="拒绝").count() == 0
+            assert not errors, errors
+
+    def test_empty_and_unready_states(self):
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROMIUM)
+            # empty entity list
+            page = new_page(browser); errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api/v2/**", make_handler(build_state(empty_entities=True)))
+            go_catalog(page)
+            page.get_by_text("没有匹配的实体。", exact=False).wait_for()
+            assert not errors, errors
+            page.close()
+            # schema 503
+            page = new_page(browser); errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api/v2/**", make_handler(build_state(), force_schema_status=503))
+            go_catalog(page)
+            page.get_by_text("Schema 9 未就绪", exact=False).wait_for()
+            assert not errors, errors
+            browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
