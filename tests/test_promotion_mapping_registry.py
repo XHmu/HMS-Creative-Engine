@@ -23,9 +23,10 @@ class RegistryContractTests(unittest.TestCase):
         cls.reg = pm.load()
 
     def test_registry_version_supported(self):
-        self.assertEqual(self.reg["registry_version"], "1.0.0")
+        self.assertEqual(self.reg["registry_version"], "1.1.0")
         self.assertEqual(self.reg["schema_version"], 9)
         self.assertTrue(self.reg["sources"])
+        self.assertEqual(self.reg["registry_id"], "hms-staging-to-formal-mapping")
 
     def test_enabled_kinds(self):
         self.assertEqual(set(self.reg["kinds"]), {"character", "profession", "skill", "equipment"})
@@ -110,6 +111,49 @@ class RegistryContractTests(unittest.TestCase):
         raw = Path(pm._REGISTRY_PATH).read_text(encoding="utf-8")
         data = json.loads(raw)
         self.assertEqual(data["registry_version"], self.reg["registry_version"])
+
+    def test_every_field_has_q6_declarations(self):
+        from backend.app.services import promotion_normalization as pn
+        for kind in self.reg["kinds"]:
+            m = pm.get_kind_mapping(kind)
+            for field, spec in m["field_mapping"].items():
+                for key in ("normalization_version", "input_type", "target_type", "failure_behavior"):
+                    self.assertIn(key, spec, f"{kind}.{field} missing {key}")
+                self.assertIn(spec["normalization"], pn.SUPPORTED_NORMALIZATIONS, f"{kind}.{field}")
+                self.assertEqual(spec["failure_behavior"], "block", f"{kind}.{field}")
+                exp_in, exp_tgt = pn.NORMALIZATION_TYPES[spec["normalization"]]
+                self.assertEqual(spec["input_type"], exp_in, f"{kind}.{field} input_type")
+                self.assertEqual(spec["target_type"], exp_tgt, f"{kind}.{field} target_type")
+
+    def test_validate_rejects_missing_normalization_declaration(self):
+        bad = copy.deepcopy(self.reg)
+        bad["shared_entity_fields"]["name"].pop("normalization_version")
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_unsupported_normalization(self):
+        bad = copy.deepcopy(self.reg)
+        bad["shared_entity_fields"]["name"]["normalization"] = "weird_norm"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_unsupported_failure_behavior(self):
+        bad = copy.deepcopy(self.reg)
+        bad["shared_entity_fields"]["name"]["failure_behavior"] = "ignore"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_input_target_type_mismatch(self):
+        bad = copy.deepcopy(self.reg)
+        bad["shared_entity_fields"]["name"]["input_type"] = "int"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_missing_registry_id(self):
+        bad = copy.deepcopy(self.reg)
+        bad.pop("registry_id")
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
 
 
 if __name__ == "__main__":

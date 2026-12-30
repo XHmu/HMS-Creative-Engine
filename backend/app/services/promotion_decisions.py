@@ -98,13 +98,40 @@ def review_decision(codes: Iterable[str], *, already_applied: bool = False) -> s
     return best
 
 
-def canonical_content_hash(candidate: Any) -> str:
-    """Stable SHA256 over the canonical serialization of a candidate object."""
-    if isinstance(candidate, (dict, list)):
-        canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    else:
-        canonical = json.dumps(candidate, ensure_ascii=False)
+def canonical_content_hash(*, registry_id: str, registry_version: str,
+                           normalized_candidate: dict, original_payload: Any) -> str:
+    """Stable SHA256 over the canonical content envelope (Q-7).
+
+    Scope is fixed: mapping registry {id, version} + registry-normalized
+    candidate field set + immutable original_payload. Audit/runtime metadata
+    (edited_by/edited_at/operator/reason/port/...) and source_revision are
+    excluded — source_revision participates only in the idempotency key.
+    """
+    envelope = {
+        "mapping_registry": {"id": registry_id, "version": registry_version},
+        "normalized_candidate": normalized_candidate,
+        "original_payload": original_payload,
+    }
+    canonical = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def compute_candidate_content_hash(kind: str | None, candidate: Any,
+                                   original_payload: Any) -> tuple[str, list[dict[str, Any]]]:
+    """Load the registry, normalize the declared candidate fields, and hash.
+
+    Returns ``(content_hash, normalization_errors)``. Errors are reported to
+    the caller (which surfaces them as ``normalization_failed`` blockers); the
+    hash is still computed over the fields that normalized successfully so a
+    content identity is always available for reporting.
+    """
+    from backend.app.services import promotion_mapping as pm
+    from backend.app.services import promotion_normalization as pn
+    reg = pm.load()
+    normalized, errors = pn.normalize_candidate(kind, candidate)
+    h = canonical_content_hash(registry_id=reg["registry_id"], registry_version=reg["registry_version"],
+                               normalized_candidate=normalized, original_payload=original_payload)
+    return h, errors
 
 
 def idempotency_key(environment: str, asset_id: str, source_revision: int, content_hash: str) -> str:
@@ -118,13 +145,22 @@ def build_audit_preview(*, audit_id: str, decided_at: str, operator: str | None,
                         target_entity_id: str | None, registry_version: str,
                         blockers: list[dict[str, Any]], decision_codes: list[str],
                         formal_schema_version: int, formal_db_identity: str | None,
-                        conflict: dict[str, Any] | None = None) -> dict[str, Any]:
+                        conflict: dict[str, Any] | None = None,
+                        principal_id: str | None = None, role: str | None = None,
+                        auth_source: str | None = None, authenticated_at: str | None = None,
+                        approval_reference: str | None = None,
+                        mapping_registry_id: str = "") -> dict[str, Any]:
     """Build an audit record preview (JSON only, never persisted to a DB)."""
     return {
         "audit_id": audit_id,
         "decided_at": decided_at,
         "operator": operator or "",
         "operator_role": operator_role,
+        "principal_id": principal_id,
+        "role": role,
+        "auth_source": auth_source,
+        "authenticated_at": authenticated_at,
+        "approval_reference": approval_reference,
         "environment": environment,
         "asset_id": asset_id,
         "source_revision": source_revision,
@@ -134,6 +170,7 @@ def build_audit_preview(*, audit_id: str, decided_at: str, operator: str | None,
         "reason": reason,
         "source_evidence_confirmed": 1 if source_evidence_confirmed else 0,
         "target_entity_id": target_entity_id,
+        "mapping_registry_id": mapping_registry_id,
         "mapping_registry_version": registry_version,
         "blockers_json": blockers,
         "decision_codes_json": decision_codes,

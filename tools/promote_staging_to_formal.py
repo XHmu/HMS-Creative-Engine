@@ -124,7 +124,9 @@ def _formal_target_status(c_formal) -> dict:
 def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen_keys: set[str],
                         environment: str, operator: str | None, reason: str | None,
                         source_evidence_confirmed: bool, reg_version: str | None,
-                        formal_status: dict | None) -> dict:
+                        reg_id: str, formal_status: dict | None,
+                        principal_id: str | None, role: str | None, auth_source: str | None,
+                        authenticated_at: str | None, approval_reference: str | None) -> dict:
     row = _one(c_staging,
         "SELECT a.asset_id,a.unit,a.kind,a.local_id,a.source_refs_json,a.reference_candidates_json,"
         "a.original_payload_json,r.revision,r.candidate_json,r.disposition,r.reason "
@@ -142,7 +144,7 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
     srefs = _load_json(row["source_refs_json"]) or []
     rcands = _load_json(row["reference_candidates_json"]) or []
     kind = row.get("kind")
-    content_hash = promotion_decisions.canonical_content_hash(cand)
+    content_hash, norm_errors = promotion_decisions.compute_candidate_content_hash(kind, cand, orig)
     idem_key = promotion_decisions.idempotency_key(environment, asset_id, rev, content_hash)
 
     blockers: list[dict] = []
@@ -171,6 +173,9 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
         blockers.append({"category": "mapping", "code": "unmapped_field",
                          "message": "未映射字段：" + ", ".join(sorted(unmapped_keys)[:5]),
                          "severity": "blocking", "fields": sorted(unmapped_keys)})
+    for ne in norm_errors:
+        blockers.append({"category": "mapping", "code": "normalization_failed",
+                         "message": ne["message"], "severity": "blocking", "field": ne["field"]})
     # source evidence (P-A-5)
     ref_ids = _extract_ref_ids(srefs) + _extract_ref_ids(rcands)
     distinct = sorted(set(ref_ids))
@@ -263,7 +268,9 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
         source_evidence_confirmed=source_evidence_confirmed, target_entity_id=target_id,
         registry_version=reg_version or "", blockers=blockers, decision_codes=decision_codes,
         formal_schema_version=formal_schema_version, formal_db_identity=None,
-        conflict={"asset_id": asset_id, "expected": expected.get(asset_id), "current": rev} if asset_id in expected and expected[asset_id] != rev else None)
+        conflict={"asset_id": asset_id, "expected": expected.get(asset_id), "current": rev} if asset_id in expected and expected[asset_id] != rev else None,
+        mapping_registry_id=reg_id, principal_id=principal_id, role=role, auth_source=auth_source,
+        authenticated_at=authenticated_at, approval_reference=approval_reference)
 
     return {
         "asset_id": asset_id, "unit": row.get("unit"), "kind": kind, "local_id": row.get("local_id"),
@@ -279,7 +286,8 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
                             "relatable": bool(kind_mapping and resolvable and (mapped_keys & set(cand)))},
         "diff": diff,
         "formal_write_projection": write_projection,
-        "blockers": blockers, "decision_codes": decision_codes, "review_decision": review_decision,
+        "blockers": blockers, "normalization_errors": norm_errors,
+        "decision_codes": decision_codes, "review_decision": review_decision,
         "audit_preview": audit,
     }
 
@@ -287,11 +295,15 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
 def build_report(*, staging_db: Path, formal_db: Path | None, selection_spec: str | None,
                  manifest_path: str | None, operator: str | None, reason: str | None,
                  expected_revisions: dict | None, require_schema9: bool,
-                 environment: str = "temp") -> tuple[dict | None, int]:
+                 environment: str = "temp", principal_id: str | None = None,
+                 role: str | None = None, auth_source: str | None = None,
+                 authenticated_at: str | None = None, approval_reference: str | None = None
+                 ) -> tuple[dict | None, int]:
     """Build the dry-run report. Returns (report, exit_code). Read-only throughout."""
     try:
         reg = promotion_mapping.load()
         reg_version: str | None = reg["registry_version"]
+        reg_id: str = reg.get("registry_id", "")
         reg_kinds = len(reg["kinds"])
     except promotion_mapping.RegistryError:
         return None, EXIT_REGISTRY_INVALID
@@ -327,7 +339,10 @@ def build_report(*, staging_db: Path, formal_db: Path | None, selection_spec: st
             seen_keys: set[str] = set()
             candidates = [_evaluate_candidate(c_staging, c_formal, aid, expected, seen_keys,
                                               environment, operator, reason, False,
-                                              reg_version, formal_status) for aid in asset_ids]
+                                              reg_version, reg_id, formal_status,
+                                              principal_id, role, auth_source,
+                                              authenticated_at, approval_reference)
+                          for aid in asset_ids]
         finally:
             if c_formal is not None:
                 c_formal.close()
@@ -343,7 +358,11 @@ def build_report(*, staging_db: Path, formal_db: Path | None, selection_spec: st
     report = {
         "report_type": "promotion_dry_run", "dry_run": True, "read_only": True, "generated_at": _now(),
         "selection": selection_info,
-        "mapping_registry": {"version": reg_version, "schema_version": 9, "kinds_enabled": reg_kinds},
+        "mapping_registry": {"id": reg_id, "version": reg_version, "schema_version": 9, "kinds_enabled": reg_kinds},
+        "auth": {"principal_id": principal_id, "role": role, "auth_source": auth_source,
+                 "authenticated_at": authenticated_at, "approval_reference": approval_reference,
+                 "validation_errors": [],
+                 "note": "认证字段仅作展示/格式校验，不作批准凭据；正式执行须绑定外部认证主体（本阶段不实现）。"},
         "environment": {"staging_db": str(staging_db), "formal_db": str(formal_db) if formal_db else None,
                         "formal_connected": formal_db is not None},
         "schema": {"staging_version": storage.SCHEMA9_VERSION, "staging_tables_present": True,
@@ -368,6 +387,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, default=None)
     parser.add_argument("--operator", type=str, default=None)
     parser.add_argument("--reason", type=str, default=None)
+    parser.add_argument("--principal-id", type=str, default=None, help="外部认证主体标识（仅展示/校验，不作凭据）")
+    parser.add_argument("--role", type=str, default=None, help="主体角色（仅展示）")
+    parser.add_argument("--auth-source", type=str, default=None, help="认证来源（仅展示）")
+    parser.add_argument("--authenticated-at", type=str, default=None, help="认证时间 ISO 8601（仅格式校验）")
+    parser.add_argument("--approval-reference", type=str, default=None, help="审批引用（仅展示）")
     parser.add_argument("--expected-revisions", type=str, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--require-schema9", action="store_true", default=True)
@@ -378,6 +402,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run:
         sys.stderr.write("拒绝执行：未提供 --dry-run。本阶段未实现正式写入路径（未获批准）；请加 --dry-run 生成只读报告。\n")
         return EXIT_WRITE_REJECTED
+    if args.authenticated_at:
+        try:
+            datetime.fromisoformat(args.authenticated_at.replace("Z", "+00:00"))
+        except ValueError:
+            sys.stderr.write("--authenticated-at 必须是 ISO 8601 时间\n")
+            return EXIT_USAGE
     if not args.selection and not args.manifest:
         sys.stderr.write("需提供 --selection 或 --manifest\n"); return EXIT_USAGE
     if args.selection and args.manifest:
@@ -393,7 +423,9 @@ def main(argv: list[str] | None = None) -> int:
     report, code = build_report(staging_db=args.staging_db, formal_db=args.formal_db,
                                 selection_spec=args.selection, manifest_path=str(args.manifest) if args.manifest else None,
                                 operator=args.operator, reason=args.reason, expected_revisions=expected,
-                                require_schema9=args.require_schema9)
+                                require_schema9=args.require_schema9,
+                                principal_id=args.principal_id, role=args.role, auth_source=args.auth_source,
+                                authenticated_at=args.authenticated_at, approval_reference=args.approval_reference)
     if code != EXIT_OK or report is None:
         sys.stderr.write(f"dry-run 失败（退出码 {code}）\n")
         return code

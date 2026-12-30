@@ -75,6 +75,16 @@ class PromoteDryRunTests(unittest.TestCase):
             for aid, label in (("char-noev", "丁"), ("char-badsrc", "戊")):
                 db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
                            (aid, 1, "primary", 0, label, cls.entity_id, "confirmed", "match"))
+            # skill with invalid normalization (max_level < 0) -> normalization_failed blocked
+            _insert_asset(db, pkg, "skill-badnorm", "batch-c", "skill", "lsb", {"name": "己"}, [{"source_id": cls.source_id}], [])
+            _insert_rev(db, "skill-badnorm", 1, {"name": "己", "max_level": -1}, "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("skill-badnorm", 1, "primary", 0, "己", cls.entity_id, "confirmed", "match"))
+            # same candidate as char-ready but different original_payload -> different content hash
+            _insert_asset(db, pkg, "char-otherorig", "batch-c", "character", "loo", {"name": "甲X"}, [{"source_id": cls.source_id}], [])
+            _insert_rev(db, "char-otherorig", 1, {"name": "甲", "gender": "女"}, "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("char-otherorig", 1, "primary", 0, "甲", cls.entity_id, "confirmed", "match"))
             db.commit()
 
     @classmethod
@@ -230,6 +240,56 @@ class PromoteDryRunTests(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db:
                 tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertNotIn("promotion_audits", tables)
+
+    def test_normalization_failed_blocks(self):
+        report, code = psf.build_report(staging_db=self.staging_db, formal_db=self.formal_db,
+                                        selection_spec="asset_id=skill-badnorm", manifest_path=None,
+                                        operator=None, reason=None, expected_revisions=None, require_schema9=True)
+        self.assertEqual(code, psf.EXIT_OK)
+        c = self._find(report, "skill-badnorm")
+        self.assertEqual(c["review_decision"], "blocked")
+        self.assertIn("normalization_failed", [b["code"] for b in c["blockers"]])
+        self.assertTrue(any(e["code"] == "normalization_failed" for e in c["normalization_errors"]))
+
+    def test_auth_params_flow_into_report(self):
+        report, _ = psf.build_report(staging_db=self.staging_db, formal_db=self.formal_db,
+                                     selection_spec="asset_id=char-ready", manifest_path=None,
+                                     operator="dsh", reason="r", expected_revisions=None, require_schema9=True,
+                                     principal_id="u123", role="promotion_approver", auth_source="feishu",
+                                     authenticated_at="2026-12-31T00:00:00+00:00", approval_reference="APP-1")
+        c = self._find(report, "char-ready")
+        ap = c["audit_preview"]
+        self.assertEqual(ap["principal_id"], "u123")
+        self.assertEqual(ap["role"], "promotion_approver")
+        self.assertEqual(ap["auth_source"], "feishu")
+        self.assertEqual(ap["approval_reference"], "APP-1")
+        self.assertEqual(report["auth"]["principal_id"], "u123")
+        self.assertIn("不作批准凭据", report["auth"]["note"])
+        # auth fields do not change the decision (not credentials)
+        self.assertEqual(c["review_decision"], "ready")
+
+    def test_authenticated_at_invalid_rejected_before_db(self):
+        size_before = self.staging_db.stat().st_size
+        sha_before = hashlib.sha256(self.staging_db.read_bytes()).hexdigest()
+        code = psf.main(["--staging-db", str(self.staging_db), "--selection", "asset_id=char-ready",
+                         "--dry-run", "--authenticated-at", "not-a-date"])
+        self.assertEqual(code, psf.EXIT_USAGE)
+        self.assertEqual(self.staging_db.stat().st_size, size_before)
+        self.assertEqual(hashlib.sha256(self.staging_db.read_bytes()).hexdigest(), sha_before)
+
+    def test_content_hash_binds_original_payload_and_excludes_metadata(self):
+        r1, _ = psf.build_report(staging_db=self.staging_db, formal_db=self.formal_db,
+                                 selection_spec="asset_ids=char-ready,char-otherorig", manifest_path=None,
+                                 operator="opA", reason=None, expected_revisions=None, require_schema9=True)
+        h_ready = self._find(r1, "char-ready")["content_hash"]
+        h_other = self._find(r1, "char-otherorig")["content_hash"]
+        # same candidate fields, different original_payload -> different hash
+        self.assertNotEqual(h_ready, h_other)
+        # operator/reason are metadata -> not in hash; rerun with different operator gives same hash
+        r2, _ = psf.build_report(staging_db=self.staging_db, formal_db=self.formal_db,
+                                 selection_spec="asset_id=char-ready", manifest_path=None,
+                                 operator="opB", reason="different reason", expected_revisions=None, require_schema9=True)
+        self.assertEqual(self._find(r2, "char-ready")["content_hash"], h_ready)
 
 
 if __name__ == "__main__":

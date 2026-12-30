@@ -76,6 +76,10 @@ def _validate(data: dict[str, Any]) -> None:
     # services, and tests patch main after import).
     from backend.app import main as _main
 
+    registry_id = data.get("registry_id")
+    if not isinstance(registry_id, str) or not registry_id.strip():
+        raise RegistryError("registry_id missing")
+
     version = data.get("registry_version")
     if not isinstance(version, str) or not version:
         raise RegistryError("registry_version missing")
@@ -104,9 +108,23 @@ def _validate(data: dict[str, Any]) -> None:
     fields_by_type = _main.FIELDS
 
     def _check_field(field: str, spec: dict[str, Any], table: str, table_label: str) -> None:
-        for key in ("target_table", "target_column", "type", "nullable", "normalization", "source"):
+        from backend.app.services import promotion_normalization as pn
+        for key in ("target_table", "target_column", "type", "nullable", "normalization",
+                    "normalization_version", "input_type", "target_type", "failure_behavior", "source"):
             if key not in spec:
                 raise RegistryError(f"field {field!r} missing {key!r}")
+        token = spec["normalization"]
+        if token not in pn.SUPPORTED_NORMALIZATIONS:
+            raise RegistryError(f"field {field!r} unsupported normalization {token!r}")
+        expected_input, expected_target = pn.NORMALIZATION_TYPES[token]
+        if spec["input_type"] != expected_input or spec["target_type"] != expected_target:
+            raise RegistryError(
+                f"field {field!r} input_type/target_type ({spec['input_type']}/{spec['target_type']}) "
+                f"mismatch normalization {token!r} (expected {expected_input}/{expected_target})")
+        if not isinstance(spec["normalization_version"], str) or not spec["normalization_version"]:
+            raise RegistryError(f"field {field!r} invalid normalization_version")
+        if spec["failure_behavior"] not in pn.SUPPORTED_FAILURE_BEHAVIORS:
+            raise RegistryError(f"field {field!r} unsupported failure_behavior {spec['failure_behavior']!r}")
         if spec["source"] not in sources:
             raise RegistryError(f"field {field!r} cites unknown source {spec['source']!r}")
         if spec["target_table"] not in schema_cols:
@@ -166,6 +184,10 @@ def registry_version() -> str:
     return load()["registry_version"]
 
 
+def registry_id() -> str:
+    return load()["registry_id"]
+
+
 def is_supported_kind(kind: str | None) -> bool:
     return bool(kind) and kind in load()["kinds"]
 
@@ -191,6 +213,7 @@ def get_kind_mapping(kind: str | None) -> dict[str, Any] | None:
         "dedicated_table": entry["dedicated_table"],
         "universal_tables": list(universal),
         "field_mapping": field_mapping,
+        "registry_id": data["registry_id"],
         "registry_version": data["registry_version"],
     }
 

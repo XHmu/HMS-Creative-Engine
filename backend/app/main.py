@@ -1575,9 +1575,9 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
             qmarks=",".join("?"*len(distinct_ids))
             existing_sources={row["id"] for row in rows(c, f"SELECT id FROM source_references WHERE id IN ({qmarks})", distinct_ids)}
         try:
-            reg=promotion_mapping.load(); reg_version=reg["registry_version"]; reg_kinds=len(reg["kinds"]); reg_error=None
+            reg=promotion_mapping.load(); reg_version=reg["registry_version"]; reg_id=reg.get("registry_id",""); reg_kinds=len(reg["kinds"]); reg_error=None
         except promotion_mapping.RegistryError as exc:
-            reg_version=None; reg_kinds=0; reg_error=str(exc)
+            reg_version=None; reg_id=""; reg_kinds=0; reg_error=str(exc)
         items=[]
         for d in decoded:
             r=d["row"]; aid=r["asset_id"]; disp=r["disposition"] or "unreviewed"; reason=r["reason"]; kind=r.get("kind")
@@ -1705,7 +1705,7 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
         return {"available":True,"read_only":True,"generated_at":now(),
                 "selection":{"mode":selection_mode,"value":sel_value,"requested_count":len(requested_ids) if selection_mode=="asset_ids" else 1},
                 "environment":env,"schema":schema_info,
-                "mapping_registry":{"version":reg_version,"schema_version":9,"kinds_enabled":reg_kinds,
+                "mapping_registry":{"id":reg_id,"version":reg_version,"schema_version":9,"kinds_enabled":reg_kinds,
                                     "loaded":reg_error is None,"error":reg_error},
                 "summary":{"total":total,"eligible":sum(1 for it in items if it["eligible"]),
                            "ready":ready,"blocked":sum(1 for it in items if it["blockers"]),
