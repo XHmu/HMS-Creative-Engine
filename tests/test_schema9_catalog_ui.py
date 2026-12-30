@@ -639,6 +639,56 @@ class Schema9CatalogUiTests(unittest.TestCase):
             assert page.get_by_role("button", name="拒绝", exact=True).count() == 0
             assert not errors, errors
 
+    @contextmanager
+    def _open_settings(self, schema, s9):
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROMIUM)
+            page = new_page(browser)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api/v2/schema", lambda route: route.fulfill(
+                status=200, content_type="application/json; charset=utf-8",
+                body=json.dumps(schema, ensure_ascii=False).encode("utf-8")))
+            page.route("**/api/schema9/status", lambda route: route.fulfill(
+                status=200, content_type="application/json; charset=utf-8",
+                body=json.dumps(s9, ensure_ascii=False).encode("utf-8")))
+            page.goto(BASE)
+            page.get_by_role("button", name="系统设置").click()
+            yield page, errors
+            browser.close()
+
+    def test_settings_env_status_formal_v8_awaits_approval(self):
+        schema = {"architecture": "HMS-SCHEMA-002", "schema_version": 8, "mode": "formal",
+                  "catalog_tables": 16, "staging_enabled": False, "db_identity": "deadbeefcafebabe"}
+        s9 = {"schema_version": 8,
+              "formal_target": {"table_count": 54, "ready": False, "missing_tables": ["continuities", "observations"]},
+              "temporary_target": {"table_count": 62, "ready": True, "missing_tables": []},
+              "actual_table_count": 28, "staging_tables_present": []}
+        with self._open_settings(schema, s9) as (page, errors):
+            page.get_by_text("正式环境（只读，审核写入已禁用）", exact=False).wait_for()
+            page.get_by_text("数据库标识 deadbeefcafebabe", exact=False).wait_for()
+            page.get_by_text("缺失：continuities、observations", exact=False).wait_for()
+            page.get_by_text("Schema 9 升级需等待批准", exact=False).wait_for()
+            page.get_by_text("正式环境不会自动迁移", exact=False).wait_for()
+            assert page.get_by_role("button", name="切换环境").count() == 0
+            assert page.get_by_role("button", name="启动目标环境").count() == 0
+            assert page.get_by_role("button", name="迁移").count() == 0
+            assert not errors, errors
+
+    def test_settings_env_status_temp_mode_is_writable(self):
+        schema = {"architecture": "HMS-SCHEMA-002", "schema_version": 9, "mode": "temp",
+                  "catalog_tables": 16, "staging_enabled": True, "db_identity": "tempfeedcafe"}
+        s9 = {"schema_version": 9,
+              "formal_target": {"table_count": 54, "ready": True, "missing_tables": []},
+              "temporary_target": {"table_count": 62, "ready": True, "missing_tables": []},
+              "actual_table_count": 62, "staging_tables_present": ["staging_assets"]}
+        with self._open_settings(schema, s9) as (page, errors):
+            page.get_by_text("临时环境（可写）", exact=False).wait_for()
+            page.get_by_text("正式目录就绪：是", exact=False).wait_for()
+            page.get_by_text("临时目录就绪：是", exact=False).wait_for()
+            assert page.get_by_text("Schema 9 升级需等待批准", exact=False).count() == 0
+            assert not errors, errors
+
     def test_empty_and_unready_states(self):
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=CHROMIUM)

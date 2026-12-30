@@ -35,6 +35,8 @@ function Options({values}:{values:Row}){return <>{Object.entries(values).map(([k
 export default function App(){
  const [tab,setTab]=useState('dashboard'),[items,setItems]=useState<Entry[]>([]),[sources,setSources]=useState<Row[]>([]),[backups,setBackups]=useState<Row[]>([]),[q,setQ]=useState(''),[archived,setArchived]=useState(false),[entry,setEntry]=useState<Entry|null>(null),[versions,setVersions]=useState<Row[]>([]),[preview,setPreview]=useState<Row|null>(null),[rollbackPlan,setRollbackPlan]=useState<Row|null>(null),[incoming,setIncoming]=useState<Row[]>([]),[message,setMessage]=useState(''),[error,setError]=useState(false),[busy,setBusy]=useState(false),[connected,setConnected]=useState(false),[sourceForm,setSourceForm]=useState<Row|null>(null);
  const [storageInfo,setStorageInfo]=useState<Row|null>(null);
+ const [envInfo,setEnvInfo]=useState<Row|null>(null);
+ const [s9status,setS9status]=useState<Row|null>(null);
  const kind=types.find(t=>t.key===tab);
  const visible=items.filter(x=>(archived||x.status==='active')&&(!kind||x.entity_type===kind.key)&&(!q||[x.name,x.description,x.id].join(' ').includes(q)));
  function tell(s:string,e=false){setMessage(s);setError(e)}
@@ -42,6 +44,7 @@ export default function App(){
  async function run(fn:()=>Promise<void>){setBusy(true);try{await fn()}catch(e){tell(String(e),true)}finally{setBusy(false)}}
  useEffect(()=>{run(load)},[]);
  useEffect(()=>{if(!q)return;setSearchResults([]);let active=true;api('/entities?include_archived=true&q='+encodeURIComponent(q)).then(v=>{if(active)setSearchResults(v)}).catch(e=>tell(String(e),true));return()=>{active=false}},[q,items]);
+ useEffect(()=>{if(tab!=='settings')return;let active=true;Promise.all([api('/v2/schema'),api('/schema9/status')]).then(([v,s])=>{if(active){setEnvInfo(v);setS9status(s)}}).catch(()=>{});return()=>{active=false}},[tab]);
  const [searchResults,setSearchResults]=useState<Entry[]>([]);
  const filtered=q?searchResults.filter(x=>(archived||x.status==='active')&&(!kind||x.entity_type===kind.key)):visible;
  function nav(t:string){setTab(t);setQ('');setEntry(null);setPreview(null);setRollbackPlan(null);setSourceForm(null)}
@@ -75,7 +78,12 @@ export default function App(){
     sources={sources.map(source=>({id:source.id,title:source.title}))} onSaved={load}/>
  :tab==='canon'?<CanonImport api={api} onImport={load}/>
  :tab==='backups'?<><section className="box"><h2>数据交换</h2><p>导出全库，包括来源、关系及历史版本。导入采用整库替换，操作前自动备份。</p><div className="inlineform"><button disabled={busy} onClick={()=>run(exportAll)}><Download size={16}/>导出 JSON</button><label className="upload"><Upload size={16}/>选择 JSON 导入<input aria-label="导入 JSON" type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)run(async()=>{if(!confirm('导入会替换整个数据库，确认继续？'))return;const d=JSON.parse(await f.text());const r=await api('/import?confirm=true','POST',d);await load();tell('导入成功；安全备份 '+r.safety_backup)})}}/></label><button className="light" disabled={busy} onClick={()=>run(async()=>{await api('/integrity');tell('数据库完整性检查通过')})}><CheckCircle size={16}/>完整性检查</button></div></section><section className="box"><div className="heading"><div><h2>数据库备份</h2><p>启动时检查每日自动备份，运行期间每小时检查一次。</p></div><button disabled={busy} onClick={()=>run(async()=>{const r=await api('/backups','POST');await load();tell('备份已创建：'+r.name)})}>立即备份</button></div><table><thead><tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead><tbody>{backups.map(b=><tr key={b.name}><td>{b.name}</td><td>{Math.round(b.size/1024)} KB</td><td>{localTime(b.modified)}</td><td><button className="light" disabled={busy} onClick={()=>run(async()=>{if(!confirm('确认恢复此备份？当前数据库将先备份。'))return;const r=await api('/backups/restore/'+b.name,'POST');await load();tell('恢复成功；安全备份 '+r.safety_backup)})}>恢复</button></td></tr>)}</tbody></table></section></>
- :tab==='settings'?<section className="box"><h2>系统信息</h2><p>Character Engine 0.7.0-dev · 本地 SQLite · 简体中文</p><p>数据模式：{storageInfo?.data_mode==='shared'?'公共数据目录':storageInfo?.data_mode==='custom'?'自定义 / 测试目录':'读取中'}</p><p style={{overflowWrap:'anywhere'}}>当前数据目录：{storageInfo?.data_dir||'读取中'}</p><p>数据库：hms.db；备份：backups/（均位于当前数据目录）。人物属性计算仅供预览，不覆盖快照。</p></section>
+ :tab==='settings'?<section className="box"><h2>系统信息</h2><p>Character Engine 0.7.0-dev · 本地 SQLite · 简体中文</p><p>数据模式：{storageInfo?.data_mode==='shared'?'公共数据目录':storageInfo?.data_mode==='custom'?'自定义 / 测试目录':'读取中'}</p><p style={{overflowWrap:'anywhere'}}>当前数据目录：{storageInfo?.data_dir||'读取中'}</p><p>数据库：hms.db；备份：backups/（均位于当前数据目录）。人物属性计算仅供预览，不覆盖快照。</p><div className="inset"><b>环境状态（只读）</b>{envInfo?<>
+ <p>当前环境：{envInfo.mode==='formal'?'正式环境（只读，审核写入已禁用）':envInfo.mode==='temp'?'临时环境（可写）':'—'} · Schema {envInfo.schema_version??'—'}{envInfo.db_identity?` · 数据库标识 ${envInfo.db_identity}`:''}</p>
+ {s9status&&<p>正式目录就绪：{s9status.formal_target?.ready?'是':'否'}{s9status.formal_target?.missing_tables?.length?`（缺失：${s9status.formal_target.missing_tables.join('、')}）`:''} · 临时目录就绪：{s9status.temporary_target?.ready?'是':'否'}{s9status.temporary_target?.missing_tables?.length?`（缺失：${s9status.temporary_target.missing_tables.join('、')}）`:''}</p>}
+ {envInfo.mode==='formal'&&(envInfo.schema_version??0)<9&&<p role="status">正式库为旧版本（v{envInfo.schema_version}），Schema 9 升级需等待批准，当前不会自动迁移。</p>}
+ {envInfo.mode==='formal'&&<p>正式环境不会自动迁移、不执行正式入库；如需写入请在临时环境操作。</p>}
+</>:<p>环境状态加载中…</p>}</div></section>
  :<><div className="toolbar"><div><Search size={16}/><input placeholder="搜索名称、别名或简介" value={q} onChange={e=>setQ(e.target.value)}/></div><label className="check"><input type="checkbox" checked={archived} onChange={e=>setArchived(e.target.checked)}/>显示归档</label><button onClick={()=>{setEntry(empty(kind?.key||'character'));setVersions([])}}><Plus size={16}/>新增资料</button></div><section className="box"><Table items={filtered} open={id=>run(()=>open(id))}/></section></>}
  </main></div>
 }
