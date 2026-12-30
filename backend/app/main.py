@@ -1416,7 +1416,10 @@ def get_staging_asset_v2(asset_id):
 def patch_staging_asset_v2(asset_id,payload):
     if runtime_environment() != "temp": fail("姝ｅ紡鐜绂佹淇敼鏆傚瓨璧勪骇",403)
     with transaction() as c:
-        require_schema9(c); current=c.execute("SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=?",(asset_id,)).fetchone()[0] or 0
+        require_schema9(c)
+        if not c.execute("SELECT 1 FROM staging_assets WHERE asset_id=?", (asset_id,)).fetchone():
+            fail("Schema 9 resource missing",404)
+        current=c.execute("SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=?",(asset_id,)).fetchone()[0] or 0
         if current != payload.expected_revision: fail("鏆傚瓨璧勪骇鐗堟湰鍐茬獊",409)
         revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False),payload.disposition,payload.reason,"api",now()))
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
