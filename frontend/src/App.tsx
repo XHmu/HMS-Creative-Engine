@@ -38,6 +38,7 @@ export default function App(){
  const [envInfo,setEnvInfo]=useState<Row|null>(null);
  const [s9status,setS9status]=useState<Row|null>(null);
  const kind=types.find(t=>t.key===tab);
+ const pageOrigin=typeof window!=='undefined'?window.location.origin:'—';
  const visible=items.filter(x=>(archived||x.status==='active')&&(!kind||x.entity_type===kind.key)&&(!q||[x.name,x.description,x.id].join(' ').includes(q)));
  function tell(s:string,e=false){setMessage(s);setError(e)}
  async function load(){const [a,b,c,h]=await Promise.all([api('/entities?include_archived=true'),api('/sources'),api('/backups'),api('/health')]);setItems(a);setSources(b);setBackups(c);setStorageInfo(h);setConnected(true)}
@@ -80,9 +81,15 @@ export default function App(){
  :tab==='backups'?<><section className="box"><h2>数据交换</h2><p>导出全库，包括来源、关系及历史版本。导入采用整库替换，操作前自动备份。</p><div className="inlineform"><button disabled={busy} onClick={()=>run(exportAll)}><Download size={16}/>导出 JSON</button><label className="upload"><Upload size={16}/>选择 JSON 导入<input aria-label="导入 JSON" type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)run(async()=>{if(!confirm('导入会替换整个数据库，确认继续？'))return;const d=JSON.parse(await f.text());const r=await api('/import?confirm=true','POST',d);await load();tell('导入成功；安全备份 '+r.safety_backup)})}}/></label><button className="light" disabled={busy} onClick={()=>run(async()=>{await api('/integrity');tell('数据库完整性检查通过')})}><CheckCircle size={16}/>完整性检查</button></div></section><section className="box"><div className="heading"><div><h2>数据库备份</h2><p>启动时检查每日自动备份，运行期间每小时检查一次。</p></div><button disabled={busy} onClick={()=>run(async()=>{const r=await api('/backups','POST');await load();tell('备份已创建：'+r.name)})}>立即备份</button></div><table><thead><tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead><tbody>{backups.map(b=><tr key={b.name}><td>{b.name}</td><td>{Math.round(b.size/1024)} KB</td><td>{localTime(b.modified)}</td><td><button className="light" disabled={busy} onClick={()=>run(async()=>{if(!confirm('确认恢复此备份？当前数据库将先备份。'))return;const r=await api('/backups/restore/'+b.name,'POST');await load();tell('恢复成功；安全备份 '+r.safety_backup)})}>恢复</button></td></tr>)}</tbody></table></section></>
  :tab==='settings'?<section className="box"><h2>系统信息</h2><p>Character Engine 0.7.0-dev · 本地 SQLite · 简体中文</p><p>数据模式：{storageInfo?.data_mode==='shared'?'公共数据目录':storageInfo?.data_mode==='custom'?'自定义 / 测试目录':'读取中'}</p><p style={{overflowWrap:'anywhere'}}>当前数据目录：{storageInfo?.data_dir||'读取中'}</p><p>数据库：hms.db；备份：backups/（均位于当前数据目录）。人物属性计算仅供预览，不覆盖快照。</p><div className="inset"><b>环境状态（只读）</b>{envInfo?<>
  <p>当前环境：{envInfo.mode==='formal'?'正式环境（只读，审核写入已禁用）':envInfo.mode==='temp'?'临时环境（可写）':'—'} · Schema {envInfo.schema_version??'—'}{envInfo.db_identity?` · 数据库标识 ${envInfo.db_identity}`:''}</p>
+ <p>当前页面地址：{pageOrigin}</p>
  {s9status&&<p>正式目录就绪：{s9status.formal_target?.ready?'是':'否'}{s9status.formal_target?.missing_tables?.length?`（缺失：${s9status.formal_target.missing_tables.join('、')}）`:''} · 临时目录就绪：{s9status.temporary_target?.ready?'是':'否'}{s9status.temporary_target?.missing_tables?.length?`（缺失：${s9status.temporary_target.missing_tables.join('、')}）`:''}</p>}
  {envInfo.mode==='formal'&&(envInfo.schema_version??0)<9&&<p role="status">正式库为旧版本（v{envInfo.schema_version}），Schema 9 升级需等待批准，当前不会自动迁移。</p>}
  {envInfo.mode==='formal'&&<p>正式环境不会自动迁移、不执行正式入库；如需写入请在临时环境操作。</p>}
+ <p>切换环境：一次只连接一个后端，不在同一页面跨环境请求。请打开对应环境的独立页面（各自 launcher）：{envInfo.mode==='formal'
+   ?<>临时环境地址 <b>http://127.0.0.1:18082</b>（用 start_temp.bat 启动，固定端口 18082，被占用会直接报错退出）。</>
+   :<>正式环境地址 <b>http://127.0.0.1:8000</b>（用 start.bat 启动，固定端口 8000，被占用会直接报错退出）。</>}
+ </p>
+ <p>本页不提供启动环境、迁移或写入控件。</p>
 </>:<p>环境状态加载中…</p>}</div></section>
  :<><div className="toolbar"><div><Search size={16}/><input placeholder="搜索名称、别名或简介" value={q} onChange={e=>setQ(e.target.value)}/></div><label className="check"><input type="checkbox" checked={archived} onChange={e=>setArchived(e.target.checked)}/>显示归档</label><button onClick={()=>{setEntry(empty(kind?.key||'character'));setVersions([])}}><Plus size={16}/>新增资料</button></div><section className="box"><Table items={filtered} open={id=>run(()=>open(id))}/></section></>}
  </main></div>

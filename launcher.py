@@ -1,6 +1,12 @@
-"""Start a local server and open its browser after a successful health check."""
+"""Start a local server and open its browser after a successful health check.
+
+端口约定（已由 ChatGPT 决策固定，冲突时 fail-fast，不随机换端口）：
+- formal（公共数据目录 / HMS_ENVIRONMENT=formal）→ 127.0.0.1:8000（start.bat）
+- temp  （自定义 HMS_DATA_DIR / HMS_ENVIRONMENT=temp）  → 127.0.0.1:18082（start_temp.bat）
+"""
 import errno
 import json
+import os
 import socket
 import threading
 import urllib.request
@@ -13,18 +19,36 @@ from backend.app.core.config import VERSION, resolve_data_dir, require_prepared_
 
 ROOT = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
-PREFERRED_PORT = 8000
+FORMAL_PORT = 8000
+TEMP_PORT = 18082
 
 
-def bind_listener(listener):
+def selected_environment(mode):
+    """Mirror backend runtime_environment(): explicit HMS_ENVIRONMENT wins,
+    otherwise derive from the data-dir mode (shared -> formal, custom -> temp)."""
+    explicit = os.environ.get("HMS_ENVIRONMENT", "").strip().lower()
+    if explicit in ("formal", "temp"):
+        return explicit
+    return "formal" if mode == "shared" else "temp"
+
+
+def selected_port(mode):
+    env = selected_environment(mode)
+    return env, (FORMAL_PORT if env == "formal" else TEMP_PORT)
+
+
+def bind_listener(listener, port):
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     try:
-        listener.bind((HOST, PREFERRED_PORT))
+        listener.bind((HOST, port))
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) not in (10048, 10013):
-            raise
-        listener.bind((HOST, 0))
+        if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in (10048, 10013):
+            raise SystemExit(
+                f"端口 {port} 已被占用，HMS 无法启动。请先关闭占用该端口的进程"
+                "（例如另一个正在运行的 HMS 环境），然后重试。"
+            )
+        raise
     listener.listen()
     return listener.getsockname()[1]
 
@@ -51,15 +75,17 @@ def main():
         require_prepared_database(data, mode)
     except DataLocationError as exc:
         raise SystemExit(str(exc)) from None
-    print(f"Data directory [{mode}]: {data}", flush=True)
+    env, port = selected_port(mode)
+    print(f"数据目录 [{mode}]: {data}", flush=True)
+    print(f"环境: {env} · 端口: {port}", flush=True)
 
     from backend.app.main import app
 
     with socket.socket() as listener:
-        port = bind_listener(listener)
-        url = f"http://{HOST}:{port}"
-        app.state.listen_port = port
-        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port))
+        actual = bind_listener(listener, port)
+        url = f"http://{HOST}:{actual}"
+        app.state.listen_port = actual
+        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=actual))
         stopped = threading.Event()
         print(f"{url} · Ctrl+C to stop HMS", flush=True)
         threading.Thread(target=open_when_ready, args=(url, stopped), daemon=True).start()

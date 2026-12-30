@@ -271,7 +271,7 @@ def health():
             "character_skill_instances": c.execute("SELECT count(*) FROM character_skill_instances").fetchone()[0],
             "character_equipment_instances": c.execute("SELECT count(*) FROM character_equipment_instances").fetchone()[0],
         })
-    return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"counts":counts}
+    return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
 
 @app.get("/api/pilot/preview")
 def pilot_preview():
