@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：观察 JSON 边界校验（2026-12-30）
+- observation `value_json` 与 `context_json` 写入使用严格 JSON 序列化，拒绝 NaN、Infinity 和不可序列化对象并返回 400。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：观察值类型一致性（2026-12-30）
 - 观察写入按 `value_kind` 校验 number/text/boolean/entity 的值类型，entity 值要求有效对象实体，未知状态保持空值语义。
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。

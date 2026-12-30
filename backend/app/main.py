@@ -1314,7 +1314,10 @@ def create_continuity(payload):
 def _obs_value(payload):
     if payload.value_status in {"unknown","not_provided","not_applicable","temporary_unavailable"}: return None
     if payload.value_kind == "entity": return None
-    return json.dumps(payload.value, ensure_ascii=False, allow_nan=False)
+    try:
+        return json.dumps(payload.value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        fail("Observation value is not valid JSON",400)
 
 def create_observation(payload):
     if runtime_environment() != "temp": fail("姝ｅ紡鐜绂佹鍒涘缓瑙傚療",403)
@@ -1340,7 +1343,11 @@ def create_observation(payload):
             if not c.execute("SELECT 1 FROM source_references WHERE id=?",(source.source_id,)).fetchone():
                 fail("Observation source missing",409)
         if payload.review_status == "verified" and not payload.sources: fail("Schema 9 request rejected",400)
-        c.execute("INSERT INTO observations(id,subject_entity_id,predicate_key,value_kind,value_status,value_json,object_entity_id,unit,context_json,document_id,chapter,sequence_in_chapter,story_time_text,assertion_kind,review_status,supersedes_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (payload.id,payload.subject_entity_id,payload.predicate_key,payload.value_kind,payload.value_status,_obs_value(payload),payload.object_entity_id,payload.unit,json.dumps(payload.context,ensure_ascii=False),payload.document_id,payload.chapter,payload.sequence_in_chapter,payload.story_time_text,payload.assertion_kind,payload.review_status,payload.supersedes_id,now()))
+        try:
+            context_json=json.dumps(payload.context,ensure_ascii=False,allow_nan=False)
+        except (TypeError, ValueError):
+            fail("Observation context is not valid JSON",400)
+        c.execute("INSERT INTO observations(id,subject_entity_id,predicate_key,value_kind,value_status,value_json,object_entity_id,unit,context_json,document_id,chapter,sequence_in_chapter,story_time_text,assertion_kind,review_status,supersedes_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (payload.id,payload.subject_entity_id,payload.predicate_key,payload.value_kind,payload.value_status,_obs_value(payload),payload.object_entity_id,payload.unit,context_json,payload.document_id,payload.chapter,payload.sequence_in_chapter,payload.story_time_text,payload.assertion_kind,payload.review_status,payload.supersedes_id,now()))
         for source in payload.sources: c.execute("INSERT INTO observation_sources(observation_id,source_id,field_path,evidence_role) VALUES(?,?,?,?)",(payload.id,source.source_id,source.field_path,source.evidence_role))
         return {"id":payload.id,"idempotent":False}
 
