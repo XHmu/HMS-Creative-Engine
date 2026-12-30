@@ -1,13 +1,21 @@
 import unittest
 import sqlite3
+import json
 from contextlib import contextmanager
 from unittest.mock import patch
 
 from backend.app import main
 from pydantic import ValidationError
+from starlette.requests import Request
 
 
 class Schema9ApiRouteTests(unittest.TestCase):
+    def test_schema9_http_errors_use_contract_envelope(self):
+        request = Request({"type": "http", "path": "/api/v2/entities/missing", "headers": []})
+        response = main.http_error(request, main.HTTPException(status_code=404, detail="missing"))
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(json.loads(response.body), {"code": 404, "message": "missing", "details": {}})
+
     def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
         with self.assertRaises(ValidationError):
             main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")

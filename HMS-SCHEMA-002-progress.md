@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：API 错误包络回归（2026-12-30）
+- 增加 `/api/v2` 404 错误处理器回归，确认响应包含合同字段 `code`、`message`、`details`。
+- 定向 Schema 9 测试 27 项及完整 unittest 119 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：来源 ID 格式边界（2026-12-30）
 - ObservationSourceLink source_id 采用与 Source ID 一致的字母、数字、下划线和连字符格式约束，拒绝路径型或其他非法 ID。
 - 定向 Schema 9 测试 26 项及完整 unittest 118 项通过。
