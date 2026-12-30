@@ -1288,7 +1288,7 @@ class StagingAssetPatch(BaseModel):
 
 def require_schema9(c):
     if storage.version(c) != storage.SCHEMA9_VERSION:
-        fail("?????????? Schema 9 catalog", 503)
+        fail("当前数据库尚未准备好 Schema 9 目录", 503)
 
 def schema_v2():
     with transaction() as c:
@@ -1324,7 +1324,7 @@ def _obs_value(payload):
         fail("Observation value is not valid JSON",400)
 
 def create_observation(payload: ObservationCreate):
-    if runtime_environment() != "temp": fail("姝ｅ紡鐜绂佹鍒涘缓瑙傚療",403)
+    if runtime_environment() != "temp": fail("正式环境禁止创建观察记录",403)
     with transaction() as c:
         require_schema9(c)
         existing = c.execute("SELECT * FROM observations WHERE id=?", (payload.id,)).fetchone()
@@ -1432,7 +1432,7 @@ def get_staging_asset_v2(asset_id):
     return {"asset":result["items"][0]}
 
 def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
-    if runtime_environment() != "temp": fail("????????????",403)
+    if runtime_environment() != "temp": fail("正式环境禁止修改临时资产",403)
     with transaction() as c:
         require_schema9(c)
         if not c.execute("SELECT 1 FROM staging_assets WHERE asset_id=?", (asset_id,)).fetchone():
@@ -1440,7 +1440,7 @@ def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
         if payload.disposition in {"accepted","duplicate","rejected","unsupported"} and not (payload.reason or "").strip():
             fail("Reviewed staging disposition requires reason",400)
         current=c.execute("SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=?",(asset_id,)).fetchone()[0] or 0
-        if current != payload.expected_revision: fail("????????",409)
+        if current != payload.expected_revision: fail("暂存资产版本冲突",409)
         revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False),payload.disposition,payload.reason,"api",now()))
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
 
