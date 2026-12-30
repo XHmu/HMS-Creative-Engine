@@ -121,6 +121,22 @@ class Schema9ApiRouteTests(unittest.TestCase):
         self.assertEqual(detail["asset"]["revision"], 2)
         self.assertEqual(detail["asset"]["candidate"]["new"], True)
 
+    def test_staging_asset_detail_missing_asset_is_404(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE staging_assets (asset_id TEXT, kind TEXT, local_id TEXT, unit TEXT, row_sha256 TEXT, original_payload_json TEXT);
+            CREATE TABLE staging_asset_revisions (asset_id TEXT, revision INTEGER, candidate_json TEXT, disposition TEXT, reason TEXT, edited_by TEXT, edited_at TEXT);
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            with self.assertRaises(main.HTTPException) as raised:
+                main.get_staging_asset_v2("missing")
+        self.assertEqual(raised.exception.status_code, 404)
+
     def test_entity_query_filters_by_continuity_type_and_name(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
