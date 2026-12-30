@@ -10,8 +10,13 @@ touched.
 
 Acceptance coverage: 连续审核(1)、多次修订(2)、字段类型保留(3)、renameKey冲突(4)、
 观察→来源→来源详情(6)、原始payload不变(7)、正式环境禁写(8)、旧版导入不降级(9)。
-异步乱序不串联(5)由 Mock 合同测试覆盖，真实端到端难以确定性触发，见进度报告。
+异步乱序不串联(5)由 tests.test_schema9_catalog_ui 的确定性 Mock 延迟测试覆盖
+（test_out_of_order_entity_detail_does_not_mix_data），真实端到端难以确定性触发。
+多次修订后修订历史 UI 可见全部条目(2)在 test_multiple_revisions_accumulate 中断言。
+截图默认写入运行目录（HMS_E2E_SCREENSHOTS=1 时才写入已提交的 docs 目录），并生成
+screenshots-manifest.json 记录路径与 SHA256，避免重复运行污染工作区。
 """
+import hashlib
 import json
 import os
 import socket
@@ -34,7 +39,16 @@ SOURCE = ROOT.parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
 TEMP_PORT = int(os.environ.get("HMS_E2E_TEMP_PORT", "18092"))
 FORMAL_PORT = int(os.environ.get("HMS_E2E_FORMAL_PORT", "18093"))
 CHROMIUM = os.environ.get("CHROMIUM_PATH")
-SHOTS = ROOT / "docs" / "review" / "HMS-PARALLEL-002-R1" / "screenshots"
+_DOCS_SHOTS = ROOT / "docs" / "review" / "HMS-PARALLEL-002-R1" / "screenshots"
+# By default write verification screenshots to the runtime dir so repeated runs
+# never dirty the committed docs/ tree. Set HMS_E2E_SCREENSHOTS=1 to write into
+# the committed docs directory (delivery screenshots) instead.
+if os.environ.get("HMS_E2E_SCREENSHOTS"):
+    SHOTS = _DOCS_SHOTS
+else:
+    SHOTS = Path(os.environ.get(
+        "HMS_E2E_SHOT_DIR",
+        str(Path.home() / "orca" / "runtime" / "hms-trae-schema9" / "e2e-screenshots")))
 
 SERVERS = {}
 TMP_DIRS = []
@@ -151,6 +165,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         SHOTS.mkdir(parents=True, exist_ok=True)
+        cls._shot_hashes = []
         cls.temp_dir = tempfile.TemporaryDirectory()
         cls.formal_dir = tempfile.TemporaryDirectory()
         TMP_DIRS.extend([cls.temp_dir, cls.formal_dir])
@@ -183,6 +198,9 @@ class Schema9CatalogE2ETests(unittest.TestCase):
                 d.cleanup()
             except Exception:
                 pass
+        if cls._shot_hashes:
+            (SHOTS / "screenshots-manifest.json").write_text(
+                json.dumps(cls._shot_hashes, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _browser(self):
         p = sync_playwright().start()
@@ -195,14 +213,21 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         page.on("pageerror", lambda e: errors.append(str(e)))
         return page, errors
 
+    def _shot(self, page, name):
+        path = SHOTS / name
+        page.screenshot(path=str(path), full_page=True)
+        type(self)._shot_hashes.append({
+            "name": name, "path": str(path),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+
     def test_overview_screenshot(self):
         page, errors = self._browser()
         _go_catalog(page, self.temp_base)
         page.get_by_text("临时环境", exact=False).wait_for()
         page.get_by_text("Schema 9 资料目录", exact=False).wait_for()
-        page.screenshot(path=str(SHOTS / "01-overview-temp.png"), full_page=True)
+        self._shot(page, "01-overview-temp.png")
         page.get_by_text("临时审核资产", exact=False).first.wait_for()
-        page.screenshot(path=str(SHOTS / "02-staging-list.png"), full_page=True)
+        self._shot(page, "02-staging-list.png")
         assert not errors, errors
 
     def test_consecutive_review_three_assets(self):
@@ -228,7 +253,9 @@ class Schema9CatalogE2ETests(unittest.TestCase):
             page.get_by_role("button", name="待人工审核").click()
             page.get_by_text("审核已提交", exact=False).wait_for()
         page.get_by_text("修订 3", exact=False).wait_for()
-        page.screenshot(path=str(SHOTS / "03-multi-revision.png"), full_page=True)
+        page.get_by_text("修订历史 3", exact=False).wait_for()
+        page.get_by_text("#3", exact=True).wait_for()
+        self._shot(page, "03-multi-revision.png")
         status, body = _http_json(self.temp_base, "/api/v2/staging/assets/asset-rev/revisions")
         self.assertEqual(status, 200)
         self.assertEqual([r["revision"] for r in body["revisions"]], [1, 2, 3])
@@ -251,7 +278,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         self.assertEqual(_field_row(page, "code").locator('select[aria-label="字段类型"]').input_value(), "text")
         self.assertEqual(_field_row(page, "code").locator('input[aria-label="字段值"]').input_value(), "00456")
         self.assertEqual(_field_row(page, "big").locator('input[aria-label="字段值"]').input_value(), "9007199254740993")
-        page.screenshot(path=str(SHOTS / "04-field-types-preserved.png"), full_page=True)
+        self._shot(page, "04-field-types-preserved.png")
         assert not errors, errors
 
     def test_rename_key_conflict_blocks_and_preserves(self):
@@ -280,8 +307,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         page.get_by_role("button", name="来源详情").first.wait_for()
         page.get_by_role("button", name="来源详情").first.click()
         page.get_by_role("heading", name="来源详情").wait_for()
-        page.screenshot(path=str(SHOTS / "05-evidence-drilldown.png"), full_page=True)
-        page.screenshot(path=str(SHOTS / "05-evidence-drilldown.png"), full_page=True)
+        self._shot(page, "05-evidence-drilldown.png")
         assert not errors, errors
 
     def test_patch_preserves_original_payload(self):
@@ -302,7 +328,7 @@ class Schema9CatalogE2ETests(unittest.TestCase):
         page.get_by_text("候选字段（只读）", exact=False).wait_for()
         page.get_by_text("当前为正式环境，审核写入已禁用", exact=False).wait_for()
         self.assertEqual(page.get_by_role("button", name="接受").count(), 0)
-        page.screenshot(path=str(SHOTS / "06-formal-readonly.png"), full_page=True)
+        self._shot(page, "06-formal-readonly.png")
         status, body = _http_json(self.formal_base, "/api/v2/staging/assets/asset-r1",
                                   {"expected_revision": 1, "candidate": {}, "disposition": "accepted", "reason": "x"}, "PATCH")
         self.assertEqual(status, 403, body)
