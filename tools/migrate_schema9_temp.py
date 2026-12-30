@@ -73,6 +73,7 @@ def copy_and_migrate(source: Path, destination: Path, *, include_staging: bool =
                 raise ValueError(f"Schema 9 integrity validation failed: integrity={integrity}, foreign_keys={len(foreign_keys)}")
             if names != expected:
                 raise ValueError(f"Schema 9 table contract mismatch; missing={sorted(expected - names)}, unknown={sorted(names - expected)}")
+            tables = len(names)
             db.commit()
         with closing(storage.connect(candidate, readonly=True)) as reopened:
             if reopened.execute("PRAGMA user_version").fetchone()[0] != 9:
