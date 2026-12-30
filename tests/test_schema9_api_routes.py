@@ -47,6 +47,22 @@ class Schema9ApiRouteTests(unittest.TestCase):
         self.assertEqual(result["limit"], 200)
         self.assertEqual(result["offset"], 0)
 
+    def test_staging_query_pagination_bounds_are_normalized(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE staging_assets (asset_id TEXT, kind TEXT, local_id TEXT, unit TEXT, row_sha256 TEXT, original_payload_json TEXT);
+            CREATE TABLE staging_asset_revisions (asset_id TEXT, revision INTEGER, candidate_json TEXT, disposition TEXT, reason TEXT, edited_by TEXT, edited_at TEXT);
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            result = main.list_staging_assets_v2(limit=500, offset=-3)
+        self.assertEqual(result["page_size"], 100)
+        self.assertEqual(result["page"], 1)
+
     def test_staging_patch_revision_is_non_negative_and_closed_fields(self):
         with self.assertRaises(ValidationError):
             main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")
