@@ -90,6 +90,20 @@ def build_state(mode="temp", empty_entities=False):
              "reference_candidates": [], "locator": {}},
         ],
         "revision": {"asset-1": 2, "asset-2": 1},
+        "revisions": {
+            "asset-1": [
+                {"revision": 1, "candidate": {"name": "候选人物", "level": 83}, "disposition": "unreviewed",
+                 "reason": None, "edited_by": "fixture", "edited_at": "2026-12-31T00:00:00+00:00"},
+                {"revision": 2, "candidate": {"name": "候选人物", "level": 83, "meta": {"trait": "brave"}},
+                 "disposition": "unreviewed", "reason": None, "edited_by": "api", "edited_at": "2026-12-31T00:01:00+00:00"},
+            ],
+            "asset-2": [
+                {"revision": 1, "candidate": {"name": "已接受"}, "disposition": "accepted",
+                 "reason": "已核验", "edited_by": "api", "edited_at": "2026-12-31T00:00:00+00:00"},
+            ],
+        },
+        "narrative": {"ent-01": []},
+        "fail_obs_sources": {},
         "conflict_once": True,
     }
 
@@ -105,11 +119,17 @@ def make_staging_state(assets, mode="temp", conflict_once=False):
     base = build_state(mode=mode)
     base["staging"] = assets
     base["revision"] = {a["asset_id"]: a.get("revision", 0) for a in assets}
+    base["revisions"] = {
+        a["asset_id"]: [{"revision": a.get("revision", 1), "candidate": a.get("candidate", {}),
+                         "disposition": a.get("disposition", "unreviewed"), "reason": a.get("reason"),
+                         "edited_by": "fixture", "edited_at": "2026-12-31T00:00:00+00:00"}]
+        for a in assets
+    }
     base["conflict_once"] = conflict_once
     return base
 
 
-def make_handler(state, force_schema_status=None):
+def make_handler(state, force_schema_status=None, delays=None):
     def handler(route, request):
         url = urlparse(request.url)
         path = url.path
@@ -149,13 +169,19 @@ def make_handler(state, force_schema_status=None):
                 elif len(segs) == 5 and segs[4] == "relations":
                     items = state["relations"].get(eid, []); payload = {"items": items, "total": len(items)}
                 elif len(segs) == 5 and segs[4] == "narrative-events":
-                    payload = {"items": [], "total": 0, "limit": 50, "offset": 0}
+                    items = state.get("narrative", {}).get(eid, [])
+                    limit = int(qs.get("limit", ["50"])[0]); offset = int(qs.get("offset", ["0"])[0])
+                    payload = {"items": items[offset:offset + limit], "total": len(items), "limit": limit, "offset": offset}
                 elif len(segs) == 5 and segs[4] == "possessions":
                     payload = {"instances": [], "observations": []}
                 else:
                     status = 404; payload = {"code": 404, "message": "not found", "details": {}}
             elif path.startswith("/api/v2/observations/") and len(segs) == 5 and segs[4] == "sources":
-                oid = segs[3]; payload = state["obs_sources"].get(oid, [])
+                oid = segs[3]
+                if state.get("fail_obs_sources", {}).get(oid):
+                    status = 500; payload = {"code": 500, "message": "证据来源加载失败（模拟）", "details": {}}
+                else:
+                    payload = state["obs_sources"].get(oid, [])
             elif path.startswith("/api/v2/sources/") and len(segs) == 4:
                 sid = segs[3]; payload = state["sources"].get(sid)
                 if payload is None: status = 404; payload = {"code": 404, "message": "missing", "details": {}}
@@ -196,13 +222,26 @@ def make_handler(state, force_schema_status=None):
                                 if asset:
                                     asset["revision"] = cur + 1; asset["disposition"] = disp; asset["reason"] = body.get("reason")
                                     asset["candidate"] = body.get("candidate", {})
+                                state.setdefault("revisions", {}).setdefault(aid, [])
+                                state["revisions"][aid].append({"revision": cur + 1, "candidate": body.get("candidate", {}),
+                                                                 "disposition": disp, "reason": body.get("reason"),
+                                                                 "edited_by": "api", "edited_at": "2026-12-31T00:02:00+00:00"})
                                 payload = {"asset_id": aid, "revision": cur + 1, "disposition": disp}
                 else:
                     status = 405; payload = {"code": 405, "message": "method not allowed", "details": {}}
+            elif path.startswith("/api/v2/staging/assets/") and len(segs) == 6 and segs[5] == "revisions":
+                aid = segs[4]
+                items = state.get("revisions", {}).get(aid, [])
+                payload = {"asset_id": aid, "revisions": items, "total": len(items)}
             else:
                 status = 404; payload = {"code": 404, "message": "not found", "details": {}}
         except Exception as exc:  # pragma: no cover - diagnostic
             status = 500; payload = {"code": 500, "message": str(exc), "details": {}}
+        if delays:
+            for pat, ms in delays.items():
+                if pat in path:
+                    time.sleep(ms / 1000)
+                    break
         route.fulfill(status=status, content_type="application/json; charset=utf-8",
                       body=json.dumps(payload, ensure_ascii=False).encode("utf-8"))
     return handler
@@ -259,13 +298,13 @@ class Schema9CatalogUiTests(unittest.TestCase):
             TEMP_DIR = None
 
     @contextmanager
-    def _open(self, state, force_schema_status=None):
+    def _open(self, state, force_schema_status=None, delays=None):
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=CHROMIUM)
             page = new_page(browser)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
-            page.route("**/api/v2/**", make_handler(state, force_schema_status))
+            page.route("**/api/v2/**", make_handler(state, force_schema_status, delays=delays))
             go_catalog(page)
             yield page, errors
             browser.close()
@@ -460,6 +499,96 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("候选字段存在错误", exact=False).wait_for(state="hidden")
             page.get_by_role("button", name="待人工审核").click()
             page.get_by_text("审核已提交", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_out_of_order_entity_detail_does_not_mix_data(self):
+        # ent-01 detail response is delayed; opening ent-02 immediately after must
+        # let ent-02 win, and the late ent-01 response must not overwrite it.
+        state = build_state()
+        with self._open(state, delays={"/api/v2/entities/ent-01": 600}) as (page, errors):
+            page.get_by_text("第 1/2 页", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
+            page.wait_for_timeout(80)
+            page.get_by_role("row").filter(has_text="贝塔").get_by_role("button", name="查看详情").click()
+            page.get_by_text("类型：人物（character）", exact=False).wait_for()
+            page.wait_for_timeout(750)  # let the delayed ent-01 response land
+            summary = page.locator("details", has_text="观察 0").locator("summary").first.inner_text()
+            assert "贝塔" in summary and "阿尔法" not in summary, summary
+            assert page.get_by_text("等级", exact=False).count() == 0
+            assert not errors, errors
+
+    def test_evidence_empty_vs_error_distinction(self):
+        state = build_state()
+        state["fail_obs_sources"] = {"obs-2": True}
+        with self._open(state) as (page, errors):
+            page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
+            page.get_by_text("观察记录 3", exact=False).wait_for()
+            btns = page.get_by_role("button", name="证据")
+            btns.nth(1).click()
+            page.get_by_text("证据来源加载失败", exact=False).wait_for()
+            assert page.get_by_text("该观察未关联来源。", exact=False).count() == 0
+            btns.nth(2).click()
+            page.get_by_text("该观察未关联来源。", exact=False).wait_for()
+            assert page.get_by_text("证据来源加载失败", exact=False).count() == 0
+            assert not errors, errors
+
+    def test_observation_and_narrative_pagination_with_real_total(self):
+        state = build_state()
+        state["observations"]["ent-01"] = [
+            {"id": f"obs-{i}", "subject_entity_id": "ent-01", "predicate_key": "level",
+             "value_kind": "number", "value_status": "known", "value": i, "unit": None,
+             "assertion_kind": "canon_explicit", "review_status": "verified", "chapter": i, "context": {}}
+            for i in range(250)
+        ]
+        state["narrative"] = {"ent-01": [
+            {"id": f"ne-{i}", "event_type": "battle", "chapter": i, "participants": [], "created_at": "2026-01-01"}
+            for i in range(60)
+        ]}
+        with self._open(state) as (page, errors):
+            page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
+            page.get_by_text("观察记录 250", exact=False).wait_for()
+            obs = page.locator("xpath=//details[summary[normalize-space()='观察记录 250']]")
+            obs.get_by_text("第 1–200 条 / 共 250 条", exact=False).wait_for()
+            obs.get_by_role("button", name="下一页").click()
+            obs.get_by_text("第 201–250 条 / 共 250 条", exact=False).wait_for()
+            page.get_by_text("叙事事件 60", exact=False).wait_for()
+            narr = page.locator("xpath=//details[summary[normalize-space()='叙事事件 60']]")
+            narr.locator("summary").click()
+            narr.get_by_text("第 1–50 条 / 共 60 条", exact=False).wait_for()
+            narr.get_by_role("button", name="下一页").click()
+            narr.get_by_text("第 51–60 条 / 共 60 条", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_409_conflict_preserves_uncommitted_edits(self):
+        state = make_staging_state([_staging_asset("asset-c", "local-c", {"name": "原始候选", "level": 10})], conflict_once=True)
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时审核资产 1", exact=False).wait_for()
+            self._open_staging(page, "local-c")
+            self._field_row(page, "name").locator('input[aria-label="字段值"]').fill("未提交修改")
+            page.get_by_label("审核原因", exact=True).fill("冲突保留")
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("修订冲突", exact=False).wait_for()
+            page.get_by_text("修订 2", exact=False).wait_for()
+            assert self._field_row(page, "name").locator('input[aria-label="字段值"]').input_value() == "未提交修改"
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            page.get_by_text("修订 3", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_revision_history_displays_all_revisions(self):
+        state = build_state()
+        state["conflict_once"] = False
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时审核资产 2", exact=False).wait_for()
+            self._open_staging(page, "local-1")
+            page.get_by_text("修订历史 2", exact=False).wait_for()
+            page.get_by_text("#2", exact=True).wait_for()
+            page.get_by_text("展开", exact=True).first.click()
+            page.get_by_label("审核原因", exact=True).fill("新增修订")
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            page.get_by_text("修订历史 3", exact=False).wait_for()
+            page.get_by_text("#3", exact=True).wait_for()
             assert not errors, errors
 
     def test_formal_mode_hides_review_controls(self):

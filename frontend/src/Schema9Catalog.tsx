@@ -1,4 +1,4 @@
-import {useEffect,useState,useMemo,useCallback} from 'react';
+import {useEffect,useState,useMemo,useCallback,useRef} from 'react';
 
 type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
 type Row=Record<string,any>;
@@ -112,18 +112,24 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [selected,setSelected]=useState<Row|null>(null);
   const [detailError,setDetailError]=useState('');
   const [obs,setObs]=useState<Row[]>([]),[obsLoading,setObsLoading]=useState(false);
+  const [obsOffset,setObsOffset]=useState(0),[obsTotal,setObsTotal]=useState(0);
   const [relations,setRelations]=useState<Row[]>([]);
   const [narrative,setNarrative]=useState<Row[]>([]);
+  const [narrativeOffset,setNarrativeOffset]=useState(0),[narrativeTotal,setNarrativeTotal]=useState(0);
   const [possessions,setPossessions]=useState<Row|null>(null);
   const [expandedObs,setExpandedObs]=useState<string|null>(null);
   const [obsSources,setObsSources]=useState<Row[]>([]),[sourcesLoading,setSourcesLoading]=useState(false);
+  const [sourcesError,setSourcesError]=useState('');
   const [sourceDetail,setSourceDetail]=useState<Row|null>(null);
+  const entityReqId=useRef(0),obsReqId=useRef(0);
 
   const [staging,setStaging]=useState<Row[]>([]),[stagingTotal,setStagingTotal]=useState(0);
   const [stagingOffset,setStagingOffset]=useState(0);
   const [sf,setSf]=useState({kind:'',unit:'',disposition:'',q:''});
   const [stagingLoading,setStagingLoading]=useState(false),[stagingError,setStagingError]=useState('');
   const [selectedAsset,setSelectedAsset]=useState<Row|null>(null);
+  const [revisions,setRevisions]=useState<Row[]>([]),[revisionsLoading,setRevisionsLoading]=useState(false),[revisionsError,setRevisionsError]=useState('');
+  const assetReqId=useRef(0),assetRevReqId=useRef(0),stagingReqId=useRef(0);
   const [fields,setFields]=useState<{fid:string;key:string;value:any;type:FieldType}[]>([]);
   const [keyDrafts,setKeyDrafts]=useState<Record<string,string>>({});
   const [valDrafts,setValDrafts]=useState<Record<string,string>>({});
@@ -161,55 +167,94 @@ export default function Schema9Catalog({api}:{api:Api}){
 
   const loadStaging=useCallback(async()=>{
     if(!schema?.staging_enabled)return;
+    const reqId=++stagingReqId.current;
     setStagingLoading(true);setStagingError('');
     try{
       const p=new URLSearchParams();
       if(sf.kind)p.set('kind',sf.kind);if(sf.unit)p.set('unit',sf.unit);if(sf.disposition)p.set('disposition',sf.disposition);if(sf.q)p.set('q',sf.q);
       p.set('limit',String(SLIMIT));p.set('offset',String(stagingOffset));
       const r=await api('/v2/staging/assets?'+p.toString());
+      if(reqId!==stagingReqId.current)return;
       setStaging(r.items??[]);setStagingTotal(r.total??0);
-    }catch(e:any){setStagingError(String(e?.message??e))}finally{setStagingLoading(false)}
+    }catch(e:any){if(reqId===stagingReqId.current)setStagingError(String(e?.message??e))}
+    finally{if(reqId===stagingReqId.current)setStagingLoading(false)}
   },[schema,sf,stagingOffset,api]);
   useEffect(()=>{void loadStaging()},[loadStaging]);
 
   async function openEntity(id:string){
-    setSelected(null);setDetailError('');setObsLoading(true);setObs([]);setRelations([]);setNarrative([]);setPossessions(null);setExpandedObs(null);setSourceDetail(null);
+    const reqId=++entityReqId.current;
+    setSelected(null);setDetailError('');
+    setObs([]);setObsOffset(0);setObsTotal(0);
+    setRelations([]);setNarrative([]);setNarrativeOffset(0);setNarrativeTotal(0);
+    setPossessions(null);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null);
     try{
-      const [e,o,rel]=await Promise.all([
+      const [e,rel]=await Promise.all([
         api('/v2/entities/'+encodeURIComponent(id)),
-        api('/v2/entities/'+encodeURIComponent(id)+'/observations?limit=200'),
         api('/v2/entities/'+encodeURIComponent(id)+'/relations'),
       ]);
-      setSelected(e);setObs(o.items??[]);setRelations(rel.items??[]);
-    }catch(err:any){setDetailError(String(err?.message??err))}finally{setObsLoading(false)}
+      if(reqId!==entityReqId.current)return;
+      setSelected(e);setRelations(rel.items??[]);
+    }catch(err:any){if(reqId===entityReqId.current)setDetailError(String(err?.message??err))}
   }
   useEffect(()=>{
     if(!selected)return;let active=true;
+    setObsLoading(true);
+    api('/v2/entities/'+encodeURIComponent(selected.id)+'/observations?limit=200&offset='+obsOffset)
+      .then(r=>{if(active){setObs(r.items??[]);setObsTotal(r.total??0)}})
+      .catch(e=>{if(active)setDetailError(String(e?.message??e))})
+      .finally(()=>{if(active)setObsLoading(false)});
+    return ()=>{active=false};
+  },[selected?.id,obsOffset,api]);
+  useEffect(()=>{
+    if(!selected)return;let active=true;
     (async()=>{
-      try{const r=await api('/v2/entities/'+encodeURIComponent(selected.id)+'/narrative-events?limit=50');if(active)setNarrative(r.items??[])}catch{}
+      try{const r=await api('/v2/entities/'+encodeURIComponent(selected.id)+'/narrative-events?limit=50&offset='+narrativeOffset);if(active){setNarrative(r.items??[]);setNarrativeTotal(r.total??0)}}catch{}
       if(selected.entity_type==='character'){try{const r=await api('/v2/entities/'+encodeURIComponent(selected.id)+'/possessions');if(active)setPossessions(r)}catch{}}
     })();
     return ()=>{active=false};
-  },[selected?.id,api]);
+  },[selected?.id,narrativeOffset,api]);
 
   async function toggleObsSources(obsId:string){
-    if(expandedObs===obsId){setExpandedObs(null);setObsSources([]);return}
-    setExpandedObs(obsId);setSourcesLoading(true);setObsSources([]);
-    try{const r=await api('/v2/observations/'+encodeURIComponent(obsId)+'/sources');setObsSources(Array.isArray(r)?r:[])}
-    catch(e:any){setObsSources([])}finally{setSourcesLoading(false)}
+    if(expandedObs===obsId){setExpandedObs(null);setObsSources([]);setSourcesError('');return}
+    const reqId=++obsReqId.current;
+    setExpandedObs(obsId);setSourcesLoading(true);setObsSources([]);setSourcesError('');
+    try{const r=await api('/v2/observations/'+encodeURIComponent(obsId)+'/sources');if(reqId!==obsReqId.current)return;setObsSources(Array.isArray(r)?r:[])}
+    catch(e:any){if(reqId===obsReqId.current){setObsSources([]);setSourcesError(String(e?.message??e))}}
+    finally{if(reqId===obsReqId.current)setSourcesLoading(false)}
   }
   async function openSourceDetail(sourceId:string){
     try{const r=await api('/v2/sources/'+encodeURIComponent(sourceId));setSourceDetail(r)}catch{setSourceDetail(null)}
   }
 
+  const loadRevisions=useCallback(async(assetId:string)=>{
+    const reqId=++assetRevReqId.current;
+    setRevisionsLoading(true);setRevisionsError('');
+    try{
+      const r=await api('/v2/staging/assets/'+encodeURIComponent(assetId)+'/revisions');
+      if(reqId!==assetRevReqId.current)return;
+      setRevisions(r.revisions??[]);
+    }catch(e:any){if(reqId===assetRevReqId.current)setRevisionsError(String(e?.message??e))}
+    finally{if(reqId===assetRevReqId.current)setRevisionsLoading(false)}
+  },[api]);
   async function openAsset(id:string){
+    const reqId=++assetReqId.current;
     try{
       const r=await api('/v2/staging/assets/'+encodeURIComponent(id));
+      if(reqId!==assetReqId.current)return;
       setSelectedAsset(r.asset);
       const c=r.asset.candidate??{};
       setFields(Object.entries(c).map(([k,v])=>({fid:nextFid(),key:k,value:v,type:detectFieldType(v)})));
       setKeyDrafts({});setValDrafts({});setFieldErrors({});
       setAssetReason(r.asset.reason??'');
+      setAssetMsg(null);
+      void loadRevisions(id);
+    }catch(e:any){if(reqId===assetReqId.current)setAssetMsg({type:'error',text:String(e?.message??e)})}
+  }
+  async function reloadAsset(id:string){
+    try{
+      const r=await api('/v2/staging/assets/'+encodeURIComponent(id));
+      setSelectedAsset(prev=>prev&&prev.asset_id===id?{...prev,...r.asset}:r.asset);
+      void loadRevisions(id);
     }catch(e:any){setAssetMsg({type:'error',text:String(e?.message??e)})}
   }
   function changeFieldKey(fid:string,typed:string){
@@ -268,7 +313,7 @@ export default function Schema9Catalog({api}:{api:Api}){
       await loadStaging();await openAsset(selectedAsset.asset_id);
       setAssetMsg({type:'info',text:'审核已提交'});
     }catch(e:any){
-      if(e?.status===409){await openAsset(selectedAsset.asset_id);setAssetMsg({type:'conflict',text:'修订冲突：该资产已被更新，已载入最新版本，请核对后重新提交。'})}
+      if(e?.status===409){await reloadAsset(selectedAsset.asset_id);setAssetMsg({type:'conflict',text:'修订冲突：该资产已被更新，已载入最新版本；你的未提交修改已保留，请核对后重新提交。'})}
       else setAssetMsg({type:'error',text:String(e?.message??e)});
     }finally{setAssetSaving(false)}
   }
@@ -298,8 +343,9 @@ export default function Schema9Catalog({api}:{api:Api}){
       <Pager offset={offset} limit={LIMIT} total={total} onChange={setOffset} label="实体 · "/>
 
       {detailError&&<p className="notice error">{detailError}</p>}
-      {selected&&<EntityDetail selected={selected} obs={obs} obsLoading={obsLoading} relations={relations} narrative={narrative} possessions={possessions}
-        contMap={contMap} obsGroups={obsGroups} expandedObs={expandedObs} obsSources={obsSources} sourcesLoading={sourcesLoading} sourceDetail={sourceDetail}
+      {selected&&<EntityDetail selected={selected} obs={obs} obsLoading={obsLoading} obsTotal={obsTotal} obsOffset={obsOffset} onObsPage={setObsOffset}
+        relations={relations} narrative={narrative} narrativeTotal={narrativeTotal} narrativeOffset={narrativeOffset} onNarrativePage={setNarrativeOffset} possessions={possessions}
+        contMap={contMap} obsGroups={obsGroups} expandedObs={expandedObs} obsSources={obsSources} sourcesLoading={sourcesLoading} sourcesError={sourcesError} sourceDetail={sourceDetail}
         onToggleSources={toggleObsSources} onOpenSource={openSourceDetail} onCloseSource={()=>setSourceDetail(null)} onBack={()=>setSelected(null)}/>}
 
       {schema.staging_enabled&&<>
@@ -319,17 +365,18 @@ export default function Schema9Catalog({api}:{api:Api}){
           <Pager offset={stagingOffset} limit={SLIMIT} total={stagingTotal} onChange={setStagingOffset} label="资产 · "/>
         </details>
         {selectedAsset&&<StagingAssetDetail asset={selectedAsset} fields={fields} keyDrafts={keyDrafts} valDrafts={valDrafts} fieldErrors={fieldErrors} candidateValid={candidateValid} assetReason={assetReason} assetMsg={assetMsg} assetSaving={assetSaving} isTemp={isTemp}
-          onReason={setAssetReason} onChangeKey={changeFieldKey} onChangeValue={changeFieldValue} onChangeType={changeFieldType} onRemoveField={removeField} onAddField={addField} onReview={reviewAsset} onReload={()=>openAsset(selectedAsset.asset_id)} onClose={()=>setSelectedAsset(null)}/>}
+          revisions={revisions} revisionsLoading={revisionsLoading} revisionsError={revisionsError}
+          onReason={setAssetReason} onChangeKey={changeFieldKey} onChangeValue={changeFieldValue} onChangeType={changeFieldType} onRemoveField={removeField} onAddField={addField} onReview={reviewAsset} onReload={()=>openAsset(selectedAsset.asset_id)} onClose={()=>{setSelectedAsset(null);setRevisions([]);setRevisionsError('')}}/>}
       </>}
     </>}
   </section>;
 }
 
 function EntityDetail(props:any){
-  const {selected,obs,obsLoading,relations,narrative,possessions,contMap,obsGroups,expandedObs,obsSources,sourcesLoading,sourceDetail,onToggleSources,onOpenSource,onCloseSource,onBack}=props;
+  const {selected,obs,obsLoading,obsTotal,obsOffset,onObsPage,relations,narrative,narrativeTotal,narrativeOffset,onNarrativePage,possessions,contMap,obsGroups,expandedObs,obsSources,sourcesLoading,sourcesError,sourceDetail,onToggleSources,onOpenSource,onCloseSource,onBack}=props;
   const tlabel=Object.fromEntries(ENTITY_TYPES.map((t:any)=>[t.key,t.label]));
   return <details className="inset" open>
-    <summary><b>{selected.name}</b> · {labelOf(tlabel,selected.entity_type)} · 观察 {obs.length} · 关系 {relations.length} <button className="light" onClick={onBack}>关闭</button></summary>
+    <summary><b>{selected.name}</b> · {labelOf(tlabel,selected.entity_type)} · 观察 {obsTotal} · 关系 {relations.length} <button className="light" onClick={onBack}>关闭</button></summary>
     <div className="twocol">
       <p>名称：<b>{selected.name}</b> <small>{selected.id}</small></p>
       <p>类型：{labelOf(tlabel,selected.entity_type)}（{selected.entity_type}）</p>
@@ -342,7 +389,7 @@ function EntityDetail(props:any){
 
     {obsLoading?<p>加载观察记录…</p>:
     obsGroups.length===0?<p className="notice">暂无观察记录。</p>:
-    <details open><summary>观察记录 {obs.length}</summary>
+    <details open><summary>观察记录 {obsTotal}</summary>
       {obsGroups.map(([pk,items]:[string,Row[]])=><div key={pk} className="inset">
         <h4>{labelOf(PREDICATE_LABELS,pk)} <small>{pk} · {items.length} 条</small></h4>
         <div className="tablewrap"><table><thead><tr><th>值</th><th>状态</th><th>断言</th><th>审核</th><th>单位</th><th>章节</th><th></th></tr></thead><tbody>
@@ -352,7 +399,7 @@ function EntityDetail(props:any){
           </tr>)}
         </tbody></table></div>
         {expandedObs!==null&&items.some((o:Row)=>o.id===expandedObs)&&<div className="inset">
-          {sourcesLoading?<p>加载证据来源…</p>:obsSources.length===0?<p>该观察未关联来源。</p>:
+          {sourcesLoading?<p>加载证据来源…</p>:sourcesError?<p className="notice error">证据来源加载失败：{sourcesError}</p>:obsSources.length===0?<p>该观察未关联来源。</p>:
             <div className="tablewrap"><table><thead><tr><th>来源</th><th>章节</th><th>定位</th><th>核验</th><th>证据角色</th><th>字段</th><th></th></tr></thead><tbody>
               {obsSources.map((s:Row)=><tr key={s.source_id+s.field_path}><td>{s.work_title}<small>{s.source_id}</small></td><td>{s.chapter??'—'}</td><td>{s.locator_short||'—'}</td><td>{labelOf(VERIFICATION,s.verification_status)}</td><td>{labelOf(EVIDENCE_ROLE,s.evidence_role)}</td><td>{s.field_path}</td><td><button className="light" onClick={()=>void onOpenSource(s.source_id)}>来源详情</button></td></tr>)}
             </tbody></table></div>}
@@ -364,6 +411,7 @@ function EntityDetail(props:any){
           </div>}
         </div>}
       </div>)}
+      <Pager offset={obsOffset} limit={200} total={obsTotal} onChange={onObsPage} label="观察 · "/>
     </details>}
 
     {relations.length>0&&<details open><summary>关系 {relations.length}</summary>
@@ -372,11 +420,13 @@ function EntityDetail(props:any){
       </tbody></table></div>
     </details>}
 
-    {narrative.length>0&&<details><summary>叙事事件 {narrative.length}</summary>
+    <details><summary>叙事事件 {narrativeTotal}</summary>
+      {narrative.length===0?<p className="notice">暂无叙事事件。</p>:
       <div className="tablewrap"><table><thead><tr><th>类型</th><th>章节</th><th>参与者</th><th>时间</th></tr></thead><tbody>
         {narrative.map((e:Row)=><tr key={e.id}><td>{e.event_type??e.kind??'—'}</td><td>{e.chapter??'—'}</td><td>{(e.participants??[]).map((p:Row)=>`${p.entity_id}(${p.role})`).join('，')||'—'}</td><td>{e.created_at??'—'}</td></tr>)}
-      </tbody></table></div>
-    </details>}
+      </tbody></table></div>}
+      <Pager offset={narrativeOffset} limit={50} total={narrativeTotal} onChange={onNarrativePage} label="叙事 · "/>
+    </details>
 
     {possessions&&(possessions.instances?.length>0||possessions.observations?.length>0)&&<details><summary>持有物 {possessions.instances?.length??0} · 持有观察 {possessions.observations?.length??0}</summary>
       {possessions.instances?.length>0&&<div className="tablewrap"><table><thead><tr><th>持有物</th><th>章节</th></tr></thead><tbody>{possessions.instances.map((p:Row)=><tr key={p.id}><td>{p.item_name??p.item_id??p.id}</td><td>{p.chapter??'—'}</td></tr>)}</tbody></table></div>}
@@ -388,7 +438,7 @@ function EntityDetail(props:any){
 }
 
 function StagingAssetDetail(props:any){
-  const {asset,fields,keyDrafts,valDrafts,fieldErrors,candidateValid,assetReason,assetMsg,assetSaving,isTemp,onReason,onChangeKey,onChangeValue,onChangeType,onRemoveField,onAddField,onReview,onReload,onClose}=props;
+  const {asset,fields,keyDrafts,valDrafts,fieldErrors,candidateValid,assetReason,assetMsg,assetSaving,isTemp,revisions,revisionsLoading,revisionsError,onReason,onChangeKey,onChangeValue,onChangeType,onRemoveField,onAddField,onReview,onReload,onClose}=props;
   return <details className="inset" open>
     <summary>审核资产详情 · {asset.asset_id} <button className="light" onClick={onClose}>关闭</button></summary>
     <p>原始记录只读保留：<b>{asset.local_id}</b> · {asset.kind} · {asset.unit??'—'} · 修订 {asset.revision??0} · 当前状态 {labelOf(DISPOSITION,asset.disposition)}</p>
@@ -428,5 +478,16 @@ function StagingAssetDetail(props:any){
         <button className="light" onClick={onReload}>重新载入</button>
       </div>
     </>:<p className="notice">当前为正式环境，审核写入已禁用；仅可查看候选与原始记录。</p>}
+    <details open><summary>修订历史 {revisions.length}</summary>
+      {revisionsLoading?<p>加载修订历史…</p>:
+      revisionsError?<p className="notice error">修订历史加载失败：{revisionsError}</p>:
+      revisions.length===0?<p className="notice">暂无修订记录。</p>:
+      <div className="tablewrap"><table><thead><tr><th>修订</th><th>状态</th><th>原因</th><th>编辑者</th><th>编辑时间</th><th>候选快照</th></tr></thead><tbody>
+        {[...revisions].reverse().map((r:Row)=><tr key={r.revision}>
+          <td>#{r.revision}</td><td>{labelOf(DISPOSITION,r.disposition)}</td><td>{r.reason??'—'}</td><td>{r.edited_by??'—'}</td><td>{r.edited_at??'—'}</td>
+          <td><details><summary>展开</summary><pre>{JSON.stringify(r.candidate??{},null,2)}</pre></details></td>
+        </tr>)}
+      </tbody></table></div>}
+    </details>
   </details>;
 }
