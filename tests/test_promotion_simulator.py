@@ -89,6 +89,13 @@ class PromotionSimulatorTests(unittest.TestCase):
         shutil.copyfile(self.base_sandbox, target)
         return target
 
+    def _staging_copy(self, name: str) -> Path:
+        # throwaway copy of the shared staging fixture so test-local INSERT/UPDATE
+        # never mutates staging_snap (other tests assert staging is byte-identical)
+        target = self.root / name
+        shutil.copyfile(self.staging_db, target)
+        return target
+
     def _entity_name(self, path: Path) -> str:
         with closing(storage.connect(path, readonly=True)) as c:
             return c.execute("SELECT name FROM entities WHERE id=?", (self.entity_id,)).fetchone()[0]
@@ -280,6 +287,110 @@ class PromotionSimulatorTests(unittest.TestCase):
         # no --dry-run and no --sandbox-db → exit 3, formal write path stays closed
         code = psf.main(["--staging-db", str(self.staging_db), "--selection", "asset_id=char-ready"])
         self.assertEqual(code, psf.EXIT_WRITE_REJECTED)
+
+    def test_operator_optional_passes_auth_gate(self):
+        # 补充锁定：operator 仅显示/兼容，缺省不应拒绝；认证字段必填才门禁。
+        sandbox = self._fresh_sandbox("op_optional.db")
+        report, code = psf.run_simulation(
+            staging_db=self.staging_db, sandbox_db=sandbox,
+            selection_spec="asset_id=char-ready", manifest_path=None, expected_revisions=None,
+            environment="sandbox", operator=None, reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code, psf.EXIT_OK)
+        self.assertEqual(report["candidates"][0]["result"], "applied")
+        with closing(storage.connect(sandbox, readonly=True)) as c:
+            row = c.execute("SELECT operator, principal_id FROM promotion_audits "
+                            "WHERE asset_id='char-ready'").fetchone()
+        self.assertEqual(row["operator"], "")   # None → 空串，不构成批准身份
+        self.assertEqual(row["principal_id"], "u123")
+
+    def test_no_force_overwrite_cli_option_exists(self):
+        # 补充锁定：不存在 --force / --overwrite 等绕过 409 冲突的强制覆盖选项。
+        for flag in ("--force", "--overwrite", "--force-conflict", "--ignore-conflict"):
+            with self.assertRaises(SystemExit) as cm:
+                psf.main(["--staging-db", str(self.staging_db), "--selection",
+                          "asset_id=char-ready", flag])
+            self.assertEqual(cm.exception.code, 2, f"{flag} should be an unknown option")
+
+    def test_conflict_resolved_only_by_bumping_revision_not_force(self):
+        # 补充锁定：同 (env, asset_id, source_revision) 不同 content → 409 且不写入；
+        # 仅当 bump source_revision（重新预演）后才可继续，不存在强制覆盖路径。
+        staging = self._staging_copy("staging_bump.db")
+        with closing(sqlite3.connect(staging)) as db:
+            pkg = "f" * 64
+            _insert_asset(db, pkg, "char-bump", "batch-s", "character", "lb",
+                          {"name": "旧"}, [{"source_id": self.source_id}], [])
+            _insert_rev(db, "char-bump", 1, {"name": "旧", "gender": "男"}, "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("char-bump", 1, "primary", 0, "旧", self.entity_id, "confirmed", "match"))
+            db.commit()
+        sandbox = self._fresh_sandbox("bump.db")
+        r1, c1 = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                    selection_spec="asset_id=char-bump", manifest_path=None,
+                                    expected_revisions=None, environment="sandbox",
+                                    operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(c1, psf.EXIT_OK)
+        self.assertEqual(r1["candidates"][0]["result"], "applied")
+        # 篡改 staging 候选内容（同 source_revision=1）→ content_hash 与已存审计行不一致 → 409
+        with closing(sqlite3.connect(staging)) as db:
+            db.execute("UPDATE staging_asset_revisions SET candidate_json=? WHERE asset_id=? AND revision=1",
+                       (json.dumps({"name": "新", "gender": "女"}, ensure_ascii=False), "char-bump"))
+            db.commit()
+        name_before = self._entity_name(sandbox)
+        count_before = self._audit_count(sandbox)
+        r2, c2 = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                    selection_spec="asset_id=char-bump", manifest_path=None,
+                                    expected_revisions=None, environment="sandbox",
+                                    operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(c2, psf.EXIT_OK)
+        self.assertEqual(r2["candidates"][0]["result"], "conflict_409")
+        self.assertEqual(self._audit_count(sandbox), count_before)
+        self.assertEqual(self._entity_name(sandbox), name_before)
+        # 唯一合法恢复：bump 到新 revision（重新预演）→ source_revision 变化，无冲突 → applied
+        # （staging_entity_resolutions 为资产级确认，不随 revision 重复插入）
+        with closing(sqlite3.connect(staging)) as db:
+            _insert_rev(db, "char-bump", 2, {"name": "新", "gender": "女"}, "accepted", "ok")
+            db.commit()
+        r3, c3 = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                    selection_spec="asset_id=char-bump", manifest_path=None,
+                                    expected_revisions=None, environment="sandbox",
+                                    operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(c3, psf.EXIT_OK)
+        self.assertEqual(r3["candidates"][0]["result"], "applied")
+        self.assertEqual(r3["candidates"][0]["source_revision"], 2)
+        self.assertEqual(self._entity_name(sandbox), "新")
+
+    def test_unmapped_structure_fields_blocked_not_dropped(self):
+        # 补充锁定：aliases/sources/provenance/relations 无规范结构前 → unmapped_field blocked，
+        # 不丢弃、不塞入 JSON、不猜测；blocker 必须列出这些字段。
+        staging = self._staging_copy("staging_struct.db")
+        with closing(sqlite3.connect(staging)) as db:
+            pkg = "g" * 64
+            _insert_asset(db, pkg, "char-struct", "batch-s", "character", "ls",
+                          {"name": "丁"}, [{"source_id": self.source_id}], [])
+            _insert_rev(db, "char-struct", 1,
+                        {"name": "丁", "gender": "男",
+                         "aliases": ["别名"], "sources": [{"x": 1}],
+                         "provenance": [{"field_path": "name"}], "relations": [{"target": "t"}]},
+                        "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("char-struct", 1, "primary", 0, "丁", self.entity_id, "confirmed", "match"))
+            db.commit()
+        sandbox = self._fresh_sandbox("struct.db")
+        name_before = self._entity_name(sandbox)
+        r, code = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                     selection_spec="asset_id=char-struct", manifest_path=None,
+                                     expected_revisions=None, environment="sandbox",
+                                     operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code, psf.EXIT_OK)
+        cand = r["candidates"][0]
+        self.assertEqual(cand["decision"], "blocked")
+        unmapped = next((b for b in cand["blockers"] if b["code"] == "unmapped_field"), None)
+        self.assertIsNotNone(unmapped, "unmapped_field blocker required")
+        for f in ("aliases", "sources", "provenance", "relations"):
+            self.assertIn(f, unmapped["fields"], f"{f} must be surfaced, not dropped/JSON-stuffed")
+        # 不写入：零审计行、实体不变
+        self.assertEqual(self._audit_count(sandbox), 0)
+        self.assertEqual(self._entity_name(sandbox), name_before)
 
 
 if __name__ == "__main__":
