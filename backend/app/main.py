@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -1574,9 +1574,13 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
         if distinct_ids:
             qmarks=",".join("?"*len(distinct_ids))
             existing_sources={row["id"] for row in rows(c, f"SELECT id FROM source_references WHERE id IN ({qmarks})", distinct_ids)}
+        try:
+            reg=promotion_mapping.load(); reg_version=reg["registry_version"]; reg_kinds=len(reg["kinds"]); reg_error=None
+        except promotion_mapping.RegistryError as exc:
+            reg_version=None; reg_kinds=0; reg_error=str(exc)
         items=[]
         for d in decoded:
-            r=d["row"]; aid=r["asset_id"]; disp=r["disposition"] or "unreviewed"; reason=r["reason"]
+            r=d["row"]; aid=r["asset_id"]; disp=r["disposition"] or "unreviewed"; reason=r["reason"]; kind=r.get("kind")
             eligible = disp=="accepted" and bool((reason or "").strip())
             blockers=[]
             if disp!="accepted":
@@ -1585,57 +1589,97 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
             elif not (reason or "").strip():
                 blockers.append({"category":"missing","code":"accepted_reason_blank",
                                  "message":"accepted 候选 reason 为空（违反锁定 CHECK，属异常数据）","severity":"blocking"})
+            if reg_error:
+                blockers.append({"category":"mapping","code":"registry_invalid",
+                                 "message":"mapping registry 加载失败："+reg_error,"severity":"blocking"})
+                kind_mapping=None
+            else:
+                kind_mapping=promotion_mapping.get_kind_mapping(kind)
+                if kind_mapping is None:
+                    blockers.append({"category":"mapping","code":"missing_kind_mapping",
+                                     "message":f"kind={kind!r} 未在 mapping registry 声明，缺少 kind→entity_type 映射（不按名称推断）",
+                                     "severity":"blocking"})
+            cands=d["cand"] if isinstance(d["cand"],dict) else {}
+            _mapped_keys, unmapped_keys = promotion_mapping.classify_candidate_fields(kind, cands)
+            if kind_mapping is not None and unmapped_keys:
+                blockers.append({"category":"mapping","code":"unmapped_field",
+                                 "message":"候选含未在字段映射契约中列出的字段："+", ".join(sorted(unmapped_keys)[:5]),
+                                 "severity":"blocking","fields":sorted(unmapped_keys)})
             ref_ids=d["ref_ids"]
             missing_srcs=[sid for sid in sorted(set(ref_ids)) if sid not in existing_sources]
+            resolvable=[sid for sid in sorted(set(ref_ids)) if sid in existing_sources]
             if missing_srcs:
                 blockers.append({"category":"source_evidence","code":"source_ref_unresolvable",
                                  "message":"引用了不存在的来源： "+", ".join(missing_srcs[:5]),"severity":"blocking"})
             elif not ref_ids:
                 blockers.append({"category":"missing","code":"no_source_evidence",
-                                 "message":"未提供来源证据（是否阻塞晋升待确认，未决问题 P-A-5）","severity":"blocking"})
-            target_id=None
+                                 "message":"未提供来源证据（P-A-5：可晋升候选至少需一条可解析且可关联的来源）","severity":"blocking"})
+            elif kind_mapping is not None and not (_mapped_keys & set(cands)):
+                blockers.append({"category":"source_evidence","code":"source_evidence_unrelatable",
+                                 "message":"来源可解析但无法关联到任何已映射候选字段","severity":"blocking"})
+            target_id=None; target_match="none"
             if {"staging_entity_resolutions"}<=actual:
-                trow=one(c,"SELECT target_entity_id FROM staging_entity_resolutions WHERE asset_id=? AND status='confirmed' ORDER BY position LIMIT 1",(aid,))
-                target_id=trow["target_entity_id"] if trow else None
-            if not target_id:
+                trows=rows(c,"SELECT target_entity_id FROM staging_entity_resolutions WHERE asset_id=? AND status='confirmed' ORDER BY position",(aid,))
+                confirmed=[t["target_entity_id"] for t in trows]
+                if len(confirmed)==0:
+                    blockers.append({"category":"target_entity","code":"no_confirmed_target",
+                                     "message":"未解析到 confirmed 目标实体（P-A-2：不自动新建、不模糊匹配）","severity":"blocking"})
+                elif len(confirmed)>1:
+                    target_match="multiple"
+                    blockers.append({"category":"target_entity","code":"multiple_confirmed_targets",
+                                     "message":"解析到多条 confirmed 目标实体： "+", ".join(confirmed[:5]),"severity":"blocking"})
+                else:
+                    target_id=confirmed[0]; target_match="exact_single"
+            else:
                 blockers.append({"category":"target_entity","code":"no_confirmed_target",
-                                 "message":"未解析到 confirmed 目标实体（staging→formal 映射规则未定义，未决问题 P-A-2）","severity":"blocking"})
+                                 "message":"未解析到 confirmed 目标实体（staging_entity_resolutions 表不存在）","severity":"blocking"})
             raw=r["original_payload_json"] or ""
             summary_obj={"sha256":hashlib.sha256(raw.encode("utf-8")).hexdigest(),
                          "top_level_keys":list(d["orig"].keys()) if isinstance(d["orig"],dict) else [],
                          "byte_length":len(raw.encode("utf-8"))}
-            kind_specific=[TYPES[r["kind"]]] if r.get("kind") in TYPES else []
+            ft=promotion_mapping.formal_tables_for_kind(kind)
             diff={"available":False,"reason":"未解析到目标实体，无法生成 formal 对比","changes":[]}
-            if target_id:
+            if kind_mapping is None:
+                diff={"available":False,"reason":"kind 未在 mapping registry 声明，无法基于字段契约生成 diff","changes":[]}
+            elif target_id and target_match=="exact_single":
                 ent=one(c,"SELECT id,name,entity_type,description,source_type,canon_status,status,current_version FROM entities WHERE id=?",(target_id,))
                 if ent:
                     detail={}
-                    t=TYPES.get(ent["entity_type"])
+                    t=kind_mapping["dedicated_table"]
                     if t:
                         drow=one(c,f"SELECT * FROM {t} WHERE entity_id=?",(target_id,))
                         if drow: detail=drow
                     changes=[]
-                    cands=d["cand"] if isinstance(d["cand"],dict) else {}
-                    for k,v in cands.items():
-                        formal_val=ent.get(k) if k in ent else detail.get(k) if k in (detail or {}) else None
-                        op="unchanged" if formal_val==v else ("changed" if formal_val is not None else "added")
-                        changes.append({"field":k,"candidate":v,"formal_current":formal_val,"op":op})
+                    for field, spec in kind_mapping["field_mapping"].items():
+                        if field not in cands: continue
+                        formal_val=ent.get(spec["target_column"]) if spec["target_table"]=="entities" else detail.get(spec["target_column"])
+                        op="unchanged" if formal_val==cands[field] else ("changed" if formal_val is not None else "added")
+                        changes.append({"field":field,"target":f"{spec['target_table']}.{spec['target_column']}",
+                                        "candidate":cands[field],"formal_current":formal_val,"op":op})
                     diff={"available":True,"reason":None,"changes":changes}
+            decision_codes=promotion_decisions.decision_codes_for_blockers(blockers)
+            review_decision=promotion_decisions.review_decision(decision_codes)
             items.append({
-                "asset_id":aid,"unit":r.get("unit"),"kind":r.get("kind"),"local_id":r.get("local_id"),
+                "asset_id":aid,"unit":r.get("unit"),"kind":kind,"local_id":r.get("local_id"),
                 "current":{"revision":r["revision"] or 0,"disposition":disp,"reason":reason,
                            "expected_revision_matches":(expected.get(aid)==(r["revision"] or 0)) if expected else None},
                 "eligible":eligible,"blockers":blockers,
+                "mapping":{"defined":kind_mapping is not None,
+                           "entity_type":kind_mapping["entity_type"] if kind_mapping else None,
+                           "dedicated_table":kind_mapping["dedicated_table"] if kind_mapping else None,
+                           "registry_version":reg_version,"unmapped_fields":sorted(unmapped_keys)},
+                "decision_codes":decision_codes,"review_decision":review_decision,
                 "original_payload_summary":summary_obj,"original_payload":d["orig"],"candidate":d["cand"],
-                "target_entity":{"resolved_target_id":target_id,"kind":r.get("kind"),
-                                 "candidate_name":(d["cand"] or {}).get("name") if isinstance(d["cand"],dict) else None,
-                                 "mapping_defined":False,"note":"推导规则不足，仅列出已有信息，不自行映射到 formal 实体"},
+                "target_entity":{"resolved_target_id":target_id,"kind":kind,"match":target_match,
+                                 "candidate_name":cands.get("name") if isinstance(cands,dict) else None,
+                                 "mapping_defined":kind_mapping is not None,
+                                 "note":"目标实体仅接受 confirmed 精确匹配；映射严格来自 mapping registry"},
                 "source_evidence":{"source_refs":d["srefs"],"reference_candidates":d["rcands"],
                                    "resolvable":[{"source_id":sid,"exists":sid in existing_sources} for sid in sorted(set(ref_ids))],
-                                   "missing":missing_srcs},
-                "formal_tables":{"universal":list(_FORMAL_UNIVERSAL_TABLES),"kind_specific":kind_specific,
-                                 "note":"仅列既有锁定表名（schema.sql 中存在），不新增表；实际写入表集由未定义的 staging→formal 映射规则决定（未决问题 P-A-3），本清单为依据既有 apply()/TYPES 约定的推测性投影，非权威"},
-                "diff":diff,
+                                   "missing":missing_srcs,
+                                   "relatable":bool(kind_mapping and resolvable and (_mapped_keys & set(cands)))},
+                "unmapped_fields":sorted(unmapped_keys),
+                "formal_tables":ft,"diff":diff,
             })
         not_found=[aid for aid in requested_ids if aid not in cur_rev] if selection_mode=="asset_ids" else []
         blocker_counts={}
@@ -1648,13 +1692,24 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
                                     "message":"正式目录未就绪：缺失 "+str(len(s9["formal_target"]["missing_tables"]))+" 张表",
                                     "severity":"blocking"})
             blocker_counts["schema_incompatible"]=blocker_counts.get("schema_incompatible",0)+1
+        if reg_error:
+            blockers_global.append({"category":"mapping","code":"registry_invalid",
+                                    "message":"mapping registry 加载失败："+reg_error,"severity":"blocking"})
+            blocker_counts["mapping"]=blocker_counts.get("mapping",0)+1
+        decision_summary={"ready":0,"needs_more_evidence":0,"blocked":0,"revision_conflict":0,"already_applied":0}
+        for it in items:
+            rd=it.get("review_decision")
+            if rd in decision_summary: decision_summary[rd]+=1
         ready=sum(1 for it in items if it["eligible"] and not it["blockers"])
         sel_value=asset_id or unit or ",".join(requested_ids)
         return {"available":True,"read_only":True,"generated_at":now(),
                 "selection":{"mode":selection_mode,"value":sel_value,"requested_count":len(requested_ids) if selection_mode=="asset_ids" else 1},
                 "environment":env,"schema":schema_info,
+                "mapping_registry":{"version":reg_version,"schema_version":9,"kinds_enabled":reg_kinds,
+                                    "loaded":reg_error is None,"error":reg_error},
                 "summary":{"total":total,"eligible":sum(1 for it in items if it["eligible"]),
-                           "ready":ready,"blocked":sum(1 for it in items if it["blockers"]),"blocker_counts":blocker_counts},
+                           "ready":ready,"blocked":sum(1 for it in items if it["blockers"]),
+                           "blocker_counts":blocker_counts,"decision":decision_summary},
                 "blockers_global":blockers_global,"items":items,"not_found":not_found}
 
 def catalog_facets_v2():

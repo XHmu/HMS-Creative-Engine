@@ -1,0 +1,88 @@
+{
+  "registry_version": "1.0.0",
+  "schema_version": 9,
+  "purpose": "read-only-promotion-preview-and-dry-run",
+  "sources": {
+    "main_TYPES": {"ref": "backend/app/main.py:38", "note": "既有 entity_type → 专属表 约定"},
+    "main_ENTITY_TYPES": {"ref": "backend/app/main.py:39", "note": "封闭实体类型集合"},
+    "main_FIELDS": {"ref": "backend/app/main.py:43-48", "note": "各 entity_type 的 detail 字段白名单"},
+    "main_apply": {"ref": "backend/app/main.py:116-192", "note": "Entry 模型与 apply() 写入字段契约、规范化规则、子表结构"},
+    "schema_sql_entities": {"ref": "backend/schema.sql:2", "note": "entities 表列定义"},
+    "schema_sql_universal": {"ref": "backend/schema.sql:5-8,15-16", "note": "entity_aliases/entity_sources/field_provenance/entity_relations 列定义"},
+    "schema_sql_profiles": {"ref": "backend/schema.sql:9-12", "note": "四张专属表列定义"},
+    "staging_schema_kind": {"ref": "HMS-SCHEMA-002/staging_schema.sql:9-17", "note": "staging_assets.kind 为自由文本（无 CHECK 枚举）"}
+  },
+  "universal_tables": ["entities", "entity_aliases", "entity_sources", "field_provenance", "entity_relations"],
+  "shared_entity_fields": {
+    "name": {"target_table": "entities", "target_column": "name", "type": "TEXT", "nullable": false, "normalization": "strip", "source": "main_apply", "conflict_behavior": "changed"},
+    "description": {"target_table": "entities", "target_column": "description", "type": "TEXT", "nullable": true, "normalization": "none", "source": "main_apply", "conflict_behavior": "changed"},
+    "source_type": {"target_table": "entities", "target_column": "source_type", "type": "TEXT", "nullable": false, "normalization": "enum(SOURCE_TYPES)", "source": "main_apply", "conflict_behavior": "changed"},
+    "canon_status": {"target_table": "entities", "target_column": "canon_status", "type": "TEXT", "nullable": false, "normalization": "enum(STATUS)", "source": "main_apply", "conflict_behavior": "changed"}
+  },
+  "kinds": {
+    "character": {
+      "entity_type": "character",
+      "entity_type_source": "main_ENTITY_TYPES",
+      "dedicated_table": "character_profiles",
+      "dedicated_table_source": "main_TYPES",
+      "universal_tables_source": "main_apply",
+      "detail_fields": {
+        "gender": {"target_column": "gender", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "race_id": {"target_column": "race_id", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "birth_date": {"target_column": "birth_date", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "origin_location_id": {"target_column": "origin_location_id", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "faction_id": {"target_column": "faction_id", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "personality_json": {"target_column": "personality_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "appearance_json": {"target_column": "appearance_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "background": {"target_column": "background", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "biography": {"target_column": "biography", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "extra_data": {"target_column": "extra_data", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"}
+      }
+    },
+    "profession": {
+      "entity_type": "profession",
+      "entity_type_source": "main_ENTITY_TYPES",
+      "dedicated_table": "professions",
+      "dedicated_table_source": "main_TYPES",
+      "universal_tables_source": "main_apply",
+      "detail_fields": {
+        "profession_category": {"target_column": "profession_category", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "parent_profession_id": {"target_column": "parent_profession_id", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "base_attributes_json": {"target_column": "base_attributes_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "growth_rules_json": {"target_column": "growth_rules_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "special_traits_json": {"target_column": "special_traits_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "is_advanced": {"target_column": "is_advanced", "type": "INTEGER", "nullable": true, "normalization": "int_bool", "source": "main_FIELDS"}
+      }
+    },
+    "skill": {
+      "entity_type": "skill",
+      "entity_type_source": "main_ENTITY_TYPES",
+      "dedicated_table": "skills",
+      "dedicated_table_source": "main_TYPES",
+      "universal_tables_source": "main_apply",
+      "detail_fields": {
+        "skill_category": {"target_column": "skill_category", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "skill_rank": {"target_column": "skill_rank", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "max_level": {"target_column": "max_level", "type": "INTEGER", "nullable": true, "normalization": "int_nonneg", "source": "main_FIELDS"},
+        "profession_id": {"target_column": "profession_id", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "acquisition_methods_json": {"target_column": "acquisition_methods_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "prerequisites_json": {"target_column": "prerequisites_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"}
+      }
+    },
+    "equipment": {
+      "entity_type": "equipment",
+      "entity_type_source": "main_ENTITY_TYPES",
+      "dedicated_table": "equipment",
+      "dedicated_table_source": "main_TYPES",
+      "universal_tables_source": "main_apply",
+      "detail_fields": {
+        "equipment_type": {"target_column": "equipment_type", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "quality": {"target_column": "quality", "type": "TEXT", "nullable": true, "normalization": "str", "source": "main_FIELDS"},
+        "required_level": {"target_column": "required_level", "type": "INTEGER", "nullable": true, "normalization": "int_nonneg", "source": "main_FIELDS"},
+        "attribute_effects_json": {"target_column": "attribute_effects_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "special_effects_json": {"target_column": "special_effects_json", "type": "JSON", "nullable": true, "normalization": "json_field", "source": "main_FIELDS"},
+        "durability": {"target_column": "durability", "type": "REAL", "nullable": true, "normalization": "real_range", "source": "main_FIELDS"}
+      }
+    }
+  }
+}

@@ -4,17 +4,19 @@ type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
 type Row=Record<string,any>;
 
 const DISPOSITION:Row={unreviewed:'未审核',needs_review:'待人工审核',accepted:'已接受',duplicate:'重复',rejected:'已拒绝',unsupported:'不支持'};
-const BLOCKER_CAT:Row={review_status:'审核状态',missing:'缺失',source_evidence:'来源证据',schema_incompatible:'Schema 不兼容',conflict:'冲突',target_entity:'目标实体'};
+const BLOCKER_CAT:Row={review_status:'审核状态',missing:'缺失',source_evidence:'来源证据',schema_incompatible:'Schema 不兼容',conflict:'冲突',target_entity:'目标实体',mapping:'映射'};
+const DECISION:Row={ready:'就绪',needs_more_evidence:'待补证据',blocked:'阻塞',revision_conflict:'修订冲突',already_applied:'已处理'};
+const DECISION_COLOR:Row={ready:'#2a7',needs_more_evidence:'#c80',blocked:'#c33',revision_conflict:'#c33',already_applied:'#666'};
 const labelOf=(m:Row,k:any)=>k===null||k===undefined?'—':(m[k]??String(k));
 
-const OFFLINE_GUIDE = `# 离线晋升命令（本轮未实现执行路径，仅为合同建议形态）
-# 待后续明确批准后开发；执行前请先在临时环境完成本页预演。
+const OFFLINE_GUIDE = `# 离线 dry-run 报告（本阶段仅实现 --dry-run；非 dry-run 写入一律拒绝）
 python -B -m tools.promote_staging_to_formal \\
   --staging-db <temp-data-dir>/hms.db \\
   --formal-db <formal-data-dir>/hms.db \\
   --selection asset_ids=asset-a1,asset-a2 \\
   --operator <操作者> --reason "<审批理由>" \\
-  --expected-revisions '{"asset-a1":3}' --dry-run        # 先预演，确认无阻塞后去掉 --dry-run`;
+  --expected-revisions '{"asset-a1":3}' --dry-run
+# 去掉 --dry-run 将被拒绝（退出码 3）：未获批准 / 本阶段未实现正式写入路径。`;
 
 export default function PromotionGate({api}:{api:Api}){
   const [mode,setMode]=useState<'preview'|'gate'>('preview');
@@ -124,9 +126,15 @@ export default function PromotionGate({api}:{api:Api}){
       <div className="cards">
         <div className="card"><span>候选总数</span><b>{data.summary?.total??0}</b></div>
         <div className="card"><span>可晋升（通过审核门槛）</span><b>{data.summary?.eligible??0}</b></div>
-        <div className="card"><span>就绪（无阻塞）</span><b>{data.summary?.ready??0}</b></div>
-        <div className="card"><span>有阻塞</span><b>{data.summary?.blocked??0}</b></div>
+        <div className="card"><span>就绪（无阻塞）</span><b>{data.summary?.decision?.ready??data.summary?.ready??0}</b></div>
+        <div className="card"><span>待补证据</span><b>{data.summary?.decision?.needs_more_evidence??0}</b></div>
+        <div className="card"><span>阻塞</span><b>{data.summary?.decision?.blocked??data.summary?.blocked??0}</b></div>
+        <div className="card"><span>修订冲突</span><b>{data.summary?.decision?.revision_conflict??0}</b></div>
       </div>
+      {data.mapping_registry&&<div className="inset"><b>映射注册表</b>
+        <span>版本 {data.mapping_registry.version??'—'} · 启用 kind {data.mapping_registry.kinds_enabled??0}</span>
+        {data.mapping_registry.loaded===false&&<span className="notice error" style={{marginLeft:8}}>registry 加载失败，全部候选按映射缺失阻塞</span>}
+      </div>}
       {data.blockers_global?.length>0&&<div className="inset"><b>预演级阻塞</b>
         {data.blockers_global.map((b:Row,i:number)=><p key={i}>[{labelOf(BLOCKER_CAT,b.category)}] {b.message}</p>)}</div>}
       {Object.keys(blockerCounts).length>0&&<div className="inset"><b>阻塞分类统计</b>
@@ -134,7 +142,7 @@ export default function PromotionGate({api}:{api:Api}){
 
       {mode==='gate'&&<div className="inset">
         <h3>离线执行指引</h3>
-        <p className="quality-note">本页不提供执行晋升 / 写入正式 / 在线迁移的按钮。正式写入须在离线工具中人工批准后执行（下方命令为合同建议形态，<b>本轮未实现</b>）。</p>
+        <p className="quality-note">本页不提供执行晋升 / 写入正式 / 在线迁移的按钮。离线 <code>--dry-run</code> 报告已实现；正式写入执行路径本轮未实现，须离线工具人工批准后执行。</p>
         <pre style={{whiteSpace:'pre-wrap',background:'#f6f6f6',padding:8,borderRadius:4}}>{OFFLINE_GUIDE}</pre>
       </div>}
 
@@ -160,7 +168,7 @@ export default function PromotionGate({api}:{api:Api}){
 function ItemTable({items,onOpen,selectedId,showBlockers}:{items:Row[];onOpen:(it:Row)=>void;selectedId?:string;showBlockers?:boolean}){
   if(!items.length)return <p className="notice">没有匹配的候选。</p>;
   return <div className="tablewrap"><table><thead><tr>
-    <th>资产</th><th>类型</th><th>单元</th><th>修订</th><th>状态</th><th>可晋升</th><th>阻塞</th><th></th>
+    <th>资产</th><th>类型</th><th>单元</th><th>修订</th><th>状态</th><th>可晋升</th><th>决策</th><th>阻塞</th><th></th>
   </tr></thead><tbody>
     {items.map(it=><tr key={it.asset_id} style={selectedId===it.asset_id?{background:'#eef'}:undefined}>
       <td>{it.local_id??'—'}<small>{it.asset_id}</small></td>
@@ -168,6 +176,7 @@ function ItemTable({items,onOpen,selectedId,showBlockers}:{items:Row[];onOpen:(i
       <td>r{it.current?.revision??0}</td>
       <td>{labelOf(DISPOSITION,it.current?.disposition)}</td>
       <td>{it.eligible?<b style={{color:'#2a7'}}>是</b>:'否'}</td>
+      <td>{it.review_decision?<b style={{color:DECISION_COLOR[it.review_decision]??'#333'}}>{labelOf(DECISION,it.review_decision)}</b>:'—'}</td>
       <td>{(it.blockers??[]).length?<span style={{color:'#c33'}}>{it.blockers.length}</span>:'—'}</td>
       <td><button className="light" onClick={()=>onOpen(it)}>查看详情</button></td>
     </tr>)}
@@ -189,6 +198,12 @@ function AssetDetail({item,onClose}:{item:Row;onClose:()=>void}){
     {blockers.length>0&&<div className="inset"><b>阻塞项</b>
       {blockers.map((b:Row,i:number)=><p key={i}>[{labelOf(BLOCKER_CAT,b.category)}] {b.message}</p>)}
     </div>}
+    <div className="twocol">
+      <p>决策码：<b style={{color:DECISION_COLOR[item.review_decision]??'#333'}}>{labelOf(DECISION,item.review_decision)}</b>
+        {(item.decision_codes??[]).length>0&&<small>（{(item.decision_codes as string[]).map(c=>labelOf(DECISION,c)).join('、')}）</small>}</p>
+      <p>映射：{item.mapping?.defined?<>entity_type=<b>{item.mapping.entity_type}</b> · 专属表 <b>{item.mapping.dedicated_table??'—'}</b> · registry {item.mapping.registry_version}</>:<span style={{color:'#c33'}}>kind 未映射（缺少映射 → 阻塞）</span>}</p>
+      {(item.unmapped_fields??[]).length>0&&<p className="notice error">未映射字段（不得写入）：{(item.unmapped_fields as string[]).join('、')}</p>}
+    </div>
     <details><summary>原始 payload（只读摘要）</summary>
       <p>SHA256：<code>{item.original_payload_summary?.sha256}</code></p>
       <p>顶层键：{(item.original_payload_summary?.top_level_keys??[]).join(', ')||'—'} · 字节数：{item.original_payload_summary?.byte_length??0}</p>
@@ -202,9 +217,9 @@ function AssetDetail({item,onClose}:{item:Row;onClose:()=>void}){
       </tbody></table></div>}
       {(item.source_evidence?.missing??[]).length>0&&<p className="notice error">缺失来源：{(item.source_evidence.missing as string[]).join('、')}</p>}
     </details>
-    <details><summary>将写入的 formal 表（推测性投影，非权威）</summary>
+    <details><summary>将写入的 formal 表（registry 投影，严格只读）</summary>
       <p>{item.formal_tables?.note??''}</p>
-      <p>通用表：{(item.formal_tables?.universal??[]).join('、')}</p>
+      <p>通用表：{(item.formal_tables?.universal??[]).join('、')||'—'}</p>
       <p>类型专属表：{(item.formal_tables?.kind_specific??[]).join('、')||'—'}</p>
     </details>
     <details open><summary>预演 diff（只读）</summary>

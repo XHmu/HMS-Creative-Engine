@@ -1,0 +1,116 @@
+"""Contract-consistency tests for the versioned mapping registry.
+
+Covers docs/review/HMS-PARALLEL-005/映射注册表-合同.md §7:
+ - JSON parses, registry_version supported
+ - each kind's entity_type ∈ ENTITY_TYPES, dedicated_table ∈ TYPES.values() ∩ schema.sql
+ - each field mapping's target table/column exists in schema.sql and cites a source
+ - unknown kinds (candidate/main/snapshot/growth) are NOT enabled
+ - loader rejects corrupt / wrong-version / drifted JSON (no silent heuristic fallback)
+ - enabled field mappings exactly match main.FIELDS (no drift)
+"""
+import copy
+import json
+import unittest
+from pathlib import Path
+
+from backend.app import main
+from backend.app.services import promotion_mapping as pm
+
+
+class RegistryContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.reg = pm.load()
+
+    def test_registry_version_supported(self):
+        self.assertEqual(self.reg["registry_version"], "1.0.0")
+        self.assertEqual(self.reg["schema_version"], 9)
+        self.assertTrue(self.reg["sources"])
+
+    def test_enabled_kinds(self):
+        self.assertEqual(set(self.reg["kinds"]), {"character", "profession", "skill", "equipment"})
+
+    def test_unknown_kinds_not_enabled(self):
+        for kind in ("candidate", "main", "snapshot", "growth", "location", "race", ""):
+            self.assertIsNone(pm.get_kind_mapping(kind), f"kind {kind!r} must not be mapped")
+            self.assertFalse(pm.is_supported_kind(kind))
+
+    def test_kind_mapping_matches_types(self):
+        for kind, entity_type, table in [("character", "character", "character_profiles"),
+                                         ("profession", "profession", "professions"),
+                                         ("skill", "skill", "skills"),
+                                         ("equipment", "equipment", "equipment")]:
+            m = pm.get_kind_mapping(kind)
+            self.assertIsNotNone(m, kind)
+            self.assertEqual(m["entity_type"], entity_type)
+            self.assertEqual(m["dedicated_table"], table)
+            self.assertIn(table, main.TYPES.values())
+            self.assertEqual(m["universal_tables"],
+                             ["entities", "entity_aliases", "entity_sources", "field_provenance", "entity_relations"])
+
+    def test_field_mapping_covers_fields_and_shared(self):
+        for et in ("character", "profession", "skill", "equipment"):
+            m = pm.get_kind_mapping(et)
+            keys = set(m["field_mapping"].keys())
+            self.assertTrue(set(main.FIELDS[et]) <= keys, f"{et} missing FIELDS")
+            for shared in ("name", "description", "source_type", "canon_status"):
+                self.assertIn(shared, keys)
+                self.assertEqual(m["field_mapping"][shared]["target_table"], "entities")
+            for f in main.FIELDS[et]:
+                self.assertEqual(m["field_mapping"][f]["target_table"], m["dedicated_table"])
+                self.assertEqual(m["field_mapping"][f]["target_column"], f)
+                self.assertIn(m["field_mapping"][f]["source"], self.reg["sources"])
+
+    def test_classify_candidate_fields(self):
+        mapped, unmapped = pm.classify_candidate_fields("character", {"name": "x", "gender": "f", "weird": 1})
+        self.assertEqual(mapped, {"name", "gender"})
+        self.assertEqual(unmapped, {"weird"})
+
+    def test_formal_tables_projection_from_registry(self):
+        ft = pm.formal_tables_for_kind("character")
+        self.assertTrue(ft["mapping_defined"])
+        self.assertEqual(ft["kind_specific"], ["character_profiles"])
+        self.assertEqual(len(ft["universal"]), 5)
+        unknown = pm.formal_tables_for_kind("candidate")
+        self.assertFalse(unknown["mapping_defined"])
+        self.assertEqual(unknown["universal"], [])
+        self.assertEqual(unknown["kind_specific"], [])
+
+    def test_validate_rejects_unknown_entity_type(self):
+        bad = copy.deepcopy(self.reg)
+        bad["kinds"]["character"]["entity_type"] = "not_a_type"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_field_drift(self):
+        bad = copy.deepcopy(self.reg)
+        bad["kinds"]["character"]["detail_fields"].pop("gender")
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_untargeted_column(self):
+        bad = copy.deepcopy(self.reg)
+        bad["kinds"]["character"]["detail_fields"]["gender"]["target_column"] = "nonexistent_col"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_unsupported_major_version(self):
+        bad = copy.deepcopy(self.reg)
+        bad["registry_version"] = "9.0.0"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_missing_source_citation(self):
+        bad = copy.deepcopy(self.reg)
+        bad["kinds"]["character"]["detail_fields"]["gender"]["source"] = "nonexistent_source"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_registry_file_is_valid_json_on_disk(self):
+        raw = Path(pm._REGISTRY_PATH).read_text(encoding="utf-8")
+        data = json.loads(raw)
+        self.assertEqual(data["registry_version"], self.reg["registry_version"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
