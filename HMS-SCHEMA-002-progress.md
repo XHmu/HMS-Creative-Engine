@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：临时资产详情最新修订回归（2026-12-30）
+- 增加 staging asset detail 回归，确认详情接口返回最新 revision 和 candidate 内容，而非历史修订。
+- 定向 Schema 9 测试 34 项及完整 unittest 126 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：临时资产最新审核状态回归（2026-12-30）
 - 增加 staging disposition 过滤回归，确认查询使用每个 asset 的最新 revision，不返回过期审核状态。
 - 定向 Schema 9 测试 33 项及完整 unittest 125 项通过。
