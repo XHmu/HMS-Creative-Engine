@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：证据字段最小边界（2026-12-30）
+- Continuity、Observation 和 ObservationSourceLink 的 ID、名称、谓词及 field_path 字段拒绝空字符串，避免空目标或无法定位的证据链接。
+- 定向 Schema 9 测试 25 项及完整 unittest 117 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：证据重复关联回归（2026-12-30）
 - 新增内存数据库回归，确认同一 observation 重复 source/field/evidence 关联返回 409，防止重复证据边。
 - 定向 Schema 9 测试 25 项及完整 unittest 117 项通过。

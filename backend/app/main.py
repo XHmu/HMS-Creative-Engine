@@ -1247,20 +1247,20 @@ if (DIST/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=DIST/"ass
 # Reconstructed Schema 9 compatibility API
 class ContinuityCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str
-    name: str
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
     kind: Literal["canon", "fanwork", "original", "legacy_unresolved"]
     parent_id: str | None = None
 class ObservationSourceLink(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_id: str
-    field_path: str = "$"
+    source_id: str = Field(min_length=1)
+    field_path: str = Field(default="$", min_length=1)
     evidence_role: Literal["supports", "contradicts", "context"]
 class ObservationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str
-    subject_entity_id: str
-    predicate_key: str
+    id: str = Field(min_length=1)
+    subject_entity_id: str = Field(min_length=1)
+    predicate_key: str = Field(min_length=1)
     value_kind: Literal["number", "text", "boolean", "entity", "json", "unknown"]
     value_status: Literal["known", "explicit_zero", "unknown", "not_provided", "not_applicable", "derived", "temporary_unavailable"]
     value: Any = None
