@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：审核终态理由回归（2026-12-30）
+- 新增内存数据库回归，确认 rejected 等终态 disposition 缺失有效 reason 时返回 400 且不产生修订。
+- 定向 Schema 9 测试 24 项及完整 unittest 116 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：staging CAS 成功路径回归（2026-12-30）
 - 新增真实内存数据库回归，确认匹配 expected_revision 会追加下一版本并保存 accepted disposition。
 - 定向 Schema 9 测试 23 项及完整 unittest 115 项通过。

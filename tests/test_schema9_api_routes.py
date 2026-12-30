@@ -52,6 +52,24 @@ class Schema9ApiRouteTests(unittest.TestCase):
         self.assertEqual(result["revision"], 3)
         self.assertEqual(connection.execute("SELECT disposition FROM staging_asset_revisions WHERE asset_id=? AND revision=3", ("asset-2",)).fetchone()[0], "accepted")
 
+    def test_staging_patch_rejects_terminal_disposition_without_reason(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE staging_assets (asset_id TEXT PRIMARY KEY);
+            CREATE TABLE staging_asset_revisions (asset_id TEXT, revision INTEGER, candidate_json TEXT, disposition TEXT, reason TEXT, edited_by TEXT, edited_at TEXT);
+            INSERT INTO staging_assets VALUES ('asset-3');
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        payload = main.StagingAssetPatch(expected_revision=0, candidate={}, disposition="rejected", reason=" ")
+        with patch.object(main, "transaction", transaction), patch.object(main, "runtime_environment", lambda: "temp"):
+            with self.assertRaises(main.HTTPException) as raised:
+                main.patch_staging_asset_v2("asset-3", payload)
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_schema9_business_handlers_are_exposed(self):
         routes = {
             (route.path, method)
