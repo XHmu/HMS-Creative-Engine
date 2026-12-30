@@ -1488,6 +1488,175 @@ def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
         revision=current+1; c.execute("INSERT INTO staging_asset_revisions(asset_id,revision,candidate_json,disposition,reason,edited_by,edited_at) VALUES(?,?,?,?,?,?,?)",(asset_id,revision,json.dumps(payload.candidate,ensure_ascii=False,allow_nan=False),payload.disposition,payload.reason,"api",now()))
         return {"asset_id":asset_id,"revision":revision,"disposition":payload.disposition}
 
+_FORMAL_UNIVERSAL_TABLES = ["entities","entity_aliases","entity_sources","field_provenance","entity_relations"]
+def _extract_ref_ids(items):
+    ids=[]
+    for it in items or []:
+        if isinstance(it,str) and it.strip(): ids.append(it.strip())
+        elif isinstance(it,dict):
+            sid=it.get("source_id") or it.get("id")
+            if isinstance(sid,str) and sid.strip(): ids.append(sid.strip())
+    return ids
+
+def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions="", page=1, page_size=50):
+    """Read-only staging→formal promotion preview. Never writes staging or formal."""
+    if sum(bool(x) for x in (asset_id, unit, asset_ids)) != 1:
+        fail("需提供且仅提供一种选择方式（asset_id / unit / asset_ids）", 400)
+    with transaction() as c:
+        require_schema9(c)
+        actual={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        staging_enabled={"staging_assets","staging_asset_revisions"}<=actual
+        s9=schema9_status()
+        schema_info={"version":storage.version(c),"formal_target_ready":s9["formal_target"]["ready"],
+                     "formal_missing_tables":s9["formal_target"]["missing_tables"],"staging_enabled":staging_enabled}
+        env={"mode":runtime_environment()}
+        if not staging_enabled:
+            return {"available":False,"read_only":True,"message":"当前数据库没有 Schema 9 staging 目录",
+                    "schema":schema_info,"environment":env,
+                    "blockers_global":[{"category":"schema_incompatible","code":"staging_unavailable",
+                                        "message":"staging 目录不存在，无法晋升预演","severity":"blocking"}]}
+        expected={}
+        if expected_revisions:
+            try:
+                parsed=json.loads(expected_revisions)
+                if not isinstance(parsed,dict): raise ValueError
+                for k,v in parsed.items():
+                    if not isinstance(k,str) or type(v) is not int: raise ValueError
+                    expected[k]=v
+            except (ValueError,TypeError):
+                fail("expected_revisions 必须是 {asset_id: revision} 的 JSON 对象", 400)
+        where=[]; args=[]; requested_ids=[]; selection_mode="asset_id"
+        if asset_id:
+            where.append("a.asset_id=?"); args.append(asset_id); selection_mode="asset_id"
+        elif unit:
+            where.append("a.unit=?"); args.append(unit); selection_mode="unit"
+        else:
+            requested_ids=[x.strip() for x in asset_ids.split(",") if x.strip()]
+            if not requested_ids: fail("asset_ids 不能为空", 400)
+            if len(requested_ids)>200: fail("asset_ids 选择集最多 200 个", 400)
+            where.append("a.asset_id IN (%s)"%",".join("?"*len(requested_ids))); args.extend(requested_ids); selection_mode="asset_ids"
+        clause=" WHERE "+" AND ".join(where)
+        latest="FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)"
+        cols="a.asset_id,a.unit,a.kind,a.local_id,a.source_refs_json,a.reference_candidates_json,a.original_payload_json,r.revision,r.candidate_json,r.disposition,r.reason"
+        total=c.execute("SELECT count(*) "+latest+clause, args).fetchone()[0]
+        if unit:
+            page=max(1,int(page)); page_size=min(200,max(1,int(page_size))); off=(page-1)*page_size
+            raw_rows=rows(c, "SELECT "+cols+" "+latest+clause+" ORDER BY a.kind,a.local_id LIMIT ? OFFSET ?", args+[page_size,off])
+        else:
+            raw_rows=rows(c, "SELECT "+cols+" "+latest+clause+" ORDER BY a.kind,a.local_id", args)
+        if selection_mode=="asset_id" and not raw_rows:
+            fail("Schema 9 resource missing", 404)
+        cur_rev={r["asset_id"]: (r["revision"] or 0) for r in raw_rows}
+        conflicts=[]
+        for aid,exp in expected.items():
+            cur=cur_rev.get(aid)
+            if cur is None or cur!=exp:
+                conflicts.append({"asset_id":aid,"expected":exp,"current":cur})
+        if conflicts:
+            return JSONResponse({"code":409,"message":"部分暂存资产已更新，请重新读取后再预演","details":{"conflicts":conflicts}}, status_code=409)
+        # collect all referenced source ids in one pass
+        all_refs=[]
+        decoded=[]
+        for r in raw_rows:
+            try: srefs=json.loads(r["source_refs_json"]) if r.get("source_refs_json") else []
+            except (TypeError,json.JSONDecodeError): srefs=[]
+            try: rcands=json.loads(r["reference_candidates_json"]) if r.get("reference_candidates_json") else []
+            except (TypeError,json.JSONDecodeError): rcands=[]
+            try: orig=json.loads(r["original_payload_json"]) if r.get("original_payload_json") else {}
+            except (TypeError,json.JSONDecodeError): orig={}
+            try: cand=json.loads(r["candidate_json"]) if r.get("candidate_json") else {}
+            except (TypeError,json.JSONDecodeError): cand={}
+            ids=_extract_ref_ids(srefs)+_extract_ref_ids(rcands)
+            all_refs.extend(ids)
+            decoded.append({"row":r,"srefs":srefs,"rcands":rcands,"orig":orig,"cand":cand,"ref_ids":ids})
+        distinct_ids=sorted(set(all_refs))
+        existing_sources=set()
+        if distinct_ids:
+            qmarks=",".join("?"*len(distinct_ids))
+            existing_sources={row["id"] for row in rows(c, f"SELECT id FROM source_references WHERE id IN ({qmarks})", distinct_ids)}
+        items=[]
+        for d in decoded:
+            r=d["row"]; aid=r["asset_id"]; disp=r["disposition"] or "unreviewed"; reason=r["reason"]
+            eligible = disp=="accepted" and bool((reason or "").strip())
+            blockers=[]
+            if disp!="accepted":
+                blockers.append({"category":"review_status","code":"disposition_not_accepted",
+                                 "message":f"disposition={disp}，仅 accepted 可进入可晋升集合","severity":"blocking"})
+            elif not (reason or "").strip():
+                blockers.append({"category":"missing","code":"accepted_reason_blank",
+                                 "message":"accepted 候选 reason 为空（违反锁定 CHECK，属异常数据）","severity":"blocking"})
+            ref_ids=d["ref_ids"]
+            missing_srcs=[sid for sid in sorted(set(ref_ids)) if sid not in existing_sources]
+            if missing_srcs:
+                blockers.append({"category":"source_evidence","code":"source_ref_unresolvable",
+                                 "message":"引用了不存在的来源： "+", ".join(missing_srcs[:5]),"severity":"blocking"})
+            elif not ref_ids:
+                blockers.append({"category":"missing","code":"no_source_evidence",
+                                 "message":"未提供来源证据（是否阻塞晋升待确认，未决问题 P-A-5）","severity":"blocking"})
+            target_id=None
+            if {"staging_entity_resolutions"}<=actual:
+                trow=one(c,"SELECT target_entity_id FROM staging_entity_resolutions WHERE asset_id=? AND status='confirmed' ORDER BY position LIMIT 1",(aid,))
+                target_id=trow["target_entity_id"] if trow else None
+            if not target_id:
+                blockers.append({"category":"target_entity","code":"no_confirmed_target",
+                                 "message":"未解析到 confirmed 目标实体（staging→formal 映射规则未定义，未决问题 P-A-2）","severity":"blocking"})
+            raw=r["original_payload_json"] or ""
+            summary_obj={"sha256":hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+                         "top_level_keys":list(d["orig"].keys()) if isinstance(d["orig"],dict) else [],
+                         "byte_length":len(raw.encode("utf-8"))}
+            kind_specific=[TYPES[r["kind"]]] if r.get("kind") in TYPES else []
+            diff={"available":False,"reason":"未解析到目标实体，无法生成 formal 对比","changes":[]}
+            if target_id:
+                ent=one(c,"SELECT id,name,entity_type,description,source_type,canon_status,status,current_version FROM entities WHERE id=?",(target_id,))
+                if ent:
+                    detail={}
+                    t=TYPES.get(ent["entity_type"])
+                    if t:
+                        drow=one(c,f"SELECT * FROM {t} WHERE entity_id=?",(target_id,))
+                        if drow: detail=drow
+                    changes=[]
+                    cands=d["cand"] if isinstance(d["cand"],dict) else {}
+                    for k,v in cands.items():
+                        formal_val=ent.get(k) if k in ent else detail.get(k) if k in (detail or {}) else None
+                        op="unchanged" if formal_val==v else ("changed" if formal_val is not None else "added")
+                        changes.append({"field":k,"candidate":v,"formal_current":formal_val,"op":op})
+                    diff={"available":True,"reason":None,"changes":changes}
+            items.append({
+                "asset_id":aid,"unit":r.get("unit"),"kind":r.get("kind"),"local_id":r.get("local_id"),
+                "current":{"revision":r["revision"] or 0,"disposition":disp,"reason":reason,
+                           "expected_revision_matches":(expected.get(aid)==(r["revision"] or 0)) if expected else None},
+                "eligible":eligible,"blockers":blockers,
+                "original_payload_summary":summary_obj,"original_payload":d["orig"],"candidate":d["cand"],
+                "target_entity":{"resolved_target_id":target_id,"kind":r.get("kind"),
+                                 "candidate_name":(d["cand"] or {}).get("name") if isinstance(d["cand"],dict) else None,
+                                 "mapping_defined":False,"note":"推导规则不足，仅列出已有信息，不自行映射到 formal 实体"},
+                "source_evidence":{"source_refs":d["srefs"],"reference_candidates":d["rcands"],
+                                   "resolvable":[{"source_id":sid,"exists":sid in existing_sources} for sid in sorted(set(ref_ids))],
+                                   "missing":missing_srcs},
+                "formal_tables":{"universal":list(_FORMAL_UNIVERSAL_TABLES),"kind_specific":kind_specific,
+                                 "note":"仅列既有锁定表名（schema.sql 中存在），不新增表；实际写入表集由未定义的 staging→formal 映射规则决定（未决问题 P-A-3），本清单为依据既有 apply()/TYPES 约定的推测性投影，非权威"},
+                "diff":diff,
+            })
+        not_found=[aid for aid in requested_ids if aid not in cur_rev] if selection_mode=="asset_ids" else []
+        blocker_counts={}
+        for it in items:
+            for b in it["blockers"]:
+                blocker_counts[b["category"]]=blocker_counts.get(b["category"],0)+1
+        blockers_global=[]
+        if not s9["formal_target"]["ready"]:
+            blockers_global.append({"category":"schema_incompatible","code":"formal_target_not_ready",
+                                    "message":"正式目录未就绪：缺失 "+str(len(s9["formal_target"]["missing_tables"]))+" 张表",
+                                    "severity":"blocking"})
+            blocker_counts["schema_incompatible"]=blocker_counts.get("schema_incompatible",0)+1
+        ready=sum(1 for it in items if it["eligible"] and not it["blockers"])
+        sel_value=asset_id or unit or ",".join(requested_ids)
+        return {"available":True,"read_only":True,"generated_at":now(),
+                "selection":{"mode":selection_mode,"value":sel_value,"requested_count":len(requested_ids) if selection_mode=="asset_ids" else 1},
+                "environment":env,"schema":schema_info,
+                "summary":{"total":total,"eligible":sum(1 for it in items if it["eligible"]),
+                           "ready":ready,"blocked":sum(1 for it in items if it["blockers"]),"blocker_counts":blocker_counts},
+                "blockers_global":blockers_global,"items":items,"not_found":not_found}
+
 def catalog_facets_v2():
     with transaction() as c:
         require_schema9(c)
@@ -1636,4 +1805,5 @@ app.add_api_route("/api/v2/staging/assets", list_staging_assets_v2, methods=["GE
 app.add_api_route("/api/v2/staging/assets/{asset_id}", get_staging_asset_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}", patch_staging_asset_v2, methods=["PATCH"])
 app.add_api_route("/api/v2/staging/assets/{asset_id}/revisions", list_staging_asset_revisions_v2, methods=["GET"])
+app.add_api_route("/api/v2/staging/promotion-preview", promotion_preview_v2, methods=["GET"])
 app.add_api_route("/api/v2/catalog/facets", catalog_facets_v2, methods=["GET"])
