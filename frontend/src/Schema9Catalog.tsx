@@ -28,7 +28,53 @@ const UNKNOWN_STATUSES=new Set(['unknown','not_provided','not_applicable','tempo
 const TERMINAL_DISP=new Set(['accepted','duplicate','rejected','unsupported']);
 
 const labelOf=(m:Row,k:any)=>k===null||k===undefined?'—':(m[k]??String(k));
-function parseScalar(raw:string):any{if(raw==='')return '';try{return JSON.parse(raw)}catch{return raw}}
+type FieldType='text'|'number'|'boolean'|'null'|'json';
+const FIELD_TYPE_OPTIONS:Row={text:'文本',number:'数字',boolean:'布尔',null:'空值',json:'JSON'};
+let _fidSeq=0;
+function nextFid(){return `f${++_fidSeq}_${Date.now().toString(36)}`}
+function detectFieldType(v:any):FieldType{
+  if(v===null||v===undefined)return 'null';
+  const t=typeof v;
+  if(t==='string')return 'text';
+  if(t==='number')return 'number';
+  if(t==='boolean')return 'boolean';
+  return 'json';
+}
+function fieldToRaw(v:any,t:FieldType):string{
+  if(t==='null')return v===null||v===undefined?'null':String(v);
+  if(v===null||v===undefined)return '';
+  if(t==='json')return JSON.stringify(v,null,2);
+  if(t==='boolean')return v?'true':'false';
+  return String(v);
+}
+function coerceFieldValue(raw:string,t:FieldType):{ok:true;value:any}|{ok:false;error:string}{
+  switch(t){
+    case 'text':return{ok:true,value:raw};
+    case 'null':{
+      const s=raw.trim().toLowerCase();
+      if(s===''||s==='null')return{ok:true,value:null};
+      return{ok:false,error:'空值类型只能填写 null 或留空'};
+    }
+    case 'boolean':{
+      const s=raw.trim().toLowerCase();
+      if(s==='true')return{ok:true,value:true};
+      if(s==='false')return{ok:true,value:false};
+      return{ok:false,error:'布尔类型只能填写 true 或 false'};
+    }
+    case 'number':{
+      const s=raw.trim();
+      if(s==='')return{ok:false,error:'数值不能为空'};
+      if(!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(s))return{ok:false,error:'不是合法数值（仅支持整数与小数）'};
+      const n=Number(s);
+      if(!Number.isFinite(n))return{ok:false,error:'数值超出可表示范围'};
+      if(String(n)!==s)return{ok:false,error:'该写法会改变数值表示（如前导零、尾随零或精度丢失），请改用文本类型保留原文'};
+      return{ok:true,value:n};
+    }
+    case 'json':{
+      try{return{ok:true,value:JSON.parse(raw)}}catch{return{ok:false,error:'JSON 解析失败，请检查格式'}}
+    }
+  }
+}
 function formatObsValue(o:Row):string{
   if(o.value_kind==='unknown'||UNKNOWN_STATUSES.has(o.value_status))return '未知';
   if(o.value_kind==='entity')return o.object_entity_id||'未指定';
@@ -79,11 +125,14 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [sf,setSf]=useState({kind:'',unit:'',disposition:'',q:''});
   const [stagingLoading,setStagingLoading]=useState(false),[stagingError,setStagingError]=useState('');
   const [selectedAsset,setSelectedAsset]=useState<Row|null>(null);
-  const [candidate,setCandidate]=useState<Row|null>(null);
-  const [drafts,setDrafts]=useState<Record<string,string>>({});
+  const [fields,setFields]=useState<{fid:string;key:string;value:any;type:FieldType}[]>([]);
+  const [keyDrafts,setKeyDrafts]=useState<Record<string,string>>({});
+  const [valDrafts,setValDrafts]=useState<Record<string,string>>({});
+  const [fieldErrors,setFieldErrors]=useState<Record<string,string>>({});
   const [assetReason,setAssetReason]=useState('');
   const [assetMsg,setAssetMsg]=useState<Msg|null>(null);
   const [assetSaving,setAssetSaving]=useState(false);
+  const candidate=useMemo(()=>{const o:Row={};for(const f of fields)o[f.key]=f.value;return o},[fields]);
 
   useEffect(()=>{const t=setTimeout(()=>setQDeb(q),350);return ()=>clearTimeout(t)},[q]);
   useEffect(()=>{setOffset(0)},[qDeb,entityType,continuityId]);
@@ -157,24 +206,62 @@ export default function Schema9Catalog({api}:{api:Api}){
   async function openAsset(id:string){
     try{
       const r=await api('/v2/staging/assets/'+encodeURIComponent(id));
-      setSelectedAsset(r.asset);setCandidate(r.asset.candidate?{...r.asset.candidate}:{});setDrafts({});setAssetReason(r.asset.reason??'');
+      setSelectedAsset(r.asset);
+      const c=r.asset.candidate??{};
+      setFields(Object.entries(c).map(([k,v])=>({fid:nextFid(),key:k,value:v,type:detectFieldType(v)})));
+      setKeyDrafts({});setValDrafts({});setFieldErrors({});
+      setAssetReason(r.asset.reason??'');
     }catch(e:any){setAssetMsg({type:'error',text:String(e?.message??e)})}
   }
-  function setField(k:string,raw:string){setCandidate(c=>c?{...c,[k]:parseScalar(raw)}:c)}
-  function removeField(k:string){setDrafts(d=>{const n={...d};delete n[k];return n});setCandidate(c=>{if(!c)return c;const n:Row={};for(const[key,v]of Object.entries(c))if(key!==k)n[key]=v;return n})}
-  function renameKey(oldK:string,newK:string){
-    setCandidate(c=>{if(!c||oldK===newK)return c;const n:Row={};for(const[k,v]of Object.entries(c))n[k===oldK?newK:k]=v;return n});
-    setDrafts(d=>{if(!d[oldK])return d;const n={...d};const v=n[oldK];delete n[oldK];if(newK)n[newK]=v;return n});
+  function changeFieldKey(fid:string,typed:string){
+    setAssetMsg(null);
+    setKeyDrafts(d=>({...d,[fid]:typed}));
+    if(typed.trim()===''){setFieldErrors(fe=>({...fe,[fid]:'字段名不能为空'}));return}
+    if(fields.some(f=>f.fid!==fid&&f.key===typed)){setFieldErrors(fe=>({...fe,[fid]:`字段名「${typed}」已存在，请勿重复`}));return}
+    setFields(fs=>fs.map(f=>f.fid===fid?{...f,key:typed}:f));
+    setFieldErrors(fe=>{const n={...fe};delete n[fid];return n});
   }
-  function editComplex(k:string,text:string){try{const parsed=JSON.parse(text);setDrafts(d=>{const n={...d};delete n[k];return n});setCandidate(c=>c?{...c,[k]:parsed}:c)}catch{setDrafts(d=>({...d,[k]:text}))}}
-  function addField(){setCandidate(c=>({...(c??{}),'':''}))}
-  const candidateValid=candidate?Object.keys(drafts).length===0&&Object.keys(candidate).every(k=>k.trim()):false;
+  function changeFieldValue(fid:string,raw:string){
+    setAssetMsg(null);
+    setValDrafts(d=>({...d,[fid]:raw}));
+    const f=fields.find(x=>x.fid===fid);if(!f)return;
+    const r=coerceFieldValue(raw,f.type);
+    if(r.ok){setFields(fs=>fs.map(x=>x.fid===fid?{...x,value:r.value}:x));setFieldErrors(fe=>{const n={...fe};delete n[fid];return n})}
+    else setFieldErrors(fe=>({...fe,[fid]:r.error}));
+  }
+  function changeFieldType(fid:string,type:FieldType){
+    setAssetMsg(null);
+    const f=fields.find(x=>x.fid===fid);if(!f)return;
+    const raw=valDrafts[fid]!==undefined?valDrafts[fid]:fieldToRaw(f.value,f.type);
+    const r=coerceFieldValue(raw,type);
+    setFields(fs=>fs.map(x=>x.fid===fid?{...x,type,value:r.ok?r.value:x.value}:x));
+    if(r.ok)setFieldErrors(fe=>{const n={...fe};delete n[fid];return n});
+    else setFieldErrors(fe=>({...fe,[fid]:r.error}));
+  }
+  function removeField(fid:string){
+    setAssetMsg(null);
+    setFields(fs=>fs.filter(f=>f.fid!==fid));
+    setKeyDrafts(d=>{const n={...d};delete n[fid];return n});
+    setValDrafts(d=>{const n={...d};delete n[fid];return n});
+    setFieldErrors(fe=>{const n={...fe};delete n[fid];return n});
+  }
+  function addField(){
+    setAssetMsg(null);
+    const fid=nextFid();
+    setFields(fs=>[...fs,{fid,key:'',value:'',type:'text'}]);
+    setKeyDrafts(d=>({...d,[fid]:''}));
+    setFieldErrors(fe=>({...fe,[fid]:'字段名不能为空'}));
+  }
+  const candidateValid=fields.every(f=>{
+    const k=keyDrafts[f.fid]!==undefined?keyDrafts[f.fid]:f.key;
+    return k.trim()!==''&&!fieldErrors[f.fid];
+  });
 
   async function reviewAsset(disposition:string){
     if(!selectedAsset)return;
     if(schema?.mode!=='temp'){setAssetMsg({type:'error',text:'当前为正式环境，审核写入已禁用。'});return}
     if(TERMINAL_DISP.has(disposition)&&!assetReason.trim()){setAssetMsg({type:'error',text:'终态审核（接受/重复/拒绝/不支持）必须填写原因。'});return}
-    if(!candidateValid||!candidate){setAssetMsg({type:'error',text:'候选字段存在无效 JSON 或空字段名，请修正后再提交。'});return}
+    if(!candidateValid){setAssetMsg({type:'error',text:'候选字段有误，请修正后再提交（重名、空字段名或无效类型值均不允许）。'});return}
     setAssetSaving(true);setAssetMsg(null);
     try{
       await api('/v2/staging/assets/'+encodeURIComponent(selectedAsset.asset_id),'PATCH',{expected_revision:selectedAsset.revision,candidate,disposition,reason:assetReason||undefined});
@@ -182,10 +269,9 @@ export default function Schema9Catalog({api}:{api:Api}){
       await loadStaging();await openAsset(selectedAsset.asset_id);
       setAssetMsg({type:'info',text:'审核已提交'});
     }catch(e:any){
-      setAssetSaving(false);
       if(e?.status===409){await openAsset(selectedAsset.asset_id);setAssetMsg({type:'conflict',text:'修订冲突：该资产已被更新，已载入最新版本，请核对后重新提交。'})}
       else setAssetMsg({type:'error',text:String(e?.message??e)});
-    }
+    }finally{setAssetSaving(false)}
   }
 
   const obsGroups=useMemo(()=>{const m:Record<string,Row[]>={};for(const o of obs)(m[o.predicate_key]??=[]).push(o);return Object.entries(m)},[obs]);
@@ -233,8 +319,8 @@ export default function Schema9Catalog({api}:{api:Api}){
             </tbody></table></div>
           <Pager offset={stagingOffset} limit={SLIMIT} total={stagingTotal} onChange={setStagingOffset} label="资产 · "/>
         </details>
-        {selectedAsset&&<StagingAssetDetail asset={selectedAsset} candidate={candidate} drafts={drafts} candidateValid={candidateValid} assetReason={assetReason} assetMsg={assetMsg} assetSaving={assetSaving} isTemp={isTemp}
-          onReason={setAssetReason} onSetField={setField} onRemoveField={removeField} onRenameKey={renameKey} onEditComplex={editComplex} onAddField={addField} onReview={reviewAsset} onReload={()=>openAsset(selectedAsset.asset_id)} onClose={()=>setSelectedAsset(null)}/>}
+        {selectedAsset&&<StagingAssetDetail asset={selectedAsset} fields={fields} keyDrafts={keyDrafts} valDrafts={valDrafts} fieldErrors={fieldErrors} candidateValid={candidateValid} assetReason={assetReason} assetMsg={assetMsg} assetSaving={assetSaving} isTemp={isTemp}
+          onReason={setAssetReason} onChangeKey={changeFieldKey} onChangeValue={changeFieldValue} onChangeType={changeFieldType} onRemoveField={removeField} onAddField={addField} onReview={reviewAsset} onReload={()=>openAsset(selectedAsset.asset_id)} onClose={()=>setSelectedAsset(null)}/>}
       </>}
     </>}
   </section>;
@@ -303,23 +389,31 @@ function EntityDetail(props:any){
 }
 
 function StagingAssetDetail(props:any){
-  const {asset,candidate,drafts,candidateValid,assetReason,assetMsg,assetSaving,isTemp,onReason,onSetField,onRemoveField,onRenameKey,onEditComplex,onAddField,onReview,onReload,onClose}=props;
+  const {asset,fields,keyDrafts,valDrafts,fieldErrors,candidateValid,assetReason,assetMsg,assetSaving,isTemp,onReason,onChangeKey,onChangeValue,onChangeType,onRemoveField,onAddField,onReview,onReload,onClose}=props;
   return <details className="inset" open>
     <summary>审核资产详情 · {asset.asset_id} <button className="light" onClick={onClose}>关闭</button></summary>
     <p>原始记录只读保留：<b>{asset.local_id}</b> · {asset.kind} · {asset.unit??'—'} · 修订 {asset.revision??0} · 当前状态 {labelOf(DISPOSITION,asset.disposition)}</p>
     {assetMsg&&<p className={'notice '+(assetMsg.type==='error'?'error':assetMsg.type==='conflict'?'error':'')}>{assetMsg.text}{assetMsg.type==='conflict'&&<><button className="light" onClick={onReload}>重新载入最新版本</button></>}</p>}
     <details><summary>原始 payload（只读）</summary><pre>{JSON.stringify(asset.original_payload??{},null,2)}</pre></details>
     <h4>候选字段{isTemp?'（可编辑）':'（只读）'}</h4>
-    {!candidateValid&&<p className="notice error">候选字段存在无效 JSON 或空字段名，修正后才能提交。</p>}
+    {isTemp&&<p className="notice">每个字段可显式选择类型（文本/数字/布尔/空值/JSON），未切换时保留原有类型，不会自动转换。</p>}
+    {!candidateValid&&<p className="notice error">候选字段存在错误（重名、空字段名或类型值无效），修正后才能提交。</p>}
     <div className="form">
-      {candidate&&Object.entries(candidate).map(([k,v]:[string,any])=>{
-        const complex=v!==null&&typeof v==='object';
-        return <div className="inlineform" key={k}>
-          <input aria-label="字段名" value={k} onChange={e=>onRenameKey(k,e.target.value)} placeholder="字段名" disabled={!isTemp}/>
+      {fields.map((f:any)=>{
+        const keyText=keyDrafts[f.fid]!==undefined?keyDrafts[f.fid]:f.key;
+        const valText=valDrafts[f.fid]!==undefined?valDrafts[f.fid]:fieldToRaw(f.value,f.type);
+        const err=fieldErrors[f.fid];
+        const complex=f.type==='json';
+        return <div className="inlineform" key={f.fid}>
+          <input aria-label="字段名" value={keyText} onChange={e=>onChangeKey(f.fid,e.target.value)} placeholder="字段名" disabled={!isTemp}/>
+          {isTemp&&<select aria-label="字段类型" value={f.type} onChange={e=>onChangeType(f.fid,e.target.value)} title="显式选择类型，避免自动转换">
+            {Object.entries(FIELD_TYPE_OPTIONS).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select>}
           {complex
-            ? <textarea rows={3} value={drafts[k]??JSON.stringify(v,null,2)} onChange={e=>onEditComplex(k,e.target.value)} placeholder="JSON" disabled={!isTemp}/>
-            : <input aria-label="字段值" value={v===null||v===undefined?'':String(v)} onChange={e=>onSetField(k,e.target.value)} placeholder="值" disabled={!isTemp}/>}
-          <button className="light" onClick={()=>onRemoveField(k)} disabled={!isTemp}>删除</button>
+            ? <textarea rows={3} value={valText} onChange={e=>onChangeValue(f.fid,e.target.value)} placeholder="JSON" disabled={!isTemp}/>
+            : <input aria-label="字段值" value={valText} onChange={e=>onChangeValue(f.fid,e.target.value)} placeholder="值" disabled={!isTemp}/>}
+          <button className="light" onClick={()=>onRemoveField(f.fid)} disabled={!isTemp}>删除</button>
+          {err&&<span className="notice error" style={{margin:0}}>{err}</span>}
         </div>;
       })}
       {isTemp&&<button className="light" onClick={onAddField}>+ 添加字段</button>}

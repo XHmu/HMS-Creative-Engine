@@ -94,6 +94,21 @@ def build_state(mode="temp", empty_entities=False):
     }
 
 
+def _staging_asset(asset_id, local_id, candidate, revision=1, disposition="unreviewed", reason=None, unit="u"):
+    return {"asset_id": asset_id, "kind": "candidate", "local_id": local_id, "unit": unit,
+            "revision": revision, "disposition": disposition, "reason": reason,
+            "candidate": candidate, "original_payload": {}, "chapters": [],
+            "source_refs": [], "reference_candidates": [], "locator": {}}
+
+
+def make_staging_state(assets, mode="temp", conflict_once=False):
+    base = build_state(mode=mode)
+    base["staging"] = assets
+    base["revision"] = {a["asset_id"]: a.get("revision", 0) for a in assets}
+    base["conflict_once"] = conflict_once
+    return base
+
+
 def make_handler(state, force_schema_status=None):
     def handler(route, request):
         url = urlparse(request.url)
@@ -255,6 +270,18 @@ class Schema9CatalogUiTests(unittest.TestCase):
             yield page, errors
             browser.close()
 
+    def _open_staging(self, page, local_id):
+        page.get_by_role("row").filter(has_text=local_id).get_by_role("button", name="查看").click()
+        page.get_by_text("候选字段（可编辑）", exact=False).wait_for()
+
+    def _field_row(self, page, name):
+        rows = page.locator(".inlineform")
+        for i in range(rows.count()):
+            inp = rows.nth(i).locator('input[aria-label="字段名"]')
+            if inp.count() and inp.input_value() == name:
+                return rows.nth(i)
+        raise AssertionError(f"field row not found for name={name}")
+
     def test_overview_pagination_and_next_page(self):
         state = build_state()
         with self._open(state) as (page, errors):
@@ -338,6 +365,84 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("审核已提交", exact=False).wait_for()
             page.get_by_text("修订 4", exact=False).wait_for()
             page.get_by_text("当前状态 已接受", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_consecutive_review_restores_saving_button(self):
+        assets = [_staging_asset(f"asset-{i}", f"local-{i}", {"name": f"候选{i}"}, unit=f"u{i}") for i in range(1, 4)]
+        state = make_staging_state(assets, conflict_once=False)
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时审核资产 3", exact=False).wait_for()
+            for i in range(1, 4):
+                self._open_staging(page, f"local-{i}")
+                page.get_by_label("审核原因", exact=True).fill(f"已核验 {i}")
+                accept = page.get_by_role("button", name="接受")
+                assert not accept.is_disabled()
+                accept.click()
+                page.get_by_text("审核已提交", exact=False).wait_for()
+                assert not accept.is_disabled(), f"accept button stuck disabled after review #{i}"
+                page.get_by_role("button", name="关闭").first.click()
+            assert not errors, errors
+
+    def test_candidate_field_types_preserved_on_edit(self):
+        cand = {"code": "00123", "flag": "true", "nil": "null", "dec": "12.3400",
+                "big": "9007199254740993", "plain": "456"}
+        state = make_staging_state([_staging_asset("asset-t", "local-t", cand)], conflict_once=False)
+        with self._open(state) as (page, errors):
+            self._open_staging(page, "local-t")
+            for k, raw in cand.items():
+                row = self._field_row(page, k)
+                assert row.locator('select[aria-label="字段类型"]').input_value() == "text", k
+                assert row.locator('input[aria-label="字段值"]').input_value() == raw, k
+            self._field_row(page, "code").locator('input[aria-label="字段值"]').fill("00456")
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            row = self._field_row(page, "code")
+            assert row.locator('select[aria-label="字段类型"]').input_value() == "text"
+            assert row.locator('input[aria-label="字段值"]').input_value() == "00456"
+            big = self._field_row(page, "big")
+            assert big.locator('select[aria-label="字段类型"]').input_value() == "text"
+            assert big.locator('input[aria-label="字段值"]').input_value() == "9007199254740993"
+            assert not errors, errors
+
+    def test_explicit_type_switch_conversion_and_error(self):
+        cand = {"big": "9007199254740993", "num": "83"}
+        state = make_staging_state([_staging_asset("asset-ty", "local-ty", cand)], conflict_once=False)
+        with self._open(state) as (page, errors):
+            self._open_staging(page, "local-ty")
+            row = self._field_row(page, "big")
+            row.locator('select[aria-label="字段类型"]').select_option("number")
+            page.get_by_text("改用文本类型保留原文", exact=False).wait_for()
+            page.get_by_label("审核原因", exact=True).fill("x")
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("候选字段存在错误", exact=False).wait_for()
+            row.locator('select[aria-label="字段类型"]').select_option("text")
+            page.get_by_text("候选字段存在错误", exact=False).wait_for(state="hidden")
+            rown = self._field_row(page, "num")
+            rown.locator('select[aria-label="字段类型"]').select_option("number")
+            assert rown.locator('select[aria-label="字段类型"]').input_value() == "number"
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            assert self._field_row(page, "num").locator('select[aria-label="字段类型"]').input_value() == "number"
+            assert not errors, errors
+
+    def test_rename_key_conflict_blocks_and_preserves_fields(self):
+        cand = {"a": "va", "b": "vb"}
+        state = make_staging_state([_staging_asset("asset-rk", "local-rk", cand)], conflict_once=False)
+        with self._open(state) as (page, errors):
+            self._open_staging(page, "local-rk")
+            rows = page.locator(".inlineform")
+            rows.nth(0).locator('input[aria-label="字段名"]').fill("b")
+            page.get_by_text("已存在", exact=False).wait_for()
+            assert rows.nth(0).locator('input[aria-label="字段值"]').input_value() == "va"
+            assert rows.nth(1).locator('input[aria-label="字段名"]').input_value() == "b"
+            assert rows.nth(1).locator('input[aria-label="字段值"]').input_value() == "vb"
+            page.get_by_label("审核原因", exact=True).fill("x")
+            page.get_by_role("button", name="接受").click()
+            page.get_by_text("候选字段存在错误", exact=False).wait_for()
+            rows.nth(0).locator('input[aria-label="字段名"]').fill("a")
+            page.get_by_text("候选字段存在错误", exact=False).wait_for(state="hidden")
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
             assert not errors, errors
 
     def test_formal_mode_hides_review_controls(self):
