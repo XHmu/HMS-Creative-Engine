@@ -3,7 +3,7 @@
 This tool never opens the configured formal database for writing. The source and
 destination paths must be supplied explicitly or resolve to HMS-Temp-Data.
 """
-import argparse, sqlite3
+import argparse, os, sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,37 +46,46 @@ def copy_and_migrate(source: Path, destination: Path, *, include_staging: bool =
         if source_db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("source database has foreign key violations")
         source_names = {row[0] for row in source_db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         raise FileExistsError("destination already exists; refusing to overwrite")
-    storage.copy_database(source, destination)
-    with closing(storage.connect(destination)) as db:
-        db.execute("PRAGMA foreign_keys=ON")
-        db.executescript(contract_sql("schema_extension.sql"))
-        db.executescript(contract_sql("seed_contract.sql"))
-        created_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        db.execute(
-            """INSERT INTO entity_context(entity_id,continuity_id,identity_status,created_at)
-               SELECT e.id,'cont_legacy_unresolved','legacy_unresolved',?
-               FROM entities e
-               WHERE NOT EXISTS (SELECT 1 FROM entity_context x WHERE x.entity_id=e.id)""",
-            (created_at,),
-        )
-        if include_staging:
-            db.executescript(contract_sql("staging_schema.sql"))
-        db.execute("PRAGMA user_version=9")
-        integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
-        foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
-        names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        expected = set(storage.schema9_tables(tuple(source_names), include_staging=include_staging))
-        if names != expected:
-            raise ValueError(f"Schema 9 table contract mismatch; missing={sorted(expected - names)}, unknown={sorted(names - expected)}")
-        tables = len(names)
-        db.commit()
-    with closing(storage.connect(destination, readonly=True)) as reopened:
-        if reopened.execute("PRAGMA user_version").fetchone()[0] != 9:
-            raise ValueError("Schema 9 migration did not persist after reopen")
-        if reopened.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise ValueError("Schema 9 migration failed reopen integrity check")
+    candidate = destination.with_name(destination.name + ".partial")
+    if candidate.exists():
+        candidate.unlink()
+    try:
+        storage.copy_database(source, candidate)
+        with closing(storage.connect(candidate)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executescript(contract_sql("schema_extension.sql"))
+            db.executescript(contract_sql("seed_contract.sql"))
+            created_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            db.execute("""INSERT INTO entity_context(entity_id,continuity_id,identity_status,created_at)
+                       SELECT e.id,'cont_legacy_unresolved','legacy_unresolved',?
+                       FROM entities e
+                       WHERE NOT EXISTS (SELECT 1 FROM entity_context x WHERE x.entity_id=e.id)""", (created_at,))
+            if include_staging:
+                db.executescript(contract_sql("staging_schema.sql"))
+            db.execute("PRAGMA user_version=9")
+            integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+            foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
+            names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+            expected = set(storage.schema9_tables(tuple(source_names), include_staging=include_staging))
+            if integrity != "ok" or foreign_keys:
+                raise ValueError(f"Schema 9 integrity validation failed: integrity={integrity}, foreign_keys={len(foreign_keys)}")
+            if names != expected:
+                raise ValueError(f"Schema 9 table contract mismatch; missing={sorted(expected - names)}, unknown={sorted(names - expected)}")
+            db.commit()
+        with closing(storage.connect(candidate, readonly=True)) as reopened:
+            if reopened.execute("PRAGMA user_version").fetchone()[0] != 9:
+                raise ValueError("Schema 9 migration did not persist after reopen")
+            if reopened.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or reopened.execute("PRAGMA foreign_key_check").fetchall():
+                raise ValueError("Schema 9 migration failed reopen integrity check")
+        os.replace(candidate, destination)
+    except Exception:
+        try:
+            candidate.unlink()
+        except FileNotFoundError:
+            pass
+        raise
     return {"database": str(destination), "schema_version": 9, "environment": "temp" if include_staging else "formal-compatible", "tables": tables,
             "integrity_check": integrity, "foreign_key_violations": len(foreign_keys)}
 

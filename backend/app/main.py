@@ -1184,6 +1184,10 @@ def import_data(payload:dict,confirm:bool=False):
     global REVISION_EPOCH
     if not confirm: fail("需要确认整库替换")
     exchange_version = payload.get("version")
+    with transaction() as current_db:
+        current_schema_version = storage.version(current_db)
+    if current_schema_version == storage.SCHEMA9_VERSION and exchange_version in (2, 3, 4, 5, 6, 7):
+        fail("Schema 9 databases reject legacy imports that would downgrade to Schema 8", 409)
     if payload.get("format") != "hms-foundation" or exchange_version not in (2, 3, 4, 5, 6, 7):
         fail("不支持的导出文件格式")
     tables = payload.get("tables")
@@ -1292,7 +1296,7 @@ def schema_v2():
         identity = hashlib.sha256(f"{DB.resolve()}:{DB.stat().st_size}:{DB.stat().st_mtime_ns}".encode()).hexdigest()[:32]
         return {"architecture":"HMS-SCHEMA-002", "schema_version":storage.version(c), "mode":runtime_environment(), "catalog_tables":storage.SCHEMA9_COMMON_TABLE_COUNT, "staging_enabled":set(storage.SCHEMA9_STAGING_TABLES)<=actual, "db_identity":identity}
 
-def create_continuity(payload):
+def create_continuity(payload: ContinuityCreate):
     if runtime_environment() != "temp": fail("Schema 9 request rejected",403)
     with transaction() as c:
         require_schema9(c)
@@ -1319,11 +1323,23 @@ def _obs_value(payload):
     except (TypeError, ValueError):
         fail("Observation value is not valid JSON",400)
 
-def create_observation(payload):
+def create_observation(payload: ObservationCreate):
     if runtime_environment() != "temp": fail("姝ｅ紡鐜绂佹鍒涘缓瑙傚療",403)
     with transaction() as c:
         require_schema9(c)
-        if c.execute("SELECT 1 FROM observations WHERE id=?",(payload.id,)).fetchone(): return {"id":payload.id,"idempotent":True}
+        existing = c.execute("SELECT * FROM observations WHERE id=?", (payload.id,)).fetchone()
+        if existing:
+            existing_sources = {tuple(row) for row in c.execute("SELECT source_id,field_path,evidence_role FROM observation_sources WHERE observation_id=?", (payload.id,))}
+            incoming_sources = {(source.source_id, source.field_path, source.evidence_role) for source in payload.sources}
+            existing_value = json.loads(existing["value_json"]) if existing["value_json"] else None
+            existing_context = json.loads(existing["context_json"]) if existing["context_json"] else {}
+            fields = {"subject_entity_id": payload.subject_entity_id, "predicate_key": payload.predicate_key, "value_kind": payload.value_kind, "value_status": payload.value_status, "object_entity_id": payload.object_entity_id, "unit": payload.unit, "document_id": payload.document_id, "chapter": payload.chapter, "sequence_in_chapter": payload.sequence_in_chapter, "story_time_text": payload.story_time_text, "assertion_kind": payload.assertion_kind, "review_status": payload.review_status, "supersedes_id": payload.supersedes_id}
+            same = all(existing[key] == value for key, value in fields.items())
+            same = same and existing_value == (None if payload.value_status in {"unknown", "not_provided", "not_applicable", "temporary_unavailable"} else payload.value)
+            same = same and existing_context == payload.context and existing_sources == incoming_sources
+            if not same:
+                fail("Observation ID already exists with different content or evidence", 409)
+            return {"id": payload.id, "idempotent": True}
         if not c.execute("SELECT 1 FROM entities WHERE id=?",(payload.subject_entity_id,)).fetchone():
             fail("Observation subject missing",409)
         if payload.value_kind == "entity" and (not payload.object_entity_id or not c.execute("SELECT 1 FROM entities WHERE id=?",(payload.object_entity_id,)).fetchone()):
@@ -1415,7 +1431,7 @@ def get_staging_asset_v2(asset_id):
     if not result["items"] or result["items"][0]["asset_id"] != asset_id: fail("Schema 9 resource missing",404)
     return {"asset":result["items"][0]}
 
-def patch_staging_asset_v2(asset_id,payload):
+def patch_staging_asset_v2(asset_id: str, payload: StagingAssetPatch):
     if runtime_environment() != "temp": fail("姝ｅ紡鐜绂佹淇敼鏆傚瓨璧勪骇",403)
     with transaction() as c:
         require_schema9(c)
