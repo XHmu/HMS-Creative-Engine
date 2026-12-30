@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：临时资产 CAS 输入边界（2026-12-30）
+- staging 修订 `expected_revision` 要求非负整数，accepted disposition 必须提供 reason，避免无依据审核接受和无效版本号。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：临时资产审核目标边界（2026-12-30）
 - staging asset CAS 修订现在先校验资产存在，未知 asset_id 返回 404，不再尝试创建孤立修订记录。
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
