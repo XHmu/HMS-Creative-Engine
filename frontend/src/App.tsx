@@ -19,7 +19,16 @@ const fields:Record<string,[string,string,string][]> = {
  skill:[['skill_category','技能分类（技能 / 专长 / 天赋）','text'],['skill_rank','等级或品质','text'],['max_level','最大等级','number'],['profession_id','关联职业','profession'],['acquisition_methods_json','获取方式','json'],['prerequisites_json','前置条件、消耗、效果','json']],
  equipment:[['equipment_type','装备类别','text'],['quality','品质','text'],['required_level','使用等级','number'],['durability','耐久','number'],['attribute_effects_json','属性加成','json'],['special_effects_json','特殊效果及使用条件','json']]
 };
-async function api(path:string,method='GET',body?:any){const r=await fetch('/api'+path,{method,headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d}
+function apiError(path:string,d:any):string{
+  if(path.includes('/v2/')){
+    const msg=typeof d?.message==='string'&&d.message?d.message:'Schema 9 请求失败';
+    const errs=d?.details?.errors;
+    if(Array.isArray(errs)&&errs.length)return msg+'：'+errs.map((e:any)=>e?.msg||JSON.stringify(e)).join('；');
+    return msg;
+  }
+  return typeof d?.detail==='string'?d.detail:JSON.stringify(d?.detail);
+}
+async function api(path:string,method='GET',body?:any){const r=await fetch('/api'+path,{method,headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});let d:any;try{d=await r.json()}catch{d={}}if(!r.ok){const e:any=new Error(apiError(path,d));e.status=r.status;throw e}return d}
 const localTime=(value:string)=>{const d=new Date(value);return Number.isNaN(d.getTime())?value:d.toLocaleString("zh-CN",{hour12:false})};
 const empty=(kind:string):Entry=>({id:'',entity_type:kind,name:'',description:'',source_type:'fanmade',canon_status:'proposed',status:'active',current_version:0,detail:{},aliases:[],sources:[],provenance:[],relations:[]});
 function Options({values}:{values:Row}){return <>{Object.entries(values).map(([k,v])=><option key={k} value={k}>{v}</option>)}</>}
