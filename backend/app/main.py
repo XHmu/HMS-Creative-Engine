@@ -1340,6 +1340,8 @@ def create_observation(payload):
             if not valid(payload.value):
                 fail("Observation value type mismatch",400)
         for source in payload.sources:
+            if not source.source_id.strip() or not source.field_path.strip():
+                fail("Observation source link fields cannot be blank",400)
             if not c.execute("SELECT 1 FROM source_references WHERE id=?",(source.source_id,)).fetchone():
                 fail("Observation source missing",409)
         source_keys={(source.source_id,source.field_path,source.evidence_role) for source in payload.sources}
