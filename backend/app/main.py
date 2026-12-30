@@ -1325,6 +1325,17 @@ def create_observation(payload):
             fail("Observation subject missing",409)
         if payload.value_kind == "entity" and (not payload.object_entity_id or not c.execute("SELECT 1 FROM entities WHERE id=?",(payload.object_entity_id,)).fetchone()):
             fail("Observation object missing",409)
+        if payload.value_status not in {"unknown","not_provided","not_applicable","temporary_unavailable"}:
+            valid = {
+                "number": lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
+                "text": lambda value: isinstance(value, str),
+                "boolean": lambda value: isinstance(value, bool),
+                "entity": lambda value: payload.object_entity_id is not None,
+                "json": lambda value: True,
+                "unknown": lambda value: value is None,
+            }.get(payload.value_kind, lambda value: True)
+            if not valid(payload.value):
+                fail("Observation value type mismatch",400)
         for source in payload.sources:
             if not c.execute("SELECT 1 FROM source_references WHERE id=?",(source.source_id,)).fetchone():
                 fail("Observation source missing",409)

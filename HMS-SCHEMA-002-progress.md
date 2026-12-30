@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：观察值类型一致性（2026-12-30）
+- 观察写入按 `value_kind` 校验 number/text/boolean/entity 的值类型，entity 值要求有效对象实体，未知状态保持空值语义。
+- 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：Schema 9 请求未知字段拒绝（2026-12-30）
 - Continuity、Observation、ObservationSourceLink 和 StagingAssetPatch 模型启用 `extra=forbid`，未知 JSON 字段进入统一 422 错误包络。
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
