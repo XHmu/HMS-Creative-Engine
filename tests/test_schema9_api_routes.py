@@ -13,6 +13,8 @@ class Schema9ApiRouteTests(unittest.TestCase):
             main.StagingAssetPatch(expected_revision=-1, candidate={}, disposition="unreviewed")
         with self.assertRaises(ValidationError):
             main.StagingAssetPatch(expected_revision=0, candidate={}, disposition="unreviewed", extra_field=True)
+        with self.assertRaises(ValidationError):
+            main.ObservationSourceLink(source_id="", evidence_role="supports")
 
     def test_staging_patch_rejects_stale_cas_revision(self):
         connection = sqlite3.connect(":memory:")

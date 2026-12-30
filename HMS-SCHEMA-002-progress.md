@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：来源字段模型回归（2026-12-30）
+- 增加 ObservationSourceLink 空 source_id 的模型回归，确保证据来源字段在 API 入口即被拒绝。
+- 定向 Schema 9 测试 25 项及完整 unittest 117 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：来源证据空白字段边界（2026-12-30）
 - observation source links 拒绝仅空白的 source_id 与 field_path，避免无法定位来源的证据关联。
 - 定向 Schema 9 测试 25 项及完整 unittest 117 项通过。
