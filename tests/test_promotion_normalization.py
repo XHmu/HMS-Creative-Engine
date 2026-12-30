@@ -30,6 +30,14 @@ class NormalizeValueTests(unittest.TestCase):
             pn.normalize_value("enum(STATUS)", "verified_bad")
         self.assertEqual(pn.normalize_value("enum(STATUS)", "verified"), "verified")
 
+    def test_undeclared_enum_token_rejected_at_runtime(self):
+        # enum values come from the registry declaration; an undeclared enum
+        # name cannot be resolved (no implicit extension from runtime data).
+        with self.assertRaises(pn.NormalizationError):
+            pn.normalize_value("enum(NOT_DECLARED)", "x")
+        self.assertTrue(pn.is_enum_token("enum(SOURCE_TYPES)"))
+        self.assertEqual(pn.enum_token_name("enum(SOURCE_TYPES)"), "SOURCE_TYPES")
+
     def test_json_field_from_str(self):
         out = pn.normalize_value("json_field", '{"b": 2, "a": 1}')
         import json

@@ -23,7 +23,7 @@ class RegistryContractTests(unittest.TestCase):
         cls.reg = pm.load()
 
     def test_registry_version_supported(self):
-        self.assertEqual(self.reg["registry_version"], "1.1.0")
+        self.assertEqual(self.reg["registry_version"], "1.2.0")
         self.assertEqual(self.reg["schema_version"], 9)
         self.assertTrue(self.reg["sources"])
         self.assertEqual(self.reg["registry_id"], "hms-staging-to-formal-mapping")
@@ -154,6 +154,61 @@ class RegistryContractTests(unittest.TestCase):
         bad.pop("registry_id")
         with self.assertRaises(pm.RegistryError):
             pm._validate(bad)
+
+    def test_enums_section_declared_and_complete(self):
+        enums = self.reg["enums"]
+        self.assertEqual(set(enums), {"SOURCE_TYPES", "STATUS"})
+        for name, entry in enums.items():
+            for key in ("version", "values", "source_ref", "normalization", "unknown_value_failure_behavior"):
+                self.assertIn(key, entry, f"enum {name} missing {key}")
+            self.assertEqual(entry["normalization"], "exact")
+            self.assertEqual(entry["unknown_value_failure_behavior"], "block")
+            self.assertEqual(set(entry["values"]), set(getattr(main, name)))
+            self.assertIn(entry["source_ref"], self.reg["sources"])
+
+    def test_validate_rejects_missing_enums(self):
+        bad = copy.deepcopy(self.reg)
+        bad.pop("enums")
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_incomplete_enum_declaration(self):
+        bad = copy.deepcopy(self.reg)
+        bad["enums"]["SOURCE_TYPES"].pop("values")
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_undeclared_enum_reference(self):
+        from backend.app.services import promotion_normalization as pn
+        bad = copy.deepcopy(self.reg)
+        bad["shared_entity_fields"]["source_type"]["normalization"] = "enum(FOO)"
+        # FOO is not declared in enums → the field-token check rejects it even
+        # though enum(...) tokens are accepted generically when declared.
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_enum_value_drift(self):
+        bad = copy.deepcopy(self.reg)
+        bad["enums"]["SOURCE_TYPES"]["values"] = ["canon", "derived"]  # missing fanmade/modified
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_new_enum_must_be_declared_before_use(self):
+        # Adding a brand-new enum declaration is allowed; referencing it in a
+        # field is allowed only when declared. Undeclared → RegistryError.
+        bad = copy.deepcopy(self.reg)
+        bad["enums"]["NEW_ENUM"] = {
+            "version": "1.0.0", "values": ["a", "b"], "source_ref": "main_constants",
+            "normalization": "exact", "unknown_value_failure_behavior": "block"}
+        # main has no NEW_ENUM, so drift guard is skipped (no main attr); this validates OK.
+        pm._validate(bad)
+        bad2 = copy.deepcopy(bad)
+        bad2["shared_entity_fields"]["source_type"]["normalization"] = "enum(NEW_ENUM)"
+        pm._validate(bad2)  # declared → accepted
+        bad3 = copy.deepcopy(bad)
+        bad3["shared_entity_fields"]["source_type"]["normalization"] = "enum(NOT_DECLARED)"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad3)
 
 
 if __name__ == "__main__":

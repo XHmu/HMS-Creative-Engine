@@ -1,6 +1,6 @@
 {
   "registry_id": "hms-staging-to-formal-mapping",
-  "registry_version": "1.1.0",
+  "registry_version": "1.2.0",
   "schema_version": 9,
   "purpose": "read-only-promotion-preview-and-dry-run",
   "sources": {
@@ -15,6 +15,22 @@
     "staging_schema_kind": {"ref": "HMS-SCHEMA-002/staging_schema.sql:9-17", "note": "staging_assets.kind 为自由文本（无 CHECK 枚举）"}
   },
   "universal_tables": ["entities", "entity_aliases", "entity_sources", "field_provenance", "entity_relations"],
+  "enums": {
+    "SOURCE_TYPES": {
+      "version": "1.0.0",
+      "values": ["canon", "derived", "fanmade", "modified"],
+      "source_ref": "main_constants",
+      "normalization": "exact",
+      "unknown_value_failure_behavior": "block"
+    },
+    "STATUS": {
+      "version": "1.0.0",
+      "values": ["verified", "inferred", "proposed", "disputed", "deprecated"],
+      "source_ref": "main_constants",
+      "normalization": "exact",
+      "unknown_value_failure_behavior": "block"
+    }
+  },
   "shared_entity_fields": {
     "name": {"target_table": "entities", "target_column": "name", "type": "TEXT", "nullable": false, "normalization": "strip", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "conflict_behavior": "changed"},
     "description": {"target_table": "entities", "target_column": "description", "type": "TEXT", "nullable": true, "normalization": "none", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "conflict_behavior": "changed"},

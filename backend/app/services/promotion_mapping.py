@@ -71,6 +71,54 @@ def load() -> dict[str, Any]:
     return data
 
 
+def _validate_enums(data: dict[str, Any]) -> None:
+    """Validate the registry ``enums`` declaration section (v1.2.0).
+
+    Every enum must explicitly declare its value set, version, normalization,
+    and unknown-value failure behavior. An ``enum(NAME)`` field token references
+    a declared enum here. If the enum name mirrors a ``main`` constant, the
+    declared value set must match exactly — no implicit extension from runtime
+    data.
+    """
+    from backend.app import main as _main
+    from backend.app.services import promotion_normalization as pn
+
+    enums = data.get("enums")
+    if not isinstance(enums, dict) or not enums:
+        raise RegistryError("enums must be a non-empty object (枚举值集必须显式声明)")
+    sources = data.get("sources") or {}
+    for name, entry in enums.items():
+        if not isinstance(name, str) or not name.strip():
+            raise RegistryError("枚举名称必须为非空字符串")
+        if not isinstance(entry, dict):
+            raise RegistryError(f"枚举 {name!r} 声明必须为对象")
+        for key in ("version", "values", "source_ref", "normalization", "unknown_value_failure_behavior"):
+            if key not in entry:
+                raise RegistryError(f"枚举 {name!r} 缺少 {key!r} 声明")
+        if not isinstance(entry["version"], str) or not entry["version"]:
+            raise RegistryError(f"枚举 {name!r} version 非法")
+        values = entry["values"]
+        if not isinstance(values, list) or not values:
+            raise RegistryError(f"枚举 {name!r} values 必须为非空数组")
+        str_values = [v for v in values if isinstance(v, str) and v.strip()]
+        if len(str_values) != len(values) or len(set(str_values)) != len(str_values):
+            raise RegistryError(f"枚举 {name!r} values 必须为去重的非空字符串")
+        if entry["source_ref"] not in sources:
+            raise RegistryError(f"枚举 {name!r} source_ref {entry['source_ref']!r} 未知")
+        if entry["normalization"] not in pn.SUPPORTED_ENUM_NORMALIZATIONS:
+            raise RegistryError(f"枚举 {name!r} 不支持的 normalization {entry['normalization']!r}")
+        if entry["unknown_value_failure_behavior"] not in pn.SUPPORTED_FAILURE_BEHAVIORS:
+            raise RegistryError(
+                f"枚举 {name!r} 不支持的 unknown_value_failure_behavior {entry['unknown_value_failure_behavior']!r}")
+        if hasattr(_main, name):
+            runtime = set(getattr(_main, name))
+            declared = set(str_values)
+            if runtime != declared:
+                raise RegistryError(
+                    f"枚举 {name!r} 声明值集与 main.{name} 不一致 "
+                    f"(declared={sorted(declared)} runtime={sorted(runtime)})；请显式更新 registry 声明")
+
+
 def _validate(data: dict[str, Any]) -> None:
     # Imported lazily to avoid a circular import at module load (main imports
     # services, and tests patch main after import).
@@ -102,6 +150,9 @@ def _validate(data: dict[str, Any]) -> None:
     if not isinstance(shared, dict) or not shared:
         raise RegistryError("shared_entity_fields must be a non-empty object")
 
+    enums: dict[str, Any] = data.get("enums") or {}
+    _validate_enums(data)
+
     schema_cols = _schema_columns()
     entity_types = set(_main.ENTITY_TYPES)
     type_tables = set(_main.TYPES.values())
@@ -114,9 +165,15 @@ def _validate(data: dict[str, Any]) -> None:
             if key not in spec:
                 raise RegistryError(f"field {field!r} missing {key!r}")
         token = spec["normalization"]
-        if token not in pn.SUPPORTED_NORMALIZATIONS:
-            raise RegistryError(f"field {field!r} unsupported normalization {token!r}")
-        expected_input, expected_target = pn.NORMALIZATION_TYPES[token]
+        if pn.is_enum_token(token):
+            enum_name = pn.enum_token_name(token)
+            if enum_name not in enums:
+                raise RegistryError(f"field {field!r} 引用未声明的枚举 {enum_name!r}")
+            expected_input, expected_target = "str", "str"
+        else:
+            if token not in pn.SUPPORTED_NORMALIZATIONS:
+                raise RegistryError(f"field {field!r} unsupported normalization {token!r}")
+            expected_input, expected_target = pn.NORMALIZATION_TYPES[token]
         if spec["input_type"] != expected_input or spec["target_type"] != expected_target:
             raise RegistryError(
                 f"field {field!r} input_type/target_type ({spec['input_type']}/{spec['target_type']}) "

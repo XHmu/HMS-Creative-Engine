@@ -40,9 +40,21 @@ NORMALIZATION_TYPES: dict[str, tuple[str, str]] = {
 
 SUPPORTED_FAILURE_BEHAVIORS = frozenset({"block"})
 
-# Enum names resolvable via the enum(...) token; values come from main at call
-# time (lazy import to avoid a circular import at module load).
-_RESOLVABLE_ENUMS = ("SOURCE_TYPES", "STATUS")
+# Enum normalization strategies declared in registry.enums[*].normalization.
+SUPPORTED_ENUM_NORMALIZATIONS = frozenset({"exact"})
+
+# Prefix/suffix of the enum(...) normalization token; the inner name must be
+# declared in registry.enums (no implicit extension from runtime constants).
+ENUM_TOKEN_PREFIX = "enum("
+ENUM_TOKEN_SUFFIX = ")"
+
+
+def is_enum_token(token: str) -> bool:
+    return isinstance(token, str) and token.startswith(ENUM_TOKEN_PREFIX) and token.endswith(ENUM_TOKEN_SUFFIX)
+
+
+def enum_token_name(token: str) -> str:
+    return token[len(ENUM_TOKEN_PREFIX):-len(ENUM_TOKEN_SUFFIX)]
 
 
 class NormalizationError(ValueError):
@@ -50,10 +62,27 @@ class NormalizationError(ValueError):
 
 
 def _enum_set(name: str) -> set[str]:
-    from backend.app import main as _main  # lazy: main imports services
-    if name not in _RESOLVABLE_ENUMS:
-        raise NormalizationError(f"未知枚举：{name}")
-    return set(getattr(_main, name))
+    """Resolve an enum's allowed value set from the registry declaration.
+
+    Values are the registry-declared set (``registry.enums[name].values``),
+    never inferred from runtime data. An undeclared enum name raises
+    ``NormalizationError`` (the loader also rejects it at registry-load time).
+    """
+    from backend.app.services import promotion_mapping as pm  # lazy: avoid circular import
+    try:
+        reg = pm.load()
+    except pm.RegistryError as exc:
+        raise NormalizationError(f"mapping registry 不可用，无法解析枚举 {name!r}：{exc}") from exc
+    enums = reg.get("enums") or {}
+    entry = enums.get(name)
+    if not isinstance(entry, dict):
+        raise NormalizationError(f"未声明枚举：{name}")
+    if entry.get("normalization") not in SUPPORTED_ENUM_NORMALIZATIONS:
+        raise NormalizationError(f"枚举 {name} 声明了不支持的 normalization：{entry.get('normalization')!r}")
+    values = entry.get("values")
+    if not isinstance(values, list) or not values:
+        raise NormalizationError(f"枚举 {name} 未声明有效值集")
+    return set(values)
 
 
 def normalize_value(token: str, value: Any) -> Any:
