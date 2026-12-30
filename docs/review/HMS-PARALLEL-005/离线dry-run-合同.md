@@ -9,6 +9,8 @@
   - 本目录《映射注册表-合同》《审计与决策码-合同》。
   - `tools/migrate_schema9_temp.py` — 只读连接、防误连正式库的模式先例（`storage.connect(path, readonly=True)`、拒绝写入 formal shared data dir）。
 
+> **阶段九更新说明（2026-12-31，非实质变更）**：据 ChatGPT 阶段九裁决（U-09）——409 冲突不得强制覆盖，必须 bump `source_revision` 并重新预演；非 dry-run 非沙箱的正式写入请求保持退出码 3 拒绝；受保护路径退出码 5、认证字段缺失退出码 8 均不变。本合同红线已锁定（`tools/promote_staging_to_formal.py` 无 force/overwrite 代码路径与 CLI 参数，由阶段八测试确认），本轮不改实质。裁决全文见 `docs/review/HMS-PARALLEL-009/未决结构裁决记录.md` U-09。
+
 ---
 
 ## 1. 范围与红线
