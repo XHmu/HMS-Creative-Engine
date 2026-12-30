@@ -137,6 +137,26 @@ class Schema9ApiRouteTests(unittest.TestCase):
                 main.get_staging_asset_v2("missing")
         self.assertEqual(raised.exception.status_code, 404)
 
+    def test_staging_query_unit_filter(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            PRAGMA user_version=9;
+            CREATE TABLE staging_assets (asset_id TEXT, kind TEXT, local_id TEXT, unit TEXT, row_sha256 TEXT, original_payload_json TEXT);
+            CREATE TABLE staging_asset_revisions (asset_id TEXT, revision INTEGER, candidate_json TEXT, disposition TEXT, reason TEXT, edited_by TEXT, edited_at TEXT);
+            INSERT INTO staging_assets VALUES ('asset-1','candidate','local-1','unit-a','sha','{}');
+            INSERT INTO staging_assets VALUES ('asset-2','candidate','local-2','unit-b','sha','{}');
+            INSERT INTO staging_asset_revisions VALUES ('asset-1',1,'{}','unreviewed',NULL,'test','now');
+            INSERT INTO staging_asset_revisions VALUES ('asset-2',1,'{}','unreviewed',NULL,'test','now');
+        """)
+        @contextmanager
+        def transaction():
+            yield connection
+        with patch.object(main, "transaction", transaction):
+            result = main.list_staging_assets_v2(unit="unit-b")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["asset_id"], "asset-2")
+
     def test_observation_sources_missing_observation_is_404(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
