@@ -324,6 +324,91 @@ class Schema9V2HttpTests(unittest.TestCase):
         full = self.client.get("/api/v2/entities", params={"limit": "1"}).json()
         self.assertEqual(full["total"], facets["entities"]["total"])
 
+    # Module 1 Q3-B: global read-only observation list over real HTTP
+    def _seed_global_observations(self):
+        for i, rs in enumerate(("unreviewed", "verified", "unreviewed")):
+            payload = {"id": "obs-seed-" + uuid.uuid4().hex[:10], "subject_entity_id": self.entity_id,
+                       "predicate_key": "character.level", "value_kind": "number", "value_status": "known",
+                       "value": 5 + i, "assertion_kind": "inference", "review_status": rs}
+            if rs == "verified":
+                payload["sources"] = [{"source_id": self.source_id, "field_path": "level", "evidence_role": "supports"}]
+            r = self.client.post("/api/v2/observations", json=payload)
+            self.assertEqual(r.status_code, 201, r.text)
+
+    def test_global_observations_list_structure_filter_and_decode(self):
+        self._seed_global_observations()
+        facets = self.client.get("/api/v2/catalog/facets").json()
+        by_rs = facets["observations"]["by_review_status"]
+        self.assertTrue(by_rs, "seed should expose at least one observation review_status")
+        target = by_rs[0]["key"]
+        expected = by_rs[0]["count"]
+        r = self.client.get("/api/v2/observations", params={"review_status": target, "limit": "200"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        for fld in ("items", "total", "limit", "offset"):
+            self.assertIn(fld, body)
+        self.assertEqual(body["total"], expected)
+        self.assertEqual(body["limit"], 200)
+        self.assertEqual(body["offset"], 0)
+        self.assertEqual(len(body["items"]), min(200, expected))
+        for o in body["items"]:
+            self.assertEqual(o["review_status"], target)
+            self.assertIn("subject_entity_id", o)
+            self.assertIn("predicate_key", o)
+            self.assertIn("value", o)
+            self.assertIn("context", o)
+        # unfiltered total agrees with facets
+        full = self.client.get("/api/v2/observations", params={"limit": "1"}).json()
+        self.assertEqual(full["total"], facets["observations"]["total"])
+
+    def test_global_observations_pagination_and_boundaries(self):
+        self._seed_global_observations()
+        all_total = self.client.get("/api/v2/observations", params={"limit": "1"}).json()["total"]
+        self.assertGreaterEqual(all_total, 2)
+        first = self.client.get("/api/v2/observations", params={"limit": "1", "offset": "0"}).json()
+        second = self.client.get("/api/v2/observations", params={"limit": "1", "offset": "1"}).json()
+        self.assertEqual(first["total"], all_total)
+        self.assertEqual(second["total"], all_total)
+        self.assertNotEqual(first["items"][0]["id"], second["items"][0]["id"])
+        # boundary clamping: limit<1 -> 1, limit>200 -> 200, offset<0 -> 0
+        clamped = self.client.get("/api/v2/observations", params={"limit": "0", "offset": "-5"}).json()
+        self.assertEqual(clamped["limit"], 1)
+        self.assertEqual(clamped["offset"], 0)
+        big = self.client.get("/api/v2/observations", params={"limit": "9999"}).json()
+        self.assertEqual(big["limit"], 200)
+
+    def test_global_observations_route_coexists_with_entity_route(self):
+        self._seed_global_observations()
+        facets = self.client.get("/api/v2/catalog/facets").json()
+        target = facets["observations"]["by_review_status"][0]["key"]
+        coll = self.client.get("/api/v2/observations", params={"review_status": target, "limit": "1"})
+        self.assertEqual(coll.status_code, 200)
+        self.assertIn("total", coll.json())
+        # entity-scoped route still resolves and does not fall through to the collection
+        ent = self.client.get("/api/v2/observations/" + self.entity_id, params={"limit": "1"})
+        self.assertEqual(ent.status_code, 200)
+        self.assertEqual(ent.json()["limit"], 1)
+        # POST on the same path is unaffected
+        payload = {"id": "obs-coexist-" + uuid.uuid4().hex[:8], "subject_entity_id": self.entity_id,
+                   "predicate_key": "character.level", "value_kind": "number", "value_status": "known",
+                   "value": 7, "assertion_kind": "inference", "review_status": "verified",
+                   "sources": [{"source_id": self.source_id, "field_path": "level", "evidence_role": "supports"}]}
+        created = self.client.post("/api/v2/observations", json=payload)
+        self.assertEqual(created.status_code, 201)
+
+    def test_global_observations_readable_in_formal_mode(self):
+        self._seed_global_observations()
+        with patch.object(main, "runtime_environment", lambda: "formal"):
+            r = self.client.get("/api/v2/observations", params={"limit": "1"})
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("total", r.json())
+
+    def test_global_observations_503_when_not_schema9(self):
+        with patch.object(storage, "version", lambda c: 8):
+            r = self.client.get("/api/v2/observations")
+            self.assertEqual(r.status_code, 503)
+            self.assertEqual(r.json()["code"], 503)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -186,6 +186,15 @@ def make_handler(state, force_schema_status=None, delays=None):
                                  "by_continuity": by_cont_arr, "by_identity": _pairs(by_id)},
                     "staging": {"total": len(staging), "by_disposition": _pairs(by_disp), "by_kind": _pairs(by_kind)},
                     "observations": {"total": obs_total, "by_review_status": _pairs(by_rs)}}
+            elif path == "/api/v2/observations":
+                items = []
+                for v in state["observations"].values():
+                    items.extend(v)
+                if qs.get("review_status"):
+                    items = [o for o in items if o["review_status"] == qs["review_status"][0]]
+                total = len(items)
+                limit = int(qs.get("limit", ["50"])[0]); offset = int(qs.get("offset", ["0"])[0])
+                payload = {"items": items[offset:offset + limit], "total": total, "limit": limit, "offset": offset}
             elif path == "/api/v2/entities" and segs[-1] == "entities":
                 items = state["entities"]
                 if qs.get("q"):
@@ -726,6 +735,37 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("临时审核资产 1", exact=False).wait_for()
             self.assertEqual(page.get_by_role("row").filter(has_text="local-2").count(), 1)
             self.assertEqual(page.get_by_role("row").filter(has_text="local-1").count(), 0)
+            assert not errors, errors
+
+    def test_category_observation_chip_drills_down_to_global_list(self):
+        state = build_state()
+        base = state["observations"]["ent-01"]
+        for i in range(25):
+            base.append({"id": f"obs-v-{i}", "subject_entity_id": "ent-01", "predicate_key": "level",
+                         "value_kind": "number", "value_status": "known", "value": 10 + i, "unit": "级",
+                         "assertion_kind": "canon_explicit", "review_status": "verified", "chapter": 10 + i, "context": {}})
+        with self._open(state) as (page, errors):
+            page.get_by_text("分类浏览与计数", exact=False).wait_for()
+            # the verified review-status chip is clickable and drills into the global list
+            page.get_by_role("button", name=re.compile(r"已核实\s*27")).click()
+            page.get_by_text(re.compile(r"观察记录 · 已核实.*共 27")).wait_for()
+            obs_panel = page.locator("details").filter(has_text=re.compile(r"观察记录 · 已核实"))
+            # pagination reflects the real total, not the page size
+            obs_panel.get_by_text("第 1–20 条 / 共 27 条", exact=False).wait_for()
+            # predicate label fallback + decoded values render
+            obs_panel.get_by_text("等级", exact=False).first.wait_for()
+            obs_panel.get_by_text("体力", exact=False).first.wait_for()
+            obs_panel.get_by_text("83", exact=False).first.wait_for()
+            # evidence drill-down reuses /api/v2/observations/{id}/sources
+            obs_panel.get_by_role("button", name="证据").first.click()
+            obs_panel.get_by_text("原著正文", exact=False).wait_for()
+            obs_panel.get_by_text("p.12", exact=False).wait_for()
+            # next page keeps the real total (scoped to the observation panel pager)
+            obs_panel.get_by_role("button", name="下一页").click()
+            obs_panel.get_by_text("第 21–27 条 / 共 27 条", exact=False).wait_for()
+            # clearing the filter removes the drill-down panel
+            obs_panel.get_by_role("button", name="清除观察筛选").click()
+            page.get_by_text(re.compile(r"观察记录 · 已核实")).wait_for(state="detached")
             assert not errors, errors
 
 

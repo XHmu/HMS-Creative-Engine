@@ -1397,6 +1397,19 @@ def list_observations_v2(entity_id, predicate_key="", review_status="", limit=50
             item["context"] = json.loads(item["context_json"])
         return {"items":items,"total":total,"limit":min(200,max(1,limit)),"offset":max(0,offset)}
 
+def list_all_observations_v2(review_status="", limit=50, offset=0):
+    limit=int(limit); offset=int(offset); lim=min(200,max(1,limit)); off=max(0,offset)
+    with transaction() as c:
+        require_schema9(c); where=[]; args=[]
+        if review_status: where.append("o.review_status=?"); args.append(review_status)
+        clause=" WHERE "+" AND ".join(where) if where else ""
+        total=c.execute("SELECT count(*) FROM observations o"+clause,args).fetchone()[0]
+        items=rows(c,"SELECT o.* FROM observations o"+clause+" ORDER BY o.document_id,o.chapter,o.sequence_in_chapter,o.id LIMIT ? OFFSET ?",args+[lim,off])
+        for item in items:
+            item["value"] = json.loads(item["value_json"]) if item.get("value_json") else None
+            item["context"] = json.loads(item["context_json"]) if item.get("context_json") else {}
+        return {"items":items,"total":total,"limit":lim,"offset":off}
+
 def observation_sources_v2(observation_id):
     with transaction() as c:
         require_schema9(c)
@@ -1607,6 +1620,7 @@ app.add_api_route("/api/v2/continuities", list_continuities, methods=["GET"])
 app.add_api_route("/api/v2/continuities", create_continuity, methods=["POST"], status_code=201)
 app.add_api_route("/api/v2/continuities/{continuity_id}", get_continuity_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations", create_observation, methods=["POST"], status_code=201)
+app.add_api_route("/api/v2/observations", list_all_observations_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations/{entity_id}", list_observations_v2, methods=["GET"])
 app.add_api_route("/api/v2/entities/{entity_id}/observations", list_observations_v2, methods=["GET"])
 app.add_api_route("/api/v2/observations/{observation_id}/sources", observation_sources_v2, methods=["GET"])

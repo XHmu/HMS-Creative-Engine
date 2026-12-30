@@ -98,10 +98,27 @@ function Pager({offset,limit,total,onChange,label}:{offset:number;limit:number;t
 function Chip({label,count,active,onClick,title}:{label:string;count:number;active:boolean;onClick?:()=>void;title?:string}){
   return <button className={active?'':'light'} style={{margin:'2px'}} onClick={onClick} title={title}>{label} <b>{count}</b></button>;
 }
-function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onClear}:{
+function ObsEvidenceBlock({loading,error,sources,sourceDetail,onOpenSource,onCloseSource}:{
+  loading:boolean;error:string;sources:Row[];sourceDetail:Row|null;
+  onOpenSource:(id:string)=>void;onCloseSource:()=>void;
+}){
+  return <div className="inset">
+    {loading?<p>加载证据来源…</p>:error?<p className="notice error">证据来源加载失败：{error}</p>:sources.length===0?<p>该观察未关联来源。</p>:
+      <div className="tablewrap"><table><thead><tr><th>来源</th><th>章节</th><th>定位</th><th>核验</th><th>证据角色</th><th>字段</th><th></th></tr></thead><tbody>
+        {sources.map((s:Row)=><tr key={s.source_id+s.field_path}><td>{s.work_title}<small>{s.source_id}</small></td><td>{s.chapter??'—'}</td><td>{s.locator_short||'—'}</td><td>{labelOf(VERIFICATION,s.verification_status)}</td><td>{labelOf(EVIDENCE_ROLE,s.evidence_role)}</td><td>{s.field_path}</td><td><button className="light" onClick={()=>void onOpenSource(s.source_id)}>来源详情</button></td></tr>)}
+      </tbody></table></div>}
+    {sourceDetail&&<div className="inset"><h4>来源详情</h4><button className="light" onClick={onCloseSource}>关闭</button>
+      <p><b>{sourceDetail.source?.title}</b> <small>{sourceDetail.source?.id}</small> · {sourceDetail.source?.source_type?labelOf(SOURCE_TYPE,sourceDetail.source.source_type):''}</p>
+      {sourceDetail.context&&<p>文档：{sourceDetail.context.document_title??'—'} · 版本：{sourceDetail.context.edition??'—'} · 定位：{sourceDetail.context.locator_short??sourceDetail.source?.location??'—'}</p>}
+      {sourceDetail.chapters?.length?<div className="tablewrap"><table><thead><tr><th>章节</th><th>标题</th><th>区间</th></tr></thead><tbody>{sourceDetail.chapters.map((c:Row,i:number)=><tr key={i}><td>{c.number}</td><td>{c.title}</td><td>{c.start_offset}–{c.end_offset}</td></tr>)}</tbody></table></div>:<p>无章节信息。</p>}
+      <details><summary>原始字段</summary><pre>{JSON.stringify(sourceDetail,null,2)}</pre></details>
+    </div>}
+  </div>;
+}
+function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onClear,onClearObs}:{
   facets:Row|null;loading:boolean;error:string;stagingEnabled:boolean;
-  active:{entityType:string;continuityId:string;identityStatus:string;disposition:string;kind:string};
-  onPick:(section:string,key:string)=>void;onClear:()=>void;
+  active:{entityType:string;continuityId:string;identityStatus:string;disposition:string;kind:string;obsReview:string};
+  onPick:(section:string,key:string)=>void;onClear:()=>void;onClearObs:()=>void;
 }){
   const tlabel=Object.fromEntries(ENTITY_TYPES.map(t=>[t.key,t.label]));
   const anyActive=!!(active.entityType||active.continuityId||active.identityStatus);
@@ -118,8 +135,9 @@ function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onCl
       <div>审核状态：{(facets.staging?.by_disposition??[]).map((x:Row)=><Chip key={x.key} label={labelOf(DISPOSITION,x.key)} count={x.count} active={active.disposition===x.key} onClick={()=>onPick('disposition',x.key)} title={x.key}/>)}</div>
       <div>类型：{(facets.staging?.by_kind??[]).map((x:Row)=><Chip key={x.key} label={x.key} count={x.count} active={active.kind===x.key} onClick={()=>onPick('kind',x.key)}/>)}</div>
     </div>}
-    <div className="inset"><b>观察记录审核状态</b> · 共 {facets.observations?.total??0}（概览，详情见实体观察记录）
-      <div>{(facets.observations?.by_review_status??[]).map((x:Row)=><span key={x.key} style={{margin:'2px 6px'}}>{labelOf(OBS_REVIEW,x.key)} <b>{x.count}</b></span>)}</div>
+    <div className="inset"><b>观察记录审核状态</b> · 共 {facets.observations?.total??0}（点击下钻全局观察列表）
+      <div>{(facets.observations?.by_review_status??[]).map((x:Row)=><Chip key={x.key} label={labelOf(OBS_REVIEW,x.key)} count={x.count} active={active.obsReview===x.key} onClick={()=>onPick('observation',x.key)} title={x.key}/>)}</div>
+      {active.obsReview&&<div><button className="light" style={{margin:'2px'}} onClick={onClearObs}>清除观察筛选</button></div>}
     </div>
     </>}
   </details>;
@@ -172,9 +190,16 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [assetSaving,setAssetSaving]=useState(false);
   const candidate=useMemo(()=>{const o:Row={};for(const f of fields)o[f.key]=f.value;return o},[fields]);
 
+  const [obsList,setObsList]=useState<Row[]>([]),[obsListLoading,setObsListLoading]=useState(false);
+  const [obsListError,setObsListError]=useState('');
+  const [obsListOffset,setObsListOffset]=useState(0),[obsListTotal,setObsListTotal]=useState(0);
+  const [obsListFilter,setObsListFilter]=useState('');
+  const obsListReqId=useRef(0);
+
   useEffect(()=>{const t=setTimeout(()=>setQDeb(q),350);return ()=>clearTimeout(t)},[q]);
   useEffect(()=>{setOffset(0)},[qDeb,entityType,continuityId,identityStatus]);
   useEffect(()=>{setStagingOffset(0)},[sf]);
+  useEffect(()=>{setObsListOffset(0);setObsList([])},[obsListFilter]);
 
   const loadFacets=useCallback(async()=>{
     setFacetsLoading(true);setFacetsError('');
@@ -220,6 +245,17 @@ export default function Schema9Catalog({api}:{api:Api}){
     finally{if(reqId===stagingReqId.current)setStagingLoading(false)}
   },[schema,sf,stagingOffset,api]);
   useEffect(()=>{void loadStaging()},[loadStaging]);
+
+  useEffect(()=>{
+    if(!schema||!obsListFilter)return;let active=true;
+    const reqId=++obsListReqId.current;
+    setObsListLoading(true);setObsListError('');
+    api('/v2/observations?review_status='+encodeURIComponent(obsListFilter)+'&limit='+LIMIT+'&offset='+obsListOffset)
+      .then(r=>{if(active&&reqId===obsListReqId.current){setObsList(r.items??[]);setObsListTotal(r.total??0)}})
+      .catch(e=>{if(active&&reqId===obsListReqId.current)setObsListError(String(e?.message??e))})
+      .finally(()=>{if(active&&reqId===obsListReqId.current)setObsListLoading(false)});
+    return ()=>{active=false};
+  },[schema,obsListFilter,obsListOffset,api]);
 
   async function openEntity(id:string){
     const reqId=++entityReqId.current;
@@ -367,9 +403,11 @@ export default function Schema9Catalog({api}:{api:Api}){
     else if(section==='identity'){setIdentityStatus(key);setOffset(0)}
     else if(section==='disposition'){setSf(s=>({...s,disposition:key}))}
     else if(section==='kind'){setSf(s=>({...s,kind:key}))}
+    else if(section==='observation'){setObsListFilter(key);setObsListOffset(0)}
   },[]);
   const clearEntityFilters=useCallback(()=>{setQ('');setEntityType('');setContinuityId('');setIdentityStatus('');setOffset(0)},[]);
-  const facetActive={entityType,continuityId,identityStatus,disposition:sf.disposition,kind:sf.kind};
+  const clearObsFilter=useCallback(()=>{setObsListFilter('');setObsList([]);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null)},[]);
+  const facetActive={entityType,continuityId,identityStatus,disposition:sf.disposition,kind:sf.kind,obsReview:obsListFilter};
 
   return <section className="box">
     <div className="heading"><div><h2>Schema 9 资料目录</h2><p>查询连续性、统一实体、观察记录与临时审核资产。</p></div><button className="light" onClick={()=>void loadSchema()}>刷新</button></div>
@@ -379,7 +417,26 @@ export default function Schema9Catalog({api}:{api:Api}){
       <div className="inset"><b>{isTemp?'临时环境':'正式环境'}</b><span> · Schema {schema.schema_version} · 目录 {schema.catalog_tables} 表 · 临时审核 {schema.staging_enabled?'已启用':'未启用'}</span>{!isTemp&&<span> · 审核写入已禁用（仅临时环境可写）</span>}</div>
 
       <CategoryBrowser facets={facets} loading={facetsLoading} error={facetsError} stagingEnabled={!!schema.staging_enabled}
-        active={facetActive} onPick={pickCategory} onClear={clearEntityFilters}/>
+        active={facetActive} onPick={pickCategory} onClear={clearEntityFilters} onClearObs={clearObsFilter}/>
+
+      {obsListFilter&&<details className="inset" open>
+        <summary><b>观察记录 · {labelOf(OBS_REVIEW,obsListFilter)}</b> · 共 {obsListTotal} <button className="light" style={{marginLeft:8}} onClick={(e)=>{e.stopPropagation();clearObsFilter()}}>清除观察筛选</button></summary>
+        {obsListLoading&&obsList.length===0?<p>加载中…</p>:
+         obsListError?<p className="notice error">{obsListError}</p>:
+         obsList.length===0?<p>没有匹配的观察记录。</p>:
+         <div className="tablewrap"><table><thead><tr><th>主体实体</th><th>谓词</th><th>值</th><th>审核</th><th>章节</th><th></th></tr></thead><tbody>
+           {obsList.map((o:Row)=><tr key={o.id}>
+             <td>{o.subject_entity_id}</td>
+             <td>{labelOf(PREDICATE_LABELS,o.predicate_key)} <small>{o.predicate_key}</small></td>
+             <td>{formatObsValue(o)}</td>
+             <td>{labelOf(OBS_REVIEW,o.review_status)}</td>
+             <td>{o.chapter??'—'}</td>
+             <td><button className="light" onClick={()=>void toggleObsSources(o.id)}>证据</button></td>
+           </tr>)}
+         </tbody></table></div>}
+        {expandedObs&&obsList.some((o:Row)=>o.id===expandedObs)&&<ObsEvidenceBlock loading={sourcesLoading} error={sourcesError} sources={obsSources} sourceDetail={sourceDetail} onOpenSource={openSourceDetail} onCloseSource={()=>setSourceDetail(null)}/>}
+        <Pager offset={obsListOffset} limit={LIMIT} total={obsListTotal} onChange={setObsListOffset} label="观察 · "/>
+      </details>}
 
       <div className="row">
         <label>搜索 <input value={q} onChange={e=>setQ(e.target.value)} placeholder="名称或 ID"/></label>
@@ -452,18 +509,7 @@ function EntityDetail(props:any){
             <td><button className="light" onClick={()=>void onToggleSources(o.id)}>证据</button></td>
           </tr>)}
         </tbody></table></div>
-        {expandedObs!==null&&items.some((o:Row)=>o.id===expandedObs)&&<div className="inset">
-          {sourcesLoading?<p>加载证据来源…</p>:sourcesError?<p className="notice error">证据来源加载失败：{sourcesError}</p>:obsSources.length===0?<p>该观察未关联来源。</p>:
-            <div className="tablewrap"><table><thead><tr><th>来源</th><th>章节</th><th>定位</th><th>核验</th><th>证据角色</th><th>字段</th><th></th></tr></thead><tbody>
-              {obsSources.map((s:Row)=><tr key={s.source_id+s.field_path}><td>{s.work_title}<small>{s.source_id}</small></td><td>{s.chapter??'—'}</td><td>{s.locator_short||'—'}</td><td>{labelOf(VERIFICATION,s.verification_status)}</td><td>{labelOf(EVIDENCE_ROLE,s.evidence_role)}</td><td>{s.field_path}</td><td><button className="light" onClick={()=>void onOpenSource(s.source_id)}>来源详情</button></td></tr>)}
-            </tbody></table></div>}
-          {sourceDetail&&<div className="inset"><h4>来源详情</h4><button className="light" onClick={onCloseSource}>关闭</button>
-            <p><b>{sourceDetail.source?.title}</b> <small>{sourceDetail.source?.id}</small> · {sourceDetail.source?.source_type?labelOf(SOURCE_TYPE,sourceDetail.source.source_type):''}</p>
-            {sourceDetail.context&&<p>文档：{sourceDetail.context.document_title??'—'} · 版本：{sourceDetail.context.edition??'—'} · 定位：{sourceDetail.context.locator_short??sourceDetail.source?.location??'—'}</p>}
-            {sourceDetail.chapters?.length?<div className="tablewrap"><table><thead><tr><th>章节</th><th>标题</th><th>区间</th></tr></thead><tbody>{sourceDetail.chapters.map((c:Row,i:number)=><tr key={i}><td>{c.number}</td><td>{c.title}</td><td>{c.start_offset}–{c.end_offset}</td></tr>)}</tbody></table></div>:<p>无章节信息。</p>}
-            <details><summary>原始字段</summary><pre>{JSON.stringify(sourceDetail,null,2)}</pre></details>
-          </div>}
-        </div>}
+        {expandedObs!==null&&items.some((o:Row)=>o.id===expandedObs)&&<ObsEvidenceBlock loading={sourcesLoading} error={sourcesError} sources={obsSources} sourceDetail={sourceDetail} onOpenSource={onOpenSource} onCloseSource={onCloseSource}/>}
       </div>)}
       <Pager offset={obsOffset} limit={200} total={obsTotal} onChange={onObsPage} label="观察 · "/>
     </details>}
