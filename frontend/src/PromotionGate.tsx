@@ -48,7 +48,7 @@ export default function PromotionGate({api}:{api:Api}){
   async function load(withExpected=false){
     const p=buildParams();
     if(!p.toString()){setError('请先选择资产、批次或选择集');return}
-    if(withExpected&&expected&&Object.keys(expected).length){p.set('expected_revisions',encodeURIComponent(JSON.stringify(expected)))}
+    if(withExpected&&expected&&Object.keys(expected).length){p.set('expected_revisions',JSON.stringify(expected))}
     setLoading(true);setError('');setConflict(null);
     try{
       const r=await api('/v2/staging/promotion-preview?'+p.toString());
