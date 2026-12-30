@@ -84,6 +84,11 @@
 - 定向 Schema 9 测试 20 项及完整 unittest 112 项通过。
 - 正式迁移、关系/连续性写入和全书导入仍保持禁用。
 
+## P1 子任务：叙事事件分页边界回归（2026-12-30）
+- 增加 narrative event 查询 limit/offset 边界回归，确认超大 limit 收敛至 200、负 offset 收敛至 0。
+- 定向 Schema 9 测试 31 项及完整 unittest 123 项通过。
+- 正式迁移、关系/连续性写入和全书导入仍保持禁用。
+
 ## P1 子任务：临时资产分页边界回归（2026-12-30）
 - 增加 staging assets 查询 limit/offset 边界回归，确认超大 limit 收敛至 100、负 offset 映射至第一页。
 - 定向 Schema 9 测试 30 项及完整 unittest 122 项通过。
