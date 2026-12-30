@@ -1253,7 +1253,7 @@ class ContinuityCreate(BaseModel):
     parent_id: str | None = None
 class ObservationSourceLink(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_id: str = Field(min_length=1)
+    source_id: str = Field(min_length=1, pattern=r"^[a-zA-Z0-9_-]+$")
     field_path: str = Field(default="$", min_length=1)
     evidence_role: Literal["supports", "contradicts", "context"]
 class ObservationCreate(BaseModel):

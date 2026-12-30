@@ -17,6 +17,8 @@ class Schema9ApiRouteTests(unittest.TestCase):
             main.ObservationSourceLink(source_id="", evidence_role="supports")
         with self.assertRaises(ValidationError):
             main.ObservationSourceLink(source_id="source-1", field_path="", evidence_role="supports")
+        with self.assertRaises(ValidationError):
+            main.ObservationSourceLink(source_id="source/invalid", evidence_role="supports")
 
     def test_staging_patch_rejects_stale_cas_revision(self):
         connection = sqlite3.connect(":memory:")
