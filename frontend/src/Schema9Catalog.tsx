@@ -175,6 +175,7 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [sourcesError,setSourcesError]=useState('');
   const [sourceDetail,setSourceDetail]=useState<Row|null>(null);
   const entityReqId=useRef(0),obsReqId=useRef(0);
+  const entityListRef=useRef<HTMLDivElement>(null);
 
   const [staging,setStaging]=useState<Row[]>([]),[stagingTotal,setStagingTotal]=useState(0);
   const [stagingOffset,setStagingOffset]=useState(0);
@@ -400,9 +401,9 @@ export default function Schema9Catalog({api}:{api:Api}){
   const obsGroups=useMemo(()=>{const m:Record<string,Row[]>={};for(const o of obs)(m[o.predicate_key]??=[]).push(o);return Object.entries(m)},[obs]);
   const isTemp=schema?.mode==='temp';
   const pickCategory=useCallback((section:string,key:string)=>{
-    if(section==='type'){setEntityType(key);setOffset(0)}
-    else if(section==='continuity'){setContinuityId(key);setOffset(0)}
-    else if(section==='identity'){setIdentityStatus(key);setOffset(0)}
+    if(section==='type'){setEntityType(key);setOffset(0);entityListRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}
+    else if(section==='continuity'){setContinuityId(key);setOffset(0);entityListRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}
+    else if(section==='identity'){setIdentityStatus(key);setOffset(0);entityListRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}
     else if(section==='disposition'){setSf(s=>({...s,disposition:key}))}
     else if(section==='kind'){setSf(s=>({...s,kind:key}))}
     else if(section==='observation'){setObsListFilter(key);setObsListOffset(0)}
@@ -448,7 +449,7 @@ export default function Schema9Catalog({api}:{api:Api}){
         <span>{entitiesLoading?'加载中…':`实体 ${entities.length}/${total}`}</span>
       </div>
       {entitiesError&&<p className="notice error">{entitiesError}</p>}
-      <div className="tablewrap"><table><thead><tr><th>名称</th><th>类型</th><th>连续性</th><th>身份状态</th><th>操作</th></tr></thead>
+      <div className="tablewrap" ref={entityListRef}><table><thead><tr><th>名称</th><th>类型</th><th>连续性</th><th>身份状态</th><th>操作</th></tr></thead>
         <tbody>{entitiesLoading&&entities.length===0?<tr><td colSpan={5}>加载中…</td></tr>:
           entities.length===0?<tr><td colSpan={5}>没有匹配的实体。</td></tr>:
           entities.map(item=><tr key={item.id}><td>{item.name}<small>{item.id}</small></td><td>{labelOf(Object.fromEntries(ENTITY_TYPES.map(t=>[t.key,t.label])),item.entity_type)}</td><td>{continuityName(item.continuity_id,contMap)}</td><td>{labelOf(IDENTITY,item.identity_status)}</td><td><button className="light" onClick={()=>void openEntity(item.id)}>查看详情</button></td></tr>)}
