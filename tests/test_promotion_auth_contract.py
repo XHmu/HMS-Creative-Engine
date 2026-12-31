@@ -101,7 +101,7 @@ class AuthContractTests(unittest.TestCase):
         from pathlib import Path
         from backend.app.services import storage
         from tools.migrate_schema9_temp import copy_and_migrate
-        src = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        src = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as tmp:
             staging = Path(tmp) / "staging.db"
             copy_and_migrate(src, staging, include_staging=True)

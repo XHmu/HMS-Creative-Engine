@@ -4,9 +4,9 @@
 
 ## Windows 启动
 
-双击 `start.bat` 使用公共正式数据目录。双击 `preview.bat` 使用验收目录。双击 `start_temp.bat` 使用 `HMS-Temp-Data/runtime-data` 独立临时目录，适合导入预览和页面验收。三种入口都保留现有 Python 3.12 和前端构建检查。
+双击 `start.bat` 使用公共正式数据目录 `data`。双击 `preview.bat` 或 `start_temp.bat` 使用当前工作区隔离的 `..\Runtime\DevData\<工作区>` 独立临时目录，适合导入预览和页面验收。三种入口都保留现有 Python 3.12 和前端构建检查。
 
-解压到独立版本目录。双击 `preview.bat` 试用，使用版本内的独立验收库。需要 Python 3.12，首次安装后端依赖需要网络。发布包已包含前端构建产物，运行无需 npm。服务就绪后会自动打开浏览器，关闭窗口前可按 Ctrl+C 停止服务。
+解压到独立版本目录。双击 `preview.bat` 试用，使用 `..\Runtime\DevData\<工作区>` 中的独立验收库，不与公共 `data` 混用。需要 Python 3.12，首次安装后端依赖需要网络。发布包已包含前端构建产物，运行无需 npm。服务就绪后会自动打开浏览器，关闭窗口前可按 Ctrl+C 停止服务。
 
 正式入口为 `start.bat`。使用前请阅读[变更与数据库升级说明](docs/0.4-变更与数据库升级.md)。当前 SQLite schema 为 8，JSON 交换格式为 7。系统设置会显示实际数据路径。
 
@@ -44,3 +44,4 @@
   "transitions": [{"from_stage": "starter", "to_stage": "specialist", "required_level": 2}]
 }
 ```
+

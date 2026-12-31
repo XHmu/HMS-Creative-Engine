@@ -59,4 +59,110 @@ const parsed8 = parseLossless('{"f":1.5,"e":1e20}');
 assert.equal(typeof parsed8.f, 'number');
 assert.equal(typeof parsed8.e, 'number');
 
+// ---- HMS-WORKFLOW-003 robustness regressions ----
+const MARK = '\uFFFE\u200BLOSSLESS_INT:';
+
+// 9. decimals and scientific notation round-trip with values preserved.
+//    Literals carrying an exponent/decimal parse as numbers; an integer-valued
+//    float beyond the safe range (e.g. 1e20) stringifies as bare digits and
+//    re-parses as BigInt -- numerically identical, matching the old behavior.
+const floats = {a: 1.5, b: 0.1, c: 1e3, d: 1.23e-4, e: -0.5, f: 1e20, g: -1.23E-4};
+{
+  const s = stringifyLossless(floats);
+  const back = parseLossless(s);
+  for (const k of Object.keys(floats)) {
+    assert.ok(back[k] == floats[k], 'value mismatch for ' + k); // numeric equality
+    assert.ok(typeof back[k] === 'number' || typeof back[k] === 'bigint');
+  }
+  assert.equal(parseLossless('1.23E-4'), 1.23e-4); // exponent literal stays a number
+  assert.equal(typeof parseLossless('1e20'), 'number');
+}
+
+// 10. overflow float literals fail loud instead of silently becoming Infinity.
+for (const bad of ['1e309', '-1e400', '1e400', '1E400']) {
+  assert.throws(() => parseLossless('{"x":' + bad + '}'));
+  assert.throws(() => parseLossless(bad));
+}
+// sanity: a finite-but-large float near the boundary still parses as a number.
+assert.equal(typeof parseLossless('1.7e308'), 'number');
+assert.ok(Number.isFinite(parseLossless('1.7e308')));
+
+// 11. malformed number tokens fail loud (consistent with native JSON.parse).
+for (const bad of ['1.', '.5', '1e', '+1', '01', '1..2', '1e+-2', '--1']) {
+  assert.throws(() => parseLossless(bad), 'expected throw for: ' + bad);
+}
+
+// 12. huge integers (well beyond safe range) survive as BigInt, exact digits.
+{
+  const hugeTok = '1' + '0'.repeat(400); // 10^400
+  const huge = parseLossless('{"x":' + hugeTok + '}');
+  assert.equal(typeof huge.x, 'bigint');
+  assert.equal(huge.x.toString(), hugeTok);
+  assert.equal(stringifyLossless(huge), '{"x":' + hugeTok + '}');
+  const negHuge = '-' + '9'.repeat(300);
+  assert.equal(parseLossless(negHuge).toString(), negHuge);
+  // exactly MAX_SAFE_INTEGER + 1 must be BigInt, not a rounded number.
+  assert.equal(typeof parseLossless('9007199254740993'), 'bigint');
+  assert.equal(parseLossless('9007199254740993').toString(), '9007199254740993');
+}
+
+// 13. -0 stays a plain number (not coerced to BigInt), preserving sign bit on parse.
+{
+  const z = parseLossless('{"x":-0}');
+  assert.equal(typeof z.x, 'number');
+  assert.ok(Object.is(z.x, -0));
+}
+
+// 14. string values that resemble the old internal marker are preserved verbatim
+//     (must NOT be revived into BigInt) and survive a full round-trip.
+{
+  const text = '{"x":"' + MARK + '123","y":"' + MARK + '-456","num":789}';
+  const parsed = parseLossless(text);
+  assert.equal(typeof parsed.x, 'string');
+  assert.equal(parsed.x, MARK + '123');
+  assert.equal(typeof parsed.y, 'string');
+  assert.equal(parsed.y, MARK + '-456');
+  assert.equal(typeof parsed.num, 'number');
+  assert.equal(stringifyLossless(parsed), text);
+}
+
+// 15. special field names (quote, backslash, unicode, mark-like key) survive.
+{
+  const specialKeys = ['a"b', 'a\\b', '键名', '名\t字', 'emoji\u{1F600}', MARK + '789'];
+  for (const k of specialKeys) {
+    const obj = {};
+    obj[k] = 1;
+    const s = stringifyLossless(obj);
+    JSON.parse(s); // must remain valid JSON (the old regex corrupted mark-like keys)
+    const back = parseLossless(s);
+    assert.equal(Object.keys(back).length, 1, 'key preserved for: ' + k);
+    assert.equal(Object.keys(back)[0], k);
+    assert.equal(back[k], 1);
+  }
+  // parse raw escaped text directly, not only our own serializer output.
+  const raw = '{"a\\"b":1,"a\\\\b":2,"\\u952e":3}';
+  const parsed = parseLossless(raw);
+  assert.equal(parsed['a"b'], 1);
+  assert.equal(parsed['a\\b'], 2);
+  assert.equal(parsed['键'], 3);
+}
+
+// 16. the custom serializer matches native JSON.stringify for non-BigInt data,
+//     including indentation passed either as the 2nd or 3rd argument.
+{
+  const sample = {a: 1, b: [2, {c: 3}], d: 'x', e: null, f: true, empty: {}, list: []};
+  const nativeCompact = JSON.stringify(sample);
+  const nativeIndent = JSON.stringify(sample, null, 2);
+  assert.equal(stringifyLossless(sample), nativeCompact);
+  assert.equal(stringifyLossless(sample, null, 2), nativeIndent);
+  assert.equal(stringifyLossless(sample, 2), nativeIndent); // back-compat: indent as 2nd arg
+  // BigInt values interleave with native output without breaking JSON validity.
+  const big = 9007199254740993n;
+  const mixed = {id: big, list: [big, 2, 'x'], nested: {code: -12345678901234567890n}};
+  const s = stringifyLossless(mixed, null, 2);
+  const back = parseLossless(s);
+  assert.deepEqual(back, mixed);
+  JSON.parse(s); // native parser accepts the emitted text (bare bigint literals)
+}
+
 console.log('losslessJson tests: all passed');

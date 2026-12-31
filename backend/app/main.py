@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions, environment as env_service
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -238,15 +239,32 @@ def request_validation_error(request,exc):
     if request.url.path.startswith("/api/v2/"):
         return JSONResponse({"code":422,"message":"Schema 9 request validation failed","details":{"errors":exc.errors()}},422)
     return JSONResponse({"detail":jsonable_encoder(exc.errors())},422)
+CROSS_ORIGIN_ALLOWED = {("GET", "/api/health"), ("OPTIONS", "/api/health")}
 @app.middleware("http")
 async def local_only(request:Request,call_next):
     if request.headers.get("host","").split(":")[0] not in ("127.0.0.1","localhost","testserver"):
         return JSONResponse({"detail":"仅允许本机访问"},403)
     origin=request.headers.get("origin")
     port = getattr(request.app.state, "listen_port", 8000)
-    if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}", "http://testserver"):
-        return JSONResponse({"detail":"拒绝跨站请求"},403)
-    return await call_next(request)
+    cross_origin = False
+    if origin:
+        parsed_origin = urlparse(origin)
+        if parsed_origin.scheme != "http" or parsed_origin.hostname not in ("127.0.0.1", "localhost"):
+            return JSONResponse({"detail":"拒绝跨站请求"},403)
+        cross_origin = parsed_origin.port != port
+        if cross_origin and (request.method, request.url.path) not in CROSS_ORIGIN_ALLOWED:
+            return JSONResponse({"detail":"拒绝跨环境业务请求"},403)
+    if cross_origin and request.method == "OPTIONS":
+        return Response(status_code=204, headers={
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Vary": "Origin",
+        })
+    response = await call_next(request)
+    if cross_origin:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+    return response
 @app.exception_handler(sqlite3.IntegrityError)
 def integrity(request,exc):
     if request.url.path.startswith("/api/v2/"):
@@ -272,6 +290,29 @@ def health():
             "character_equipment_instances": c.execute("SELECT count(*) FROM character_equipment_instances").fetchone()[0],
         })
     return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
+
+@app.get("/api/environment/entries")
+def environment_entries_api():
+    """Read-only: current environment and the fixed whitelist of launch entries."""
+    current = runtime_environment()
+    return {"current": current, "entries": [env_service.environment_entries()[k] for k in env_service.ENTRY_KEYS]}
+
+class EnvironmentLaunch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry: Literal["formal","temp"]
+
+@app.post("/api/environment/launch")
+def environment_launch_api(request: EnvironmentLaunch):
+    """Launch or locate a whitelisted environment entry. Only formal/temp allowed;
+    the request never controls the script, path or arguments."""
+    try:
+        return env_service.launch_environment(request.entry, runtime_environment())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except env_service.EnvironmentConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
 
 @app.get("/api/pilot/preview")
 def pilot_preview():

@@ -2,7 +2,7 @@
 import json, sqlite3, sys
 from pathlib import Path
 
-db = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+db = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 if not db.is_file():
     raise SystemExit(f"temporary database not found: {db}")
 with sqlite3.connect(db) as conn:
@@ -29,3 +29,4 @@ with sqlite3.connect(db) as conn:
 print(json.dumps(report, ensure_ascii=False, indent=2))
 if report["integrity_check"] != "ok" or report["foreign_key_violations"]:
     raise SystemExit(2)
+

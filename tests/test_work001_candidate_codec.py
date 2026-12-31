@@ -22,7 +22,7 @@ from backend.app import main
 from backend.app.services import storage
 from tools.migrate_schema9_temp import copy_and_migrate
 
-SOURCE = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+SOURCE = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 
 BIG = 2**63 - 1  # 9223372036854775807, well beyond JS Number.MAX_SAFE_INTEGER (2^53-1)
 BIG_PLUS = BIG + 1

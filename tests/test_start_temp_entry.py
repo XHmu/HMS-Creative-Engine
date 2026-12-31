@@ -8,7 +8,8 @@ class TemporaryEntryTests(unittest.TestCase):
         content = (ROOT / "start_temp.bat").read_text(encoding="utf-8")
         self.assertIn("HMS_DATA_DIR", content)
         self.assertIn('HMS_ENVIRONMENT=temp', content)
-        self.assertIn("HMS-Temp-Data", content)
+        self.assertIn("Runtime\\DevData", content)
         self.assertIn("launcher.py", content)
         self.assertNotIn("\\data\\hms.db", content.lower())
         self.assertNotIn("prepare_shared_data.py", content)
+

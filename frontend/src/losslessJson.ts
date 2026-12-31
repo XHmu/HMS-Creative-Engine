@@ -4,93 +4,219 @@
 // safe integers stay plain numbers and nested structures/strings are untouched.
 // Used by the candidate editor and import path so save→read never silently
 // corrupts long IDs or numeric codes, and nested JSON strings are not re-parsed.
+//
+// Robustness notes (HMS-WORKFLOW-003):
+// - parseLossless is a hand-written recursive-descent parser over the source
+//   text. It never injects sentinel strings and never runs a regex over
+//   serialized output, so user data that happens to resemble an internal
+//   marker is never rewritten, and keys / string contents are never touched.
+// - Integer literals outside the safe-integer range become BigInt; float
+//   literals stay numbers (matching native JSON). A float literal that
+//   overflows to Infinity cannot be represented losslessly, so we fail loud.
+// - stringifyLossless walks the value tree and emits BigInt as bare digits;
+//   per-token string/number escaping is delegated to native JSON.stringify so
+//   escaping rules stay identical to the platform.
 
-const MARK = '\uFFFE\u200BLOSSLESS_INT:';
-const MARK_HEAD = MARK.length;
-const MARK_MATCHER = new RegExp(
-  '"' + MARK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(-?\\d+)"',
-  'g',
-);
+const JSON_NUMBER_RE = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
+const FLOAT_CHARS_RE = /[.eE]/;
 
-function isDigit(ch: string): boolean {
-  return ch >= '0' && ch <= '9';
-}
+class JsonParser {
+  private pos = 0;
+  private readonly src: string;
+  constructor(src: string) {
+    this.src = src;
+  }
 
-function reviveBigInt(value: unknown): unknown {
-  if (typeof value === 'string') {
-    if (value.length > MARK_HEAD && value.slice(0, MARK_HEAD) === MARK) {
-      const digits = value.slice(MARK_HEAD);
-      if (/^-?\d+$/.test(digits)) return BigInt(digits);
+  private eof(): boolean {
+    return this.pos >= this.src.length;
+  }
+
+  private peek(): string {
+    return this.src[this.pos];
+  }
+
+  private skipWs(): void {
+    while (!this.eof()) {
+      const ch = this.src[this.pos];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') this.pos++;
+      else break;
     }
+  }
+
+  parse(): unknown {
+    this.skipWs();
+    const value = this.parseValue();
+    this.skipWs();
+    if (!this.eof()) throw new SyntaxError('Unexpected trailing characters in JSON');
     return value;
   }
-  if (Array.isArray(value)) return value.map(reviveBigInt);
-  if (value !== null && typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(obj)) out[key] = reviveBigInt(obj[key]);
-    return out;
+
+  private parseValue(): unknown {
+    this.skipWs();
+    if (this.eof()) throw new SyntaxError('Unexpected end of JSON input');
+    const ch = this.src[this.pos];
+    if (ch === '{') return this.parseObject();
+    if (ch === '[') return this.parseArray();
+    if (ch === '"') return this.parseString();
+    if (ch === '-' || (ch >= '0' && ch <= '9')) return this.parseNumber();
+    if (this.src.startsWith('true', this.pos)) { this.pos += 4; return true; }
+    if (this.src.startsWith('false', this.pos)) { this.pos += 5; return false; }
+    if (this.src.startsWith('null', this.pos)) { this.pos += 4; return null; }
+    throw new SyntaxError(`Unexpected token ${JSON.stringify(ch)} in JSON`);
   }
-  return value;
+
+  private parseObject(): Record<string, unknown> {
+    this.pos++; // '{'
+    const out: Record<string, unknown> = {};
+    this.skipWs();
+    if (this.peek() === '}') { this.pos++; return out; }
+    for (;;) {
+      this.skipWs();
+      if (this.peek() !== '"') throw new SyntaxError("Expected string key in JSON object");
+      const key = this.parseString();
+      this.skipWs();
+      if (this.peek() !== ':') throw new SyntaxError("Expected ':' after property name in JSON");
+      this.pos++;
+      out[key] = this.parseValue();
+      this.skipWs();
+      const ch = this.peek();
+      if (ch === ',') { this.pos++; continue; }
+      if (ch === '}') { this.pos++; return out; }
+      throw new SyntaxError("Expected ',' or '}' in JSON object");
+    }
+  }
+
+  private parseArray(): unknown[] {
+    this.pos++; // '['
+    const out: unknown[] = [];
+    this.skipWs();
+    if (this.peek() === ']') { this.pos++; return out; }
+    for (;;) {
+      out.push(this.parseValue());
+      this.skipWs();
+      const ch = this.peek();
+      if (ch === ',') { this.pos++; continue; }
+      if (ch === ']') { this.pos++; return out; }
+      throw new SyntaxError("Expected ',' or ']' in JSON array");
+    }
+  }
+
+  private parseString(): string {
+    const start = this.pos;
+    this.pos++; // opening quote
+    while (!this.eof()) {
+      const ch = this.src[this.pos];
+      if (ch === '\\') { this.pos += 2; continue; }
+      this.pos++;
+      if (ch === '"') {
+        // Native parse of the quoted token gives correct escape handling.
+        return JSON.parse(this.src.slice(start, this.pos)) as string;
+      }
+    }
+    throw new SyntaxError('Unterminated string in JSON');
+  }
+
+  private parseNumber(): number | bigint {
+    const start = this.pos;
+    if (this.peek() === '-') this.pos++;
+    while (!this.eof()) {
+      const ch = this.src[this.pos];
+      if ((ch >= '0' && ch <= '9') || ch === '.' || ch === 'e' || ch === 'E' || ch === '+' || ch === '-') {
+        this.pos++;
+      } else break;
+    }
+    const token = this.src.slice(start, this.pos);
+    if (!JSON_NUMBER_RE.test(token)) {
+      throw new SyntaxError(`Unexpected number in JSON: ${token}`);
+    }
+    if (FLOAT_CHARS_RE.test(token)) {
+      const asNumber = Number(token);
+      if (!Number.isFinite(asNumber)) {
+        throw new RangeError(`JSON number literal cannot be represented losslessly: ${token}`);
+      }
+      return asNumber;
+    }
+    const asNumber = Number(token);
+    return Number.isSafeInteger(asNumber) ? asNumber : BigInt(token);
+  }
 }
 
 export function parseLossless(text: string): any {
-  const out: string[] = [];
-  let i = 0;
-  const n = text.length;
-  let inStr = false;
-  let esc = false;
-  while (i < n) {
-    const ch = text[i];
-    if (inStr) {
-      out.push(ch);
-      if (esc) esc = false;
-      else if (ch === '\\') esc = true;
-      else if (ch === '"') inStr = false;
-      i++;
-      continue;
-    }
-    if (ch === '"') {
-      inStr = true;
-      out.push(ch);
-      i++;
-      continue;
-    }
-    if (ch === '-' || isDigit(ch)) {
-      let j = i;
-      if (text[j] === '-') j++;
-      let hasDigits = false;
-      while (j < n && isDigit(text[j])) {
-        j++;
-        hasDigits = true;
-      }
-      if (hasDigits && (j >= n || (text[j] !== '.' && text[j] !== 'e' && text[j] !== 'E'))) {
-        const token = text.slice(i, j);
-        if (!Number.isSafeInteger(Number(token))) {
-          out.push('"' + MARK + token + '"');
-          i = j;
-          continue;
-        }
-      }
-      out.push(text.slice(i, j));
-      i = j;
-      continue;
-    }
-    out.push(ch);
-    i++;
-  }
-  return reviveBigInt(JSON.parse(out.join('')));
+  return new JsonParser(text).parse();
 }
 
-type Replacer = (this: unknown, key: string, value: unknown) => unknown;
+function isObjectLike(value: unknown): value is object {
+  return value !== null && typeof value === 'object';
+}
 
-const bigintReplacer: Replacer = function (_key, value) {
-  return typeof value === 'bigint' ? MARK + value.toString() : value;
-};
+function writeValue(
+  value: unknown,
+  out: string[],
+  indent: string,
+  depth: number,
+  seen: WeakSet<object>,
+): void {
+  if (isObjectLike(value) && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    value = (value as { toJSON: () => unknown }).toJSON();
+  }
+  if (value === null) { out.push('null'); return; }
+  const t = typeof value;
+  if (t === 'bigint') { out.push((value as bigint).toString()); return; }
+  if (t === 'string') { out.push(JSON.stringify(value as string)); return; }
+  if (t === 'number') { out.push(JSON.stringify(value as number)); return; } // NaN/Infinity -> null, like native
+  if (t === 'boolean') { out.push(value ? 'true' : 'false'); return; }
+  if (t === 'undefined' || t === 'function' || t === 'symbol') { out.push('null'); return; }
+
+  const obj = value as object;
+  if (seen.has(obj)) throw new TypeError('Converting circular structure to JSON');
+  seen.add(obj);
+  const childDepth = indent ? depth + 1 : 0;
+  const pad = indent ? '\n' + indent.repeat(childDepth) : '';
+  const closePad = indent ? '\n' + indent.repeat(depth) : '';
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) { out.push('[]'); seen.delete(obj); return; }
+    out.push('[');
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) out.push(',');
+      out.push(pad);
+      const item = value[i];
+      if (item === undefined || typeof item === 'function' || typeof item === 'symbol') {
+        out.push('null');
+      } else {
+        writeValue(item, out, indent, childDepth, seen);
+      }
+    }
+    out.push(closePad);
+    out.push(']');
+  } else {
+    const keys = Object.keys(obj);
+    if (keys.length === 0) { out.push('{}'); seen.delete(obj); return; }
+    out.push('{');
+    let first = true;
+    for (const key of keys) {
+      const v = (obj as Record<string, unknown>)[key];
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      if (!first) out.push(',');
+      first = false;
+      out.push(pad);
+      out.push(JSON.stringify(key));
+      out.push(':');
+      if (indent) out.push(' ');
+      writeValue(v, out, indent, childDepth, seen);
+    }
+    out.push(closePad);
+    out.push('}');
+  }
+  seen.delete(obj);
+}
 
 export function stringifyLossless(value: unknown, replacer?: unknown, space?: number): string {
+  if (value === undefined) return undefined as unknown as string;
   const indent = typeof replacer === 'number' ? replacer : space;
-  const json = JSON.stringify(value, bigintReplacer, indent);
-  if (typeof json !== 'string') return json;
-  return json.replace(MARK_MATCHER, '$1');
+  const indentStr =
+    typeof indent === 'number' && indent > 0 ? ' '.repeat(Math.min(indent, 10)) : '';
+  const out: string[] = [];
+  writeValue(value, out, indentStr, 0, new WeakSet());
+  return out.join('');
 }

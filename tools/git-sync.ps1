@@ -3,7 +3,7 @@ param(
   [string]$Branch=''
 )
 $ErrorActionPreference='Stop'
-$Repo='D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.6.0'
+$Repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Proxy='http://127.0.0.1:12450'
 Set-Location $Repo
 

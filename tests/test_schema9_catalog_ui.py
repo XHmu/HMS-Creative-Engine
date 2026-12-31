@@ -344,12 +344,14 @@ class Schema9CatalogUiTests(unittest.TestCase):
             TEMP_DIR = None
 
     @contextmanager
-    def _open(self, state, force_schema_status=None, delays=None):
+    def _open(self, state, force_schema_status=None, delays=None, init_script=None):
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=CHROMIUM)
             page = new_page(browser)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
+            if init_script:
+                page.add_init_script(init_script)
             page.route("**/api/v2/**", make_handler(state, force_schema_status, delays=delays))
             go_catalog(page)
             yield page, errors
@@ -782,6 +784,28 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("临时审核资产 1", exact=False).wait_for()
             self.assertEqual(page.get_by_role("row").filter(has_text="local-2").count(), 1)
             self.assertEqual(page.get_by_role("row").filter(has_text="local-1").count(), 0)
+            assert not errors, errors
+
+    def test_category_chip_scrolls_entity_list_into_view(self):
+        # Contract §2.4: clicking a facet category sets the filter and scrolls
+        # the entity list into the viewport (not just resets the page offset).
+        state = build_state()
+        init = (
+            "window.__scrollCalls=[];"
+            "const _orig=Element.prototype.scrollIntoView;"
+            "Element.prototype.scrollIntoView=function(o){"
+            "window.__scrollCalls.push({tag:this.tagName,cls:this.className});"
+            "return _orig?_orig.call(this,o):undefined;};"
+        )
+        with self._open(state, init_script=init) as (page, errors):
+            page.get_by_text("分类浏览与计数", exact=False).wait_for()
+            page.get_by_role("button", name=re.compile(r"人物\s*2")).click()
+            page.get_by_text("实体 2/2", exact=False).wait_for()
+            calls = page.evaluate("window.__scrollCalls")
+            self.assertTrue(
+                any(isinstance(c, dict) and "tablewrap" in str(c.get("cls", "")) for c in calls),
+                calls,
+            )
             assert not errors, errors
 
     def test_category_observation_chip_drills_down_to_global_list(self):

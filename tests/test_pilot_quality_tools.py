@@ -2,7 +2,7 @@ import json, subprocess, sys, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT.parent / "HMS-Temp-Data" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
+PACKAGE = ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
 
 class PilotQualityToolTests(unittest.TestCase):
     def run_tool(self, name, *args):
@@ -22,7 +22,7 @@ class PilotQualityToolTests(unittest.TestCase):
         self.assertEqual(report["batches"]["001-050"]["profession_manual_review"], 2)
 
     def test_validate_reports_unknown_instances_as_not_provided(self):
-        db = ROOT.parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        db = ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         report = self.run_tool("validate_pilot_temp.py", db)
         self.assertEqual(report["integrity_check"], "ok")
         self.assertEqual(report["foreign_key_violations"], 0)

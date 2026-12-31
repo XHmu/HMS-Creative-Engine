@@ -2,7 +2,7 @@
 import json, sys
 from pathlib import Path
 
-root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
 if not root.is_dir():
     raise SystemExit(f"preview package directory not found: {root}")
 folders = {"001-050": root / "001-050" / "pilot_001-050_V2", "051-100": root / "051-100" / "pilot_051-100"}
@@ -43,3 +43,4 @@ for batch, folder in folders.items():
         path = folder / filename
         if path.is_file(): report["manual_review"].append({"batch":batch,"file":filename})
 print(json.dumps(report, ensure_ascii=False, indent=2))
+
