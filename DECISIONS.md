@@ -12,3 +12,5 @@
 - HMS-FILESYSTEM-002 收尾：Source 为统一集成入口，Codex/TRAE 为独立工作区，活动 Git common-dir 不再依赖 Historical Version。旧仓库、旧 worktree 和迁移备份保留用于回滚。
 - 环境切换身份合同补充 `data_mode`：formal 必须为 shared，temp 必须为 custom。跨端口健康检查允许本机 localhost/127.0.0.1 Origin 并返回可读 JSON，前端不再使用 no-cors 作为就绪判断。
 - 正式数据库保持只读，Schema 9、全书导入和 WORK-005 均不在本轮范围内。
+
+- HMS-NIGHT-004 收尾（2027-01-01）：Source `dev/parallel-001-integration` 与 `dev/codebuddy-development` 同步至 9845d7c 并推送 GitHub；正式库保持只读未变。同页成长/副职业配置推进版本后，职业路线保存对该版本冲突取最新 revision 重试一次（语义为以当前编辑的完整路线覆盖路线图，成长/副职业修改由后端保留），不视为修订版本冲突处理规则。
