@@ -35,6 +35,18 @@ from backend.app.services.environment import EnvironmentConflict
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _expected_temp_data_dir():
+    """Workspace-isolated temp data dir, matching the active workspace name."""
+    name = env_service.PROJECT_ROOT.name
+    if name.casefold() == "source":
+        slot = "Integration"
+    elif name.casefold().startswith("development-"):
+        slot = name[len("development-"):]
+    else:
+        slot = "Integration"
+    return ROOT.parent / "Runtime" / "DevData" / slot
+
+
 def _client_with_temp_db():
     data = Path(tempfile.mkdtemp()).resolve()
     db = data / "hms.db"
@@ -101,7 +113,7 @@ class EnvironmentEntryUnitTests(unittest.TestCase):
         self.assertEqual(env.get("PATH"), "x")
 
     def test_entries_advertise_expected_data_dirs(self):
-        temp_data = ROOT.parent / "Runtime" / "DevData" / "CodeBuddy"
+        temp_data = _expected_temp_data_dir()
         with patch.dict(os.environ, {"HMS_FORMAL_DATA_DIR": str(ROOT.parent / "data"),
                                      "HMS_TEMP_DATA_DIR": str(temp_data)}):
             entries = env_service.environment_entries()
@@ -336,7 +348,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
         popen.assert_called_once()
 
     def test_correct_identity_is_already_running(self):
-        expected = str(ROOT.parent / "Runtime" / "DevData" / "CodeBuddy")
+        expected = str(_expected_temp_data_dir())
         server, port, thread = _start_canned_server(
             {"version": VERSION, "mode": "temp", "data_mode": "custom", "data_dir": expected})
         try:
@@ -352,7 +364,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
             _stop_canned_server(server, thread)
 
     def test_wrong_database_path_conflicts(self):
-        expected = str(ROOT.parent / "Runtime" / "DevData" / "CodeBuddy")
+        expected = str(_expected_temp_data_dir())
         server, port, thread = _start_canned_server(
             {"version": VERSION, "mode": "temp", "data_mode": "custom",
              "data_dir": str(ROOT.parent / "Runtime" / "DevData" / "Integration")})
@@ -375,7 +387,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
             with self.assertRaises(EnvironmentConflict):
                 env_service._probe_target(
                     f"http://127.0.0.1:{port}", "temp",
-                    str(ROOT.parent / "Runtime" / "DevData" / "CodeBuddy"))
+                    str(_expected_temp_data_dir()))
         finally:
             _stop_canned_server(server, thread)
 
