@@ -5,6 +5,7 @@ legal transitions pass, illegal transitions are blocked (not auto-advanced),
 unknown values rejected, and the sandbox projection changes canon_status only
 on a legal requested transition (never auto-advances to another state).
 """
+import inspect
 import json
 import shutil
 import sqlite3
@@ -328,6 +329,75 @@ class CanonStatusSimulationTests(unittest.TestCase):
         # Writes the candidate-requested value (no auto-advance), proving the
         # draft matrix did not block it.
         self.assertEqual(self._canon_status(sandbox), target)
+
+
+class Phase16DecisionContractTests(unittest.TestCase):
+    """Phase-16 (HMS-PARALLEL-016): lock Q9-Q14 decisions at the contract/
+    constant layer and prove the behavior layer is NOT enabled."""
+
+    # --- Q9: matrix confirmed (6 edges), enforcement placeholder stays empty ---
+    def test_q9_matrix_confirmed_six_edges(self):
+        self.assertTrue(pcs.APPROVAL_LINKAGE_MATRIX_CONFIRMED)
+        self.assertEqual(pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT, frozenset({
+            ("proposed", "verified"), ("inferred", "verified"),
+            ("verified", "disputed"), ("verified", "deprecated"),
+            ("disputed", "verified"), ("disputed", "deprecated"),
+        }))
+        # NOT enabled: enforcement placeholder stays empty.
+        self.assertEqual(pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL, frozenset())
+
+    # --- Q10: confirmed classification ---
+    def test_q10_classification(self):
+        expected = {
+            "missing": "needs_more_evidence",
+            "pending": "needs_more_evidence",
+            "rejected": "blocked",
+            "revoked": "blocked",
+            "insufficient_permission": "blocked",
+            "same_identity_review_execute": "blocked",
+        }
+        self.assertEqual(pcs.APPROVAL_REFERENCE_CLASSIFICATION, expected)
+
+    # --- Q11 (A): general evidence caliber, no per-transition refinement ---
+    def test_q11_evidence_caliber_general(self):
+        self.assertEqual(pcs.EVIDENCE_CALIBER_DECISION, "general")
+
+    # --- Q12 (A): approval_reference status set NOT expanded ---
+    def test_q12_statuses_not_expanded(self):
+        from backend.app.services import promotion_auth as pa
+        self.assertEqual(pa.APPROVAL_REFERENCE_STATUSES,
+                         ("pending", "approved", "rejected", "revoked"))
+
+    # --- Q13 (A): external query NOT enabled ---
+    def test_q13_external_query_disabled(self):
+        self.assertFalse(pcs.EXTERNAL_QUERY_ENABLED)
+
+    # --- Q14: fail-closed classification + no-cache/single-query/timeout-reject ---
+    def test_q14_fail_closed_classification(self):
+        self.assertEqual(pcs.EXTERNAL_QUERY_CLASSIFICATION["pending"], "needs_more_evidence")
+        self.assertEqual(pcs.EXTERNAL_QUERY_CLASSIFICATION["approved"], "pass")
+        for k in ("rejected", "revoked", "timeout", "unreachable",
+                  "parse_failure", "window_mismatch", "identity_mismatch"):
+            self.assertEqual(pcs.EXTERNAL_QUERY_CLASSIFICATION[k], "blocked", k)
+        self.assertEqual(pcs.EXTERNAL_QUERY_CACHING_DECISION, "no_cache")
+        self.assertEqual(pcs.EXTERNAL_QUERY_MODE_DECISION, "single_query")
+        self.assertEqual(pcs.EXTERNAL_QUERY_TIMEOUT_POLICY, "reject")
+
+    # --- Behavior layer NOT enabled: no new blockers in the decision map ---
+    def test_q10_q14_not_enforced_no_new_blockers(self):
+        from backend.app.services import promotion_decisions as pd
+        codes = {code for (_cat, code) in pd.BLOCKER_TO_DECISION}
+        for code in codes:
+            self.assertNotIn("approval_reference", code)
+            self.assertNotIn("external_query", code)
+
+    # --- Behavior layer NOT enabled: legality check ignores all phase-16 consts ---
+    def test_legality_check_ignores_phase16_constants(self):
+        src = inspect.getsource(pcs.is_legal_canon_status_transition)
+        for name in ("APPROVAL_LINKAGE_MATRIX_CONFIRMED", "APPROVAL_REFERENCE_CLASSIFICATION",
+                     "EXTERNAL_QUERY_CLASSIFICATION", "CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT",
+                     "EVIDENCE_CALIBER_DECISION", "EXTERNAL_QUERY_ENABLED"):
+            self.assertNotIn(name, src)
 
 
 if __name__ == "__main__":

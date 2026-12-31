@@ -83,20 +83,27 @@ def canon_status_transition_error(current: str | None, proposed: str | None) -> 
 
 
 # Enforcement placeholder: transitions that require an approved approval_reference
-# (+ a specific role) at write-execution time. MUST remain empty until the phase-15
-# draft matrix below is confirmed by ChatGPT/owner AND the auth + approval-query
-# enablement preconditions are met (see docs/review/HMS-PARALLEL-015/). Keeping
-# this empty guarantees existing dry-run / sandbox behavior is unchanged: no
-# role/approval linkage is enforced, and a legal, evidence-sufficient transition
-# still applies even without an approved approval_reference. Nothing in this
-# module reads this constant today.
+# (+ a specific role) at write-execution time. MUST remain empty until the
+# (phase-16 confirmed) linkage matrix below is enabled by the owner AND the auth
+# + approval-query enablement preconditions are met (see docs/review/
+# HMS-PARALLEL-016/). Keeping this empty guarantees existing dry-run / sandbox
+# behavior is unchanged: no role/approval linkage is enforced, and a legal,
+# evidence-sufficient transition still applies even without an approved
+# approval_reference. Nothing in this module reads this constant today.
+# Q9 (phase 16): confirmed by ChatGPT — this placeholder STAYS EMPTY for now;
+# enforcement is not enabled.
 CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL: frozenset[tuple[str, str]] = frozenset()
 
-# Phase-15 DRAFT linkage matrix — anchored in code so the contract doc and code
-# stay in sync. See docs/review/HMS-PARALLEL-015/canon_status-证据与审批联动矩阵.md
-# §4.1. DRAFT / NOT ENFORCED / PENDING OWNER CONFIRMATION: must NOT be read by any
-# validation path until confirmed and enablement preconditions are met. Every edge
-# here is a legal transition in CANON_STATUS_TRANSITIONS (locked by test).
+# Phase-16 CONFIRMED linkage matrix (was phase-15 DRAFT) — anchored in code so
+# the contract doc and code stay in sync. See docs/review/
+# HMS-PARALLEL-016/阶段十五 15 项决策落地记录与合同更新说明.md §1 Q9 and
+# docs/review/HMS-PARALLEL-015/canon_status-证据与审批联动矩阵.md §4.1.
+# Q9: ChatGPT confirmed the 6-edge matrix as the contract target. It is
+# CONFIRMED / NOT ENFORCED / PENDING OWNER ENABLEMENT: must NOT be read by any
+# validation path until the owner enables enforcement and preconditions are met.
+# Every edge here is a legal transition in CANON_STATUS_TRANSITIONS (locked by
+# test). To enable, move these edges into CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL
+# and wire write-side enforcement (after auth + external-query enablement).
 CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT: frozenset[tuple[str, str]] = frozenset({
     ("proposed", "verified"),
     ("inferred", "verified"),
@@ -105,3 +112,64 @@ CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT: frozenset[tuple[str, str]] = 
     ("disputed", "verified"),
     ("disputed", "deprecated"),
 })
+
+
+# ---------------------------------------------------------------------------
+# Phase-16 (HMS-PARALLEL-016) contract-only decision constants.
+#
+# ChatGPT finalized rulings on the phase-15 open questions. These constants
+# RECORD the finalized decisions as contract targets. They are CONTRACT ONLY /
+# NOT ENFORCED: nothing in this module or any validation path reads them to
+# change behavior. No blocker codes are added to promotion_decisions, no gate
+# exit codes (3/5/7/8) change, and existing dry-run / sandbox results are
+# unchanged.
+#   See docs/review/HMS-PARALLEL-016/阶段十五 15 项决策落地记录与合同更新说明.md
+# ---------------------------------------------------------------------------
+
+# Q9: the 6-edge approval-requiring matrix is CONFIRMED as the contract target,
+# but enforcement is NOT enabled (see CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL
+# placeholder above, which stays empty).
+APPROVAL_LINKAGE_MATRIX_CONFIRMED: bool = True
+
+# Q10: confirmed classification for missing / unsatisfied approval_reference or
+# role linkage (contract target; not enforced until external query + role
+# enforcement are enabled). missing/pending → needs_more_evidence;
+# rejected/revoked/insufficient_permission/same_identity → blocked.
+APPROVAL_REFERENCE_CLASSIFICATION: dict[str, str] = {
+    "missing": "needs_more_evidence",
+    "pending": "needs_more_evidence",
+    "rejected": "blocked",
+    "revoked": "blocked",
+    "insufficient_permission": "blocked",
+    "same_identity_review_execute": "blocked",
+}
+
+# Q11 (A): keep the general evidence caliber — do NOT refine source type or
+# evidence level per transition. Every status-change transition requires only
+# general source evidence (exists & resolvable), enforced upstream.
+EVIDENCE_CALIBER_DECISION: str = "general"
+
+# Q13 (A): approval_reference external query is NOT enabled. It may be enabled
+# only by the owner after provider + role matrix + approval-system interface +
+# isolation test + audit-write preconditions are all met.
+EXTERNAL_QUERY_ENABLED: bool = False
+
+# Q14: fail-closed classification for external-query outcomes (contract target;
+# not enforced — external query is disabled). pending → needs_more_evidence;
+# rejected/revoked/timeout/unreachable/parse_failure/window_mismatch/
+# identity_mismatch → blocked. Never default-allow on any anomaly.
+EXTERNAL_QUERY_CLASSIFICATION: dict[str, str] = {
+    "pending": "needs_more_evidence",
+    "approved": "pass",
+    "rejected": "blocked",
+    "revoked": "blocked",
+    "timeout": "blocked",
+    "unreachable": "blocked",
+    "parse_failure": "blocked",
+    "window_mismatch": "blocked",
+    "identity_mismatch": "blocked",
+}
+# Q14: no caching of approval status; single query per write; timeout rejects.
+EXTERNAL_QUERY_CACHING_DECISION: str = "no_cache"
+EXTERNAL_QUERY_MODE_DECISION: str = "single_query"
+EXTERNAL_QUERY_TIMEOUT_POLICY: str = "reject"

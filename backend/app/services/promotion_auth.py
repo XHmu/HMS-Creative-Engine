@@ -63,6 +63,53 @@ ROLE_PERMISSION_MATRIX: dict[str, dict[str, bool]] = {
 # the same identity (enforced operationally when auth is enabled, not here).
 
 
+# ---------------------------------------------------------------------------
+# Phase-16 (HMS-PARALLEL-016) contract-only decision constants.
+#
+# ChatGPT finalized rulings on the 15 phase-15 open questions (Q1–Q15). These
+# constants RECORD the finalized decisions as contract targets. They are
+# CONTRACT ONLY / NOT ENFORCED: nothing in this module or any validation path
+# reads them to change behavior. All enforcement (real auth, external approval
+# queries, role permission checks, canon_status linkage enforcement, audit
+# writes) remains disabled until the owner separately confirms enablement and
+# all preconditions are met. Existing dry-run / sandbox behavior and the gate
+# exit-code semantics (3/5/7/8) are unchanged.
+#   See docs/review/HMS-PARALLEL-016/阶段十五 15 项决策落地记录与合同更新说明.md
+# ---------------------------------------------------------------------------
+
+# Q2 (B2): principal_id uses an auth_source-prefixed namespace
+# "{auth_source}:{native_id}". Decision is FINALIZED but landing (updating
+# PRINCIPAL_ID_PATTERN / validation) is PENDING provider confirmation. For now
+# PRINCIPAL_ID_PATTERN already accepts the ':' char so prefixed ids pass the
+# existing format check; no validation behavior or exit-code-8 gate changes.
+PRINCIPAL_ID_NAMESPACE_DECISION: str = "{auth_source}:{native_id}"
+
+# Q4 (D3): the auth adapter does NOT retry or lock internally; it passes the
+# provider's strategy/result straight through. No adapter exists yet.
+AUTH_RETRY_POLICY_DECISION: str = "passthrough"
+
+# Q5 (E1): keep the AUTH_SOURCE value set as-is (oidc/saml/feishu/internal/
+# external), no convergence, no aliases. Validation still reads the live
+# registry enum (auth_source_allowed_values); this is a contract record only.
+AUTH_SOURCE_VALUE_SET_DECISION: frozenset[str] = frozenset(
+    {"oidc", "saml", "feishu", "internal", "external"})
+
+# Q7: ROLES is declared up front (see ROLES above) and marked contract_only;
+# it does NOT participate in enforcement. The registry does NOT declare a ROLES
+# enum yet (to avoid loader drift false positives) until enablement.
+ROLES_DECLARATION_PHASE: str = "contract_only"
+
+# Q8a: revocation takes effect immediately — no caching, or only a provably
+# expired ultra-short cache. resolve_principal revalidation is not implemented
+# yet (roles not enabled).
+REVOCATION_PROPAGATION_DECISION: str = "immediate"
+
+# Q8b: audit write failure is fail-closed — the write side must refuse to
+# execute (no "write without audit"). Formal promotion_audits table is not
+# built and audit writes are not enabled yet.
+AUDIT_WRITE_FAILURE_POLICY: str = "fail_closed"
+
+
 def principal_id_error(value: Any) -> str | None:
     """Return an error message if principal_id fails the declared format, else None."""
     if value is None:
