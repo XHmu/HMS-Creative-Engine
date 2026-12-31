@@ -8,6 +8,8 @@
 
 > **本轮状态（pending）**：本合同定义 `promotion_audits` 的表结构、关联键、索引与版本化迁移资产，并在**独立临时测试库**上完成迁移演练；**正式库物理建表必须经 Schema 迁移批准后启用**。`promotion_audits` 不属于已锁定的 54/62 表合同；本轮**不得**改动 `backend/schema.sql` / `schema_extension.sql` / `staging_schema.sql`，也不得将其悄悄加入既有合同；迁移资产以独立版本化文件表达（见 §4）。
 
+> **阶段十一更新（依据 owner 裁决，非表结构变更）**：据 owner 对 Q-U06-1 / Q-U12-2 的裁决——先在与正式库同版本结构的临时库完成端到端迁移演练并留存证据，再由 owner 单独批准正式库 v1 迁移；每次迁移必须有 owner 书面批准，工具记录并校验 `approval_reference`，缺少引用时拒绝执行（退出码 + 中文信息）。本阶段已在 `tools/migrate_promotion_audits.py` 落实工具门禁与测试，**不开放正式库写入**，不修改本 v1 表结构语义。裁决与门禁语义见 `docs/review/HMS-PARALLEL-011/owner-14项裁决记录.md` 与 `合同与审批包Checklist更新说明.md` §3.3。
+
 ---
 
 ## 1. 范围与红线
