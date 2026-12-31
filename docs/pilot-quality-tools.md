@@ -44,14 +44,14 @@ python tools/package_codex_review_bundle.py --output <HMS-Temp-Data下的review.
 
 ## 当前路径
 
-源码目录是 `D:\Documents\HMS-Creative-Engine\HMS-Creative-Engine-0.6.0`。
+源码目录是 `D:\Documents\HMS-Creative-Engine\Source`。
 
-当前临时数据目录是 `D:\Documents\HMS-Creative-Engine\HMS-Temp-Data\pilot-001-100`。
+当前临时数据目录是 `D:\Documents\HMS-Creative-Engine\Staging\batches\pilot-001-100`。
 
 ## 预览交付包
 
 ```powershell
-python tools/preview_pilot_import.py "D:\Documents\HMS-Creative-Engine\HMS-Temp-Data\pilot-001-100\HMS-PILOT-001-100-完整数据交付包"
+python tools/preview_pilot_import.py "D:\Documents\HMS-Creative-Engine\Staging\batches\pilot-001-100\HMS-PILOT-001-100-完整数据交付包"
 ```
 
 输出 JSON 到标准输出。它统计批次记录、重复 ID、职业冲突、字段结构差异、证据缺失和待审核项。正常返回 0，交付包目录缺失返回非零。技能和装备结构差异标记为人工审核，原始记录始终保留。
@@ -62,7 +62,7 @@ python tools/preview_pilot_import.py "D:\Documents\HMS-Creative-Engine\HMS-Temp-
 python tools/import_pilot_temp.py
 ```
 
-默认读取临时解包目录，创建 `HMS-Temp-Data/pilot-001-100/data/hms.db`。也可以传入交付包目录和目标数据目录。该工具只创建临时数据库，并生成原始记录 JSONL 与职业冲突报告。
+默认读取临时解包目录，创建 `Staging/batches/pilot-001-100/data/hms.db`。也可以传入交付包目录和目标数据目录。该工具只创建临时数据库，并生成原始记录 JSONL 与职业冲突报告。
 
 ## 验证临时数据库
 
@@ -79,3 +79,5 @@ python tools/validate_pilot_temp.py
 ## 状态语义
 
 `unknown/not_provided` 表示交付资料没有提供足够字段，不能解释为“没有该能力”。`manual_review` 表示需要人工审核。投影记录不是独立能力定义、人物能力实例或获取事件。
+
+

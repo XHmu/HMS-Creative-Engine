@@ -19,7 +19,7 @@ from backend.app.services import promotion_canon_status as pcs
 from tools import promote_staging_to_formal as psf
 from tools.migrate_schema9_temp import copy_and_migrate
 
-SOURCE = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+SOURCE = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 AUTH = dict(principal_id="u123", role="promotion_approver", auth_source="feishu",
             authenticated_at="2026-12-31T00:00:00+00:00", approval_reference="APP-1")
 

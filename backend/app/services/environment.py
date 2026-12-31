@@ -146,11 +146,15 @@ def _probe_target(url, expected_mode):
             f"目标端口 {port} 已被占用，但健康检查响应不是对象")
     got_version = payload.get("version")
     got_mode = payload.get("mode")
-    if got_version != VERSION or got_mode != expected_mode:
+    got_data_mode = payload.get("data_mode")
+    expected_data_mode = "shared" if expected_mode == "formal" else "custom"
+    if (got_version != VERSION or got_mode != expected_mode
+            or got_data_mode != expected_data_mode):
         label = _MODE_LABELS.get(expected_mode, expected_mode)
         detail = []
-        if got_version is not None or got_mode is not None:
-            detail.append(f"检测到 version={got_version!r}, mode={got_mode!r}")
+        if got_version is not None or got_mode is not None or got_data_mode is not None:
+            detail.append(
+                f"检测到 version={got_version!r}, mode={got_mode!r}, data_mode={got_data_mode!r}")
         raise EnvironmentConflict(
             f"目标端口 {port} 已被占用，但不是预期的{label}环境"
             + ("（" + "，".join(detail) + "）" if detail else ""))

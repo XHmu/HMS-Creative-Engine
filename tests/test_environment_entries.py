@@ -305,7 +305,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
         popen.assert_called_once()
 
     def test_correct_identity_is_already_running(self):
-        server, port, thread = _start_canned_server({"version": VERSION, "mode": "temp"})
+        server, port, thread = _start_canned_server({"version": VERSION, "mode": "temp", "data_mode": "custom"})
         try:
             probe = env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
             self.assertEqual(probe["status"], "ok")
@@ -319,7 +319,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
             _stop_canned_server(server, thread)
 
     def test_wrong_environment_on_target_port_conflicts(self):
-        server, port, thread = _start_canned_server({"version": VERSION, "mode": "formal"})
+        server, port, thread = _start_canned_server({"version": VERSION, "mode": "formal", "data_mode": "shared"})
         try:
             with self.assertRaises(EnvironmentConflict):
                 env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
@@ -363,3 +363,4 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

@@ -33,7 +33,7 @@ from backend.app import main
 from backend.app.services import storage
 from tools.migrate_schema9_temp import copy_and_migrate
 
-SOURCE = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+SOURCE = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 
 
 def _insert_asset(db, pkg, aid, unit, kind, lid, orig, srefs, rcands):

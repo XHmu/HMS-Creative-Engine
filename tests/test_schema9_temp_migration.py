@@ -17,7 +17,7 @@ class Schema9MigrationTests(unittest.TestCase):
         self.assertEqual(len(storage.schema9_tables(base, include_staging=True)), 62)
 
     def test_schema8_copy_migrates_without_touching_source(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         destination = source.parents[2] / "schema9-test-unittest" / ("hms-" + uuid.uuid4().hex + ".db")
         destination.parent.mkdir(parents=True, exist_ok=True)
         result = copy_and_migrate(source, destination)
@@ -30,7 +30,7 @@ class Schema9MigrationTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM entities").fetchone()[0], db.execute("SELECT count(*) FROM entity_context").fetchone()[0])
 
     def test_formal_compatible_copy_excludes_staging_tables(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         destination = source.parents[2] / "schema9-test-unittest" / ("formal-" + uuid.uuid4().hex + ".db")
         result = copy_and_migrate(source, destination, include_staging=False)
         self.assertEqual(result["environment"], "formal-compatible")
@@ -39,7 +39,7 @@ class Schema9MigrationTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE 'staging_%'").fetchone()[0], 0)
 
     def test_storage_accepts_schema9_without_downgrading(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -51,7 +51,7 @@ class Schema9MigrationTests(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_v2_schema_and_entity_queries_work_on_migrated_copy(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -73,7 +73,7 @@ class Schema9MigrationTests(unittest.TestCase):
                     self.assertEqual(source_detail["source"]["id"],source_id[0])
 
     def test_legacy_entity_create_adds_schema9_context(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -87,7 +87,7 @@ class Schema9MigrationTests(unittest.TestCase):
                 self.assertEqual(main.get_entity_v2(generic["id"])["entity_type"],"organization")
 
     def test_v2_observation_unknown_and_known_values_are_separate(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -106,7 +106,7 @@ class Schema9MigrationTests(unittest.TestCase):
                     main.create_observation(main.ObservationCreate(id="obs_verified_without_source", subject_entity_id=subject, predicate_key="character.level", value_kind="number", value_status="known", value=4, assertion_kind="canon_explicit", review_status="verified"))
 
     def test_v2_staging_asset_cas_preserves_original_payload(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -127,7 +127,7 @@ class Schema9MigrationTests(unittest.TestCase):
                     main.patch_staging_asset_v2("asset-1", main.StagingAssetPatch(expected_revision=1, candidate={"name":"冲突"}, disposition="accepted", reason="通过"))
 
     def test_formal_environment_blocks_schema9_writes(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -138,7 +138,7 @@ class Schema9MigrationTests(unittest.TestCase):
                     main.create_observation(main.ObservationCreate(id="blocked-observation", subject_entity_id=character, predicate_key="character.level", value_kind="unknown", value_status="unknown", assertion_kind="legacy_unknown", review_status="unreviewed"))
 
     def test_v2_narrative_events_and_possessions_are_read_separately(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"
             copy_and_migrate(source, destination)
@@ -162,7 +162,7 @@ class Schema9MigrationTests(unittest.TestCase):
                 self.assertEqual(possessions["observations"][0]["state"],"owned")
 
     def test_migration_rejects_destination_inside_formal_dir(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         forbidden = shared_data_dir() / f"trae-forbidden-{uuid.uuid4().hex}.db"
         try:
             with self.assertRaises(ValueError):
@@ -173,7 +173,7 @@ class Schema9MigrationTests(unittest.TestCase):
                 forbidden.unlink()
 
     def test_migration_failure_removes_partial_and_preserves_source(self):
-        source = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+        source = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
         before = source.read_bytes()
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "schema9.db"

@@ -27,7 +27,7 @@ from playwright.sync_api import sync_playwright
 from tools.migrate_schema9_temp import copy_and_migrate
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT.parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+SOURCE = ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 TEMP_PORT = int(os.environ.get("HMS_E2E_WORK003_PORT", "18096"))
 CHROMIUM = os.environ.get("CHROMIUM_PATH")
 _DOCS_SHOTS = ROOT / "docs" / "review" / "HMS-WORK-003" / "screenshots"

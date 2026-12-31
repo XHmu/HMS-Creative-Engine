@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -244,9 +245,15 @@ async def local_only(request:Request,call_next):
         return JSONResponse({"detail":"仅允许本机访问"},403)
     origin=request.headers.get("origin")
     port = getattr(request.app.state, "listen_port", 8000)
-    if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}", "http://testserver"):
-        return JSONResponse({"detail":"拒绝跨站请求"},403)
-    return await call_next(request)
+    if origin:
+        parsed_origin = urlparse(origin)
+        if parsed_origin.scheme != "http" or parsed_origin.hostname not in ("127.0.0.1", "localhost"):
+            return JSONResponse({"detail":"拒绝跨站请求"},403)
+    response = await call_next(request)
+    if origin:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+    return response
 @app.exception_handler(sqlite3.IntegrityError)
 def integrity(request,exc):
     if request.url.path.startswith("/api/v2/"):

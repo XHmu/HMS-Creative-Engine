@@ -23,7 +23,7 @@ from tools.migrate_promotion_audits import (
     MigrationError, MigrationSafetyError, backup_and_drill, migrate,
 )
 
-SOURCE = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+SOURCE = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 PROD_DB = shared_data_dir(PROJECT_ROOT) / "hms.db"
 
 
