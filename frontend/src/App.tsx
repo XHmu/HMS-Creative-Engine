@@ -39,6 +39,8 @@ export default function App(){
  const [storageInfo,setStorageInfo]=useState<Row|null>(null);
  const [envInfo,setEnvInfo]=useState<Row|null>(null);
  const [s9status,setS9status]=useState<Row|null>(null);
+ const [envEntries,setEnvEntries]=useState<Row|null>(null);
+ const [switching,setSwitching]=useState<string|null>(null);
  const kind=types.find(t=>t.key===tab);
  const pageOrigin=typeof window!=='undefined'?window.location.origin:'—';
  const visible=items.filter(x=>(archived||x.status==='active')&&(!kind||x.entity_type===kind.key)&&(!q||[x.name,x.description,x.id].join(' ').includes(q)));
@@ -47,7 +49,8 @@ export default function App(){
  async function run(fn:()=>Promise<void>){setBusy(true);try{await fn()}catch(e){tell(String(e),true)}finally{setBusy(false)}}
  useEffect(()=>{run(load)},[]);
  useEffect(()=>{if(!q)return;setSearchResults([]);let active=true;api('/entities?include_archived=true&q='+encodeURIComponent(q)).then(v=>{if(active)setSearchResults(v)}).catch(e=>tell(String(e),true));return()=>{active=false}},[q,items]);
- useEffect(()=>{if(tab!=='settings')return;let active=true;Promise.all([api('/v2/schema'),api('/schema9/status')]).then(([v,s])=>{if(active){setEnvInfo(v);setS9status(s)}}).catch(()=>{});return()=>{active=false}},[tab]);
+ useEffect(()=>{if(tab!=='settings')return;let active=true;Promise.all([api('/v2/schema'),api('/schema9/status'),api('/environment/entries')]).then(([v,s,e])=>{if(active){setEnvInfo(v);setS9status(s);setEnvEntries(e)}}).catch(()=>{});return()=>{active=false}},[tab]);
+ async function switchTo(entryKey:string){if(switching)return;setSwitching(entryKey);try{const r:any=await api('/environment/launch','POST',{entry:entryKey});const target:string=r?.url||'';if(!target){tell('未获取到目标环境地址',true);return}tell(r.launched?`正在启动 ${r.label||entryKey}，就绪后自动切换…`:`正在切换到 ${r.label||entryKey}…`);for(let i=0;i<60;i++){try{await fetch(target+'/api/health',{mode:'no-cors'});window.location.href=target;return}catch{}await new Promise<void>(s=>setTimeout(s,1000))}tell('目标环境未就绪，请手动打开 '+target,true)}catch(e){tell(String(e),true)}finally{setSwitching(null)}}
  const [searchResults,setSearchResults]=useState<Entry[]>([]);
  const filtered=q?searchResults.filter(x=>(archived||x.status==='active')&&(!kind||x.entity_type===kind.key)):visible;
  function nav(t:string){setTab(t);setQ('');setEntry(null);setPreview(null);setRollbackPlan(null);setSourceForm(null)}
@@ -59,7 +62,7 @@ export default function App(){
  const relationOptions=items.filter(x=>x.id!==entry?.id);
  return <div className="layout"><aside><div className="brand"><b>H</b><span>HMS Creative Engine<small>创作辅助系统 · 0.7.0-dev</small></span></div><p className="navtitle">工作台</p>
  {([{key:'dashboard',label:'总览',icon:Database},{key:'database',label:'全部资料',icon:Search},{key:'schema9',label:'Schema 9 目录',icon:BookOpen},{key:'promotion',label:'晋升预演',icon:BookOpen},...types,{key:'sources',label:'原著溯源',icon:BookOpen},{key:'abilities',label:'能力导入',icon:Zap},{key:'secondary',label:'副职业',icon:BriefcaseBusiness},{key:'canon',label:'原著资料导入',icon:Upload},{key:'backups',label:'备份与数据',icon:HardDrive},{key:'settings',label:'系统设置',icon:Settings}]).map(t=><button key={t.key} className={tab===t.key?'active':''} onClick={()=>nav(t.key)}><t.icon size={18}/>{t.label}</button>)}<div className="connection">{connected?'● 本地数据库已连接':'○ 等待连接'}</div></aside>
- <main><header><div><small>HMS CREATIVE ENGINE</small><h1>{entry?'资料详情':kind?kind.label+'资料':({dashboard:'创作工作台',database:'全部资料',sources:'原著溯源',backups:'备份与数据',settings:'系统设置',promotion:'晋升预演与审批门禁'} as Row)[tab]}</h1></div><button className="light" disabled={busy} onClick={()=>run(async()=>{if(entry?.current_version){if(!confirm("刷新将放弃未保存修改，确认？"))return;await open(entry.id)}await load()})}>刷新</button></header>
+ <main><header><div><small>HMS CREATIVE ENGINE</small><h1>{entry?'资料详情':kind?kind.label+'资料':({dashboard:'创作工作台',database:'全部资料',sources:'原著溯源',backups:'备份与数据',settings:'系统设置',promotion:'晋升预演与审批门禁'} as Row)[tab]}</h1>{storageInfo?.mode&&<span className={'env-badge '+storageInfo.mode}>{storageInfo.mode==='formal'?'正式环境':'临时环境'}</span>}</div><button className="light" disabled={busy} onClick={()=>run(async()=>{if(entry?.current_version){if(!confirm("刷新将放弃未保存修改，确认？"))return;await open(entry.id)}await load()})}>刷新</button></header>
  {message&&<div role="status" className={'notice '+(error?'error':'')} onClick={()=>setMessage('')}>{message}　×</div>}
  {entry?<><div className="toolbar"><button className="light" onClick={()=>{if(confirm('返回列表？未保存的修改会丢失。'))setEntry(null)}}><ArrowLeft size={15}/>返回列表</button><span className="grow"/>{entry.current_version>0&&<button className="light" disabled={busy} onClick={()=>run(async()=>{if(!confirm('确认'+(entry.status==='archived'?'取消归档':'归档')+'？'))return;await api('/entities/'+entry.id+(entry.status==='archived'?'/unarchive':'')+'?expected_version='+entry.current_version+'&expected_revision='+entry.revision_token,entry.status==='archived'?'POST':'DELETE');await load();await open(entry.id);tell('状态已更新')})}>{entry.status==='archived'?'取消归档':'归档'}</button>}<button disabled={busy} onClick={()=>run(save)}>保存资料</button></div>
  <section className="box form"><h2>基础信息 {entry.current_version>0&&<small>v{entry.current_version} · {entry.status==='archived'?'已归档':'有效'}</small>}</h2><div className="twocol"><label>资料类型<select disabled={entry.current_version>0} value={entry.entity_type} onChange={e=>{change('entity_type',e.target.value);change('detail',{})}}>{types.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select></label><label>唯一 ID<input disabled={entry.current_version>0} value={entry.id} placeholder="留空自动生成" onChange={e=>change('id',e.target.value)}/></label><label>名称<input value={entry.name} onChange={e=>change('name',e.target.value)}/></label><label>别名（逗号分隔）<input value={entry.aliases.join('，')} onChange={e=>change('aliases',e.target.value.split(/[，,]/))}/></label><label>来源类型<select value={entry.source_type} onChange={e=>change('source_type',e.target.value)}><Options values={sourceLabels}/></select></label><label>核实状态<select value={entry.canon_status} onChange={e=>change('canon_status',e.target.value)}><Options values={statusLabels}/></select></label></div><label>简介<textarea rows={3} value={entry.description||''} onChange={e=>change('description',e.target.value)}/></label></section>
@@ -88,11 +91,9 @@ export default function App(){
  {s9status&&<p>正式目录就绪：{s9status.formal_target?.ready?'是':'否'}{s9status.formal_target?.missing_tables?.length?`（缺失：${s9status.formal_target.missing_tables.join('、')}）`:''} · 临时目录就绪：{s9status.temporary_target?.ready?'是':'否'}{s9status.temporary_target?.missing_tables?.length?`（缺失：${s9status.temporary_target.missing_tables.join('、')}）`:''}</p>}
  {envInfo.mode==='formal'&&(envInfo.schema_version??0)<9&&<p role="status">正式库为旧版本（v{envInfo.schema_version}），Schema 9 升级需等待批准，当前不会自动迁移。</p>}
  {envInfo.mode==='formal'&&<p>正式环境不会自动迁移、不执行正式入库；如需写入请在临时环境操作。</p>}
- <p>切换环境：一次只连接一个后端，不在同一页面跨环境请求。请打开对应环境的独立页面（各自 launcher）：{envInfo.mode==='formal'
-   ?<>临时环境地址 <b>http://127.0.0.1:18082</b>（用 start_temp.bat 启动，固定端口 18082，被占用会直接报错退出）。</>
-   :<>正式环境地址 <b>http://127.0.0.1:8000</b>（用 start.bat 启动，固定端口 8000，被占用会直接报错退出）。</>}
- </p>
- <p>本页不提供启动环境、迁移或写入控件。</p>
+ <p>切换环境：一次只连接一个后端，不在同一页面跨环境请求。仅可从下方预定义入口启动并切换，不接受任意命令、参数或路径。</p>
+ {envEntries?<div className="env-entries">{envEntries.entries.map((e:Row)=>(<div key={e.key} className={'env-entry'+(e.key===envEntries.current?' current':'')}><div className="env-entry-main"><b>{e.label}</b>{e.key===envEntries.current?<span className="tag current-tag">当前</span>:<span className={'tag '+(e.writable?'writable':'readonly')}>{e.writable?'可写':'只读'}</span>}<small>{e.description}</small><small>固定地址：{e.url}{(e.port===18082||e.port===8000)?'（端口被占用会直接报错退出）':''}</small></div>{e.key!==envEntries.current&&<button className="light" disabled={busy||switching!==null} onClick={()=>switchTo(e.key)}>{switching===e.key?'启动中…':'启动并切换'}</button>}</div>))}</div>:<p>环境入口加载中…</p>}
+ <p>本页仅提供预定义环境入口；不提供迁移或整库写入控件。</p>
 </>:<p>环境状态加载中…</p>}</div></section>
  :<><div className="toolbar"><div><Search size={16}/><input placeholder="搜索名称、别名或简介" value={q} onChange={e=>setQ(e.target.value)}/></div><label className="check"><input type="checkbox" checked={archived} onChange={e=>setArchived(e.target.checked)}/>显示归档</label><button onClick={()=>{setEntry(empty(kind?.key||'character'));setVersions([])}}><Plus size={16}/>新增资料</button></div><section className="box"><Table items={filtered} open={id=>run(()=>open(id))}/></section></>}
  </main></div>
