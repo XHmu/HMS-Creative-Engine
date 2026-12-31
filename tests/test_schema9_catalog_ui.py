@@ -527,6 +527,34 @@ class Schema9CatalogUiTests(unittest.TestCase):
             assert self._field_row(page, "num").locator('select[aria-label="字段类型"]').input_value() == "number"
             assert not errors, errors
 
+    def test_big_integer_and_nested_json_roundtrip(self):
+        # HMS-WORK-001: a numeric integer beyond JS Number.MAX_SAFE_INTEGER and a
+        # nested object/JSON-string must survive browser parse → edit form → save
+        # → re-read with exact digits and structure. Native JSON.parse would
+        # corrupt 9007199254740993 → 9007199254740992; the lossless codec must not.
+        big = 9007199254740993
+        cand = {"long_id": big, "meta": {"trait": {"tags": [1, 2]}},
+                "json_string": "{\"tags\":[1,2]}"}
+        state = make_staging_state([_staging_asset("asset-rt", "local-rt", cand)], conflict_once=False)
+        with self._open(state) as (page, errors):
+            self._open_staging(page, "local-rt")
+            long_row = self._field_row(page, "long_id")
+            assert long_row.locator('select[aria-label="字段类型"]').input_value() == "number"
+            assert long_row.locator('input[aria-label="字段值"]').input_value() == str(big)
+            meta_row = self._field_row(page, "meta")
+            assert meta_row.locator('select[aria-label="字段类型"]').input_value() == "json"
+            assert '"tags"' in meta_row.locator("textarea").input_value()
+            js_row = self._field_row(page, "json_string")
+            assert js_row.locator('select[aria-label="字段类型"]').input_value() == "text"
+            assert js_row.locator('input[aria-label="字段值"]').input_value() == '{"tags":[1,2]}'
+            page.get_by_label("审核原因", exact=True).fill("roundtrip")
+            page.get_by_role("button", name="待人工审核").click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            assert self._field_row(page, "long_id").locator('input[aria-label="字段值"]').input_value() == str(big)
+            assert '"tags"' in self._field_row(page, "meta").locator("textarea").input_value()
+            assert self._field_row(page, "json_string").locator('input[aria-label="字段值"]').input_value() == '{"tags":[1,2]}'
+            assert not errors, errors
+
     def test_rename_key_conflict_blocks_and_preserves_fields(self):
         cand = {"a": "va", "b": "vb"}
         state = make_staging_state([_staging_asset("asset-rk", "local-rk", cand)], conflict_once=False)
