@@ -55,7 +55,7 @@ def browser_workflow(page):
     page.get_by_text("成长事件已记录").wait_for()
     page.get_by_text("成长事件时间线", exact=True).click()
     page.get_by_text("第 233 章 · 种族进化", exact=False).click()
-    page.get_by_text("新测试种族", exact=False).last.wait_for()
+    page.locator("pre").filter(has_text="新测试种族").first.wait_for()
     page.get_by_text("属性计算明细", exact=True).click()
     with page.expect_request(lambda request: request.url.endswith("/calculate")) as capture:
         page.get_by_role("button", name="预览属性计算").click()

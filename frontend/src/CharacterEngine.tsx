@@ -68,8 +68,8 @@ function ValueEditor({values,setValues,attrs,sources,resources=true}:{values:Row
  </>
 }
 
-export function SnapshotPanel({entry,api,attrs,sources,onUse}:{entry:Row,api:Api,attrs:Row[],sources:Row[],
- onUse:(input:SnapshotSelection)=>void}){
+export function SnapshotPanel({entry,api,attrs,sources,onUse,onChanged}:{entry:Row,api:Api,attrs:Row[],sources:Row[],
+ onUse:(input:SnapshotSelection)=>void;onChanged?:()=>void}){
  const url=prefix(entry.id)+'/snapshots'
  const [list,setList]=useState<Row[]>([])
  const [selected,setSelected]=useState('')
@@ -97,7 +97,7 @@ export function SnapshotPanel({entry,api,attrs,sources,onUse}:{entry:Row,api:Api
    const fields=Object.fromEntries(Object.keys(snapshotFields).map(k=>[k,textFields.has(k)?f.get(k)||null:number(f.get(k))]))
    const snapshot=await api(url,'POST',{...fields,chapter:number(f.get('chapter')),name:f.get('name'),source_id:f.get('source_id')||null,evidence:f.get('evidence')||null,attributes:values,expected_version:entry.current_version,expected_revision:entry.revision_token})
    setList(current=>[snapshot,...current].sort((a,b)=>b.chapter-a.chapter))
-   setSelected(snapshot.id);setValues([]);form.reset();setFeedback('章节快照已保存')
+   setSelected(snapshot.id);setValues([]);form.reset();setFeedback('章节快照已保存');onChanged?.()
   }catch(e){setFeedback((e as Error).message)}finally{setBusy(false)}
  }
  const format=(v:Row|undefined)=>v?[statusNames[v.status],v.value,v.current_value!=null||v.maximum_value!=null?`${v.current_value??'未知'}/${v.maximum_value??'未知'}`:null,v.unit,sourceLabel(sources,v.source_id),v.evidence_level,v.derivation].filter(x=>x!=null).join(' · '):'无记录'
@@ -149,7 +149,7 @@ export function SnapshotPanel({entry,api,attrs,sources,onUse}:{entry:Row,api:Api
     setBusy(true);setFeedback('')
     try{
      const copy=await api(url+'/'+reference.id+'/copy','POST',{chapter:number(f.get('copy_chapter')),name:f.get('copy_name'),expected_version:entry.current_version,expected_revision:entry.revision_token})
-     setList(current=>[copy,...current].sort((a,b)=>b.chapter-a.chapter));setSelected(copy.id);setFeedback('已从对比快照保存新记录')
+     setList(current=>[copy,...current].sort((a,b)=>b.chapter-a.chapter));setSelected(copy.id);setFeedback('已从对比快照保存新记录');onChanged?.()
     }catch(err){setFeedback((err as Error).message)}finally{setBusy(false)}
    }}>
     <label>新记录章节<input name="copy_chapter" type="number" min={0} required/></label>
@@ -220,9 +220,9 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
  }
  const instances:Row[]=isProfession?state?.professions??[]:isSkill?state?.skills??[]:state?.equipment??[]
  const definitions=items.filter(x=>x.status==='active'&&x.entity_type===(isProfession?'profession':isSkill?'skill':'equipment'))
- const eventFor=(instance:Row)=> (state?.events??[]).find((event:Row)=>event.after?.id===instance.id)
+ const eventFor=(instance:Row)=> (state?.events??[]).find((event:Row)=>event.kind.endsWith('_acquired')&&event.after?.id===instance.id)
  const sourceType=(id?:string)=>sources.find(source=>source.id===id)?.canon_evidence?.source_type||sources.find(source=>source.id===id)?.source_type||'unknown'
- const filteredAbilities=(state?.skills??[]).concat(state?.equipment??[]).filter((item:Row)=>abilityFilter==='all'||(abilityFilter==='equipment'?item.kind==='equipment':abilityFilter==='perk'?item.kind==='perk':item.kind!=='perk')).filter((item:Row)=>sourceFilter==='all'||sourceType(item.source_id)===sourceFilter).filter((item:Row)=>statusFilter==='all'||(statusFilter==='active'?item.active:!item.active))
+ const filteredAbilities=(state?.skills??[]).concat((state?.equipment??[]).map((item:Row)=>({...item,kind:'equipment'}))).filter((item:Row)=>abilityFilter==='all'||item.kind===abilityFilter).filter((item:Row)=>sourceFilter==='all'||sourceType(item.source_id)===sourceFilter).filter((item:Row)=>statusFilter==='all'||(statusFilter==='active'?item.active:!item.active))
  const display=(rows:Row[],isJob=false)=>rows.length?rows.map(x=>{const origin=eventFor(x);return <div key={x.id} className="inset">
   <details><summary><strong>{label(items,x.profession_id??x.definition_id)}</strong> · {x.active?'有效':'已移除'} · 第 {x.acquired_chapter} 章取得</summary><p>定义 ID {x.definition_id??x.profession_id} · 类别 {x.kind??x.role}</p><p>来源 {sourceLabel(sources,x.source_id)} {origin?.evidence&&'· '+origin.evidence}</p><p>生命周期 {origin?.evidence?.match(/生命周期：([^ ·]+)/)?.[1]||'永久或未说明'}</p><p>此能力保留实际获取来源，不改变人物职业身份。</p></details>
   {isJob?<p>{x.path.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')} · 累计 {x.cumulative_level} 级 · 规则版本 {x.rule_revision}</p>:<p>{x.kind==='perk'?'专长 ':''}等级 {x.level??'未知'} {x.effect_ref&&'· 效果引用 '+x.effect_ref}</p>}
@@ -331,18 +331,20 @@ export function CalculationPanel({id,api,attrs,sources,items,generation,snapshot
  </form></details>
 }
 
-function TimelinePanel({id,api,sources}:{id:string,api:Api,sources:Row[]}){
+function TimelinePanel({id,api,sources,generation}:{id:string,api:Api,sources:Row[],generation:number}){
  const [timeline,setTimeline]=useState<Row|null>(null)
- useEffect(()=>{let live=true;api(prefix(id)+'/timeline').then(value=>{if(live)setTimeline(value)}).catch(()=>{if(live)setTimeline({snapshots:[],growth_events:[]})});return()=>{live=false}},[id,api])
+ const [error,setError]=useState('')
+ useEffect(()=>{let live=true;setError('');api(prefix(id)+'/timeline').then(value=>{if(live)setTimeline(value)}).catch((err:Error)=>{if(live){setTimeline({snapshots:[],growth_events:[]});setError(err.message)}});return()=>{live=false}},[id,api,generation])
  const source=(sourceId?:string)=>sourceLabel(sources,sourceId)
- const entries=[...(timeline?.snapshots??[]).map((x:Row)=>({...x,kind:'snapshot'})),...(timeline?.growth_events??[]).map((x:Row)=>({...x,kind:'growth'}))].sort((a:Row,b:Row)=>a.chapter-b.chapter||(a.created_at||'').localeCompare(b.created_at||''))
- return <details className="box" open><summary>章节成长时间线</summary>{entries.length?<div className="tablewrap"><table className="timeline-table"><thead><tr><th>章节</th><th>类型</th><th>来源 / 证据</th><th>变化</th></tr></thead><tbody>{entries.map((x:Row,i)=><tr key={(x.id||x.snapshot_id)+i}><td>第{x.chapter}章</td><td>{x.kind==='snapshot'?'人物快照':'成长事件 · '+x.kind}</td><td>{source(x.source_id)} · {x.evidence||'未提供证据'}</td><td>{x.kind==='snapshot'?x.name:<details><summary>查看 before / after</summary><div className="twocol"><pre>{x.before_json}</pre><pre>{x.after_json}</pre></div></details>}</td></tr>)}</tbody></table></div>:<p>暂无章节快照或成长事件记录。</p>}</details>
+ const entries=[...(timeline?.snapshots??[]).map((x:Row)=>({...x,_type:'snapshot'})),...(timeline?.growth_events??[]).map((x:Row)=>({...x,_type:'growth'}))].sort((a:Row,b:Row)=>a.chapter-b.chapter||(a.created_at||'').localeCompare(b.created_at||''))
+ return <details className="box" open><summary>章节成长时间线</summary>{error?<p role="alert" className="notice error">章节成长时间线加载失败：{error}</p>:entries.length?<div className="tablewrap"><table className="timeline-table"><thead><tr><th>章节</th><th>类型</th><th>来源 / 证据</th><th>变化</th></tr></thead><tbody>{entries.map((x:Row,i)=><tr key={(x.id||x.snapshot_id)+i}><td>第{x.chapter}章</td><td>{x._type==='snapshot'?'人物快照':'成长事件 · '+(events[x.kind]??x.kind)}</td><td>{source(x.source_id)} · {x.evidence||'未提供证据'}</td><td>{x._type==='snapshot'?x.name:<details><summary>查看 before / after</summary><div className="twocol"><pre>{x.before_json}</pre><pre>{x.after_json}</pre></div></details>}</td></tr>)}</tbody></table></div>:<p>暂无章节快照或成长事件记录。</p>}</details>
 }
 
 export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api:Api,items:Row[],sources:Row[]}){
  const [attrs,setAttrs]=useState<Row[]>([])
  const [snapshotInputs,setSnapshotInputs]=useState<SnapshotSelection[]>([])
  const [generation,setGeneration]=useState(0)
+ const [timelineVersion,setTimelineVersion]=useState(0)
  const [error,setError]=useState('')
  const [capabilities,setCapabilities]=useState<Row>()
  useEffect(()=>{let live=true;api('/mechanics/attributes').then(data=>{if(live)setAttrs(data)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[api])
@@ -351,9 +353,10 @@ export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api
   {error&&<p role="alert">{error}</p>}
   {capabilities&&<section className="box"><h3>模拟能力状态</h3><p>快照是原著记录，不是模拟结果。未知字段保持未知，不转换为 0。</p><p><b>可执行：</b> {capabilities.safe.join('、')}</p><p><b>当前阻塞：</b> {capabilities.blocked.join('、')}</p><p>{capabilities.reasons.join('；')}</p>{!capabilities.instances.professions&&!capabilities.instances.skills&&!capabilities.instances.equipment&&<p className="quality-note">交付包未提供可安全建立的职业、技能或装备拥有实例，空列表不代表人物明确没有能力。</p>}</section>}
   <SnapshotPanel entry={entry} api={api} attrs={attrs} sources={sources}
-   onUse={input=>setSnapshotInputs(current=>[...current.filter(row=>row.attribute_id!==input.attribute_id),input])}/>
-  <GrowthPanel id={entry.id} api={api} items={items} sources={sources} onChanged={()=>setGeneration(n=>n+1)}/>
-  <TimelinePanel id={entry.id} api={api} sources={sources}/>
+   onUse={input=>setSnapshotInputs(current=>[...current.filter(row=>row.attribute_id!==input.attribute_id),input])}
+   onChanged={()=>setTimelineVersion(n=>n+1)}/>
+  <GrowthPanel id={entry.id} api={api} items={items} sources={sources} onChanged={()=>{setGeneration(n=>n+1);setTimelineVersion(n=>n+1)}}/>
+  <TimelinePanel id={entry.id} api={api} sources={sources} generation={timelineVersion}/>
   <CalculationPanel id={entry.id} api={api} attrs={attrs} sources={sources} items={items} generation={generation} snapshotInputs={snapshotInputs}
    onRemoveInput={id=>setSnapshotInputs(current=>current.filter(row=>row.attribute_id!==id))}/>
  </>

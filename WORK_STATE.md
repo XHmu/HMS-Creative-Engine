@@ -27,3 +27,7 @@
 ## HMS-NIGHT-004 任务 B 资料库与审核工作台可用性完善（2027-01-01）
 - 修复明确缺陷：`get_staging_asset_v2` 改用精确 asset_id 查询，避免子串/通配符匹配返回其他资产 404；v2 实体与 staging 搜索转义 `%`/`_` 为字面量；前端临时审核资产无修订时以 expected_revision=0 提交、加载失败显示可见错误；观察证据切换时清理来源详情并显示来源详情加载失败；`IDENTITY` 补 `legacy_unresolved` 中文标签与筛选项；资料库新增资料操作递增 openReq，保存完成按导航令牌避免迟到响应覆盖当前页面。
 - 重建 dist（`index-Blg_QYQY.js`）；验证：Schema9 v2 HTTP 21 项 OK、Mock Chromium UI 26 项 OK、真实 Chromium e2e (work003 4 项 + schema9 9 项) 均 OK；修复既有 overview 测试 strict-mode 选择器歧义。
+
+## HMS-NIGHT-004 任务 C 现有人物成长功能完善（2027-01-01）
+- 修复明确缺陷：按章节状态 `state_at` 职业未按移除事件过滤且事件顺序校验方向与倒序返回相反；人物能力筛选类别将装备映射/技能过滤修正；成长能力卡片改为取获取事件证据（生命周期/来源不再被后续升级事件覆盖）；章节成长时间线与成长/快照面板通过引用版本联动刷新、显示中文事件类型并增加加载失败提示。
+- 重建 dist（`index-B31hxEf2.js`）；验证：后端 12 项定向测试 OK（含新增状态重建回归）、真实 Chromium `test_character_ui` PASS、自定义真实浏览器验证能力筛选/生命周期/时间线刷新 PASS。
