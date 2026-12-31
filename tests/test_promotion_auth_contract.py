@@ -54,6 +54,24 @@ class AuthContractTests(unittest.TestCase):
             self.assertIsNone(pa.approval_reference_status_error(ok))
         self.assertIsNotNone(pa.approval_reference_status_error("expired"))
 
+    def test_role_matrix_contract_constants(self):
+        # Phase-13 finalized minimal separation-of-duties matrix (decision #2).
+        # Contract-only: roles are NOT enabled/enforced until auth is approved;
+        # these constants just lock the declared matrix in code.
+        self.assertEqual(pa.ROLES, ("viewer", "reviewer", "executor", "admin"))
+        self.assertEqual(set(pa.ROLE_PERMISSION_MATRIX), set(pa.ROLES))
+        for role, perms in pa.ROLE_PERMISSION_MATRIX.items():
+            self.assertTrue(perms["read"], f"{role} must be able to read")
+        # separation of duties: reviewer cannot execute; executor cannot review
+        self.assertFalse(pa.ROLE_PERMISSION_MATRIX["reviewer"]["execute_migration"])
+        self.assertFalse(pa.ROLE_PERMISSION_MATRIX["executor"]["confirm_review"])
+        self.assertFalse(pa.ROLE_PERMISSION_MATRIX["executor"]["submit_review"])
+        # admin alone may manage config / revoke approvals
+        self.assertTrue(pa.ROLE_PERMISSION_MATRIX["admin"]["manage_config"])
+        self.assertTrue(pa.ROLE_PERMISSION_MATRIX["admin"]["revoke_approval"])
+        for role in ("viewer", "reviewer", "executor"):
+            self.assertFalse(pa.ROLE_PERMISSION_MATRIX[role]["revoke_approval"])
+
     def test_validate_auth_fields_accepts_good(self):
         errs = psf._validate_auth_fields(**GOOD_AUTH, require_all=True)
         self.assertEqual(errs, [])

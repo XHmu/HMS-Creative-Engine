@@ -457,6 +457,78 @@ class PromotionSimulatorTests(unittest.TestCase):
         self.assertEqual(code2, psf.EXIT_OK)
         self.assertEqual(r2["candidates"][0]["result"], "no_op")
 
+    def test_absent_structure_keys_preserve_existing_rows(self):
+        # Phase-13 structure projection contract: present key → replace by stable
+        # key; absent key → no-op (must NOT implicitly clear existing rows).
+        # Seed existing rows in all four relation subtables, then promote a
+        # candidate that provides ONLY aliases (present → replace) and omits
+        # sources/provenance/relations (absent → no-op). Assert aliases are
+        # replaced while the other three subtable rows are byte-identical.
+        sandbox = self._fresh_sandbox("struct_keep.db")
+        with closing(sqlite3.connect(sandbox)) as db:
+            # deterministic seed: clear then insert known rows for the target entity
+            for t in ("entity_aliases", "entity_sources", "field_provenance", "entity_relations"):
+                col = "source_entity_id" if t == "entity_relations" else "entity_id"
+                db.execute(f"DELETE FROM {t} WHERE {col}=?", (self.entity_id,))
+            db.execute("INSERT INTO entity_aliases(entity_id,alias) VALUES(?,?)",
+                       (self.entity_id, "旧别名"))
+            db.execute("INSERT INTO entity_sources(entity_id,source_id,evidence_type,confidence,notes) "
+                       "VALUES(?,?,?,?,?)", (self.entity_id, self.source_id, "explicit", 0.9, "seed"))
+            db.execute("INSERT INTO field_provenance(entity_id,field_path,source_id) VALUES(?,?,?)",
+                       (self.entity_id, "background", self.source_id))
+            db.execute("INSERT INTO entity_relations(source_entity_id,target_entity_id,relation_type,direction,metadata) "
+                       "VALUES(?,?,?,?,?)", (self.entity_id, self.other_entity_id, "宿敌", "directed", "{}"))
+            db.commit()
+
+        def snap():
+            with closing(storage.connect(sandbox, readonly=True)) as c:
+                aliases = [r["alias"] for r in c.execute(
+                    "SELECT alias FROM entity_aliases WHERE entity_id=? ORDER BY id", (self.entity_id,))]
+                srcs = [(r["source_id"], r["evidence_type"], r["confidence"], r["notes"]) for r in c.execute(
+                    "SELECT source_id,evidence_type,confidence,notes FROM entity_sources "
+                    "WHERE entity_id=? ORDER BY id", (self.entity_id,))]
+                provs = [(r["field_path"], r["source_id"]) for r in c.execute(
+                    "SELECT field_path,source_id FROM field_provenance WHERE entity_id=? ORDER BY id",
+                    (self.entity_id,))]
+                rels = [(r["target_entity_id"], r["relation_type"], r["direction"]) for r in c.execute(
+                    "SELECT target_entity_id,relation_type,direction FROM entity_relations "
+                    "WHERE source_entity_id=? ORDER BY id", (self.entity_id,))]
+                return aliases, srcs, provs, rels
+
+        aliases_before, srcs_before, provs_before, rels_before = snap()
+        self.assertEqual(aliases_before, ["旧别名"])
+        self.assertTrue(srcs_before and provs_before and rels_before, "seed rows must exist")
+
+        staging = self._staging_copy("staging_keep.db")
+        with closing(sqlite3.connect(staging)) as db:
+            pkg = "j" * 64
+            # asset carries source evidence (source_refs), so the evidence gate passes
+            _insert_asset(db, pkg, "char-keep", "batch-s", "character", "lk",
+                          {"name": "壬"}, [{"source_id": self.source_id}], [])
+            # candidate provides ONLY aliases (present); sources/provenance/relations absent
+            _insert_rev(db, "char-keep", 1,
+                        {"name": "壬", "gender": "男", "aliases": ["新别名A", "新别名B"]},
+                        "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("char-keep", 1, "primary", 0, "壬", self.entity_id, "confirmed", "match"))
+            db.commit()
+        r, code = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                     selection_spec="asset_id=char-keep", manifest_path=None,
+                                     expected_revisions=None, environment="sandbox",
+                                     operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code, psf.EXIT_OK)
+        cand = r["candidates"][0]
+        self.assertEqual(cand["decision"], "ready")
+        self.assertEqual(cand["result"], "applied")
+
+        aliases_after, srcs_after, provs_after, rels_after = snap()
+        # present key (aliases) → replaced: old alias gone, new aliases present
+        self.assertEqual(aliases_after, ["新别名A", "新别名B"])
+        # absent keys → no-op: existing rows preserved, not implicitly cleared
+        self.assertEqual(srcs_after, srcs_before)
+        self.assertEqual(provs_after, provs_before)
+        self.assertEqual(rels_after, rels_before)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

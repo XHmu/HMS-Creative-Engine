@@ -3,12 +3,19 @@
 Declares:
   - ``principal_id`` format validation (draft, pending provider confirmation).
   - ``auth_source`` allowed value set resolved from the versioned registry enum
-    ``AUTH_SOURCE`` (provider undetermined; unknown value → reject).
-  - ``approval_reference`` status value set (contract constant; not enforced
-    against an external system in this phase).
+    ``AUTH_SOURCE`` (abstract enum; NO value is treated as authenticated in
+    formal execution — provider/binding TBD by owner; dry-run is format-only).
+  - ``approval_reference`` status value set (contract constant; NOT enforced
+    against an external system in this phase — external queries disabled).
+  - ``ROLES`` / ``ROLE_PERMISSION_MATRIX``: the minimal separation-of-duties
+    matrix finalized by ChatGPT in phase 13. Contract/documentation ONLY —
+    roles are not enabled until the authentication system is approved and
+    isolated-tested; no permission is enforced here and the gate exit-code
+    semantics are unchanged (role existence check only, exit code 8).
 
 No real credential validation, no external calls, no auth enablement. Mirrors
-the contract in docs/review/HMS-PARALLEL-012/.
+the contracts in docs/review/HMS-PARALLEL-012/ (updated by
+docs/review/HMS-PARALLEL-013/).
 """
 from __future__ import annotations
 
@@ -19,12 +26,41 @@ from typing import Any
 # recorded as an open question in the U-11 contract. Format-only, not identity.
 PRINCIPAL_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{2,128}$")
 
-# approval_reference statuses defined by the U-11 contract (draft, pending
-# ChatGPT/owner confirmation per Q-U11-2). Used only for documentation/reporting
-# in this phase; no external status query is performed.
+# approval_reference statuses defined by the U-11 contract. Used only for
+# documentation/reporting in this phase; no external status query is performed
+# (decision #5: external approval_reference queries are NOT enabled).
 APPROVAL_REFERENCE_STATUSES: tuple[str, ...] = ("pending", "approved", "rejected", "revoked")
 
 AUTH_SOURCE_ENUM_NAME = "AUTH_SOURCE"
+
+# Minimal separation-of-duties role matrix, finalized by ChatGPT in phase 13
+# (HMS-PARALLEL-013, decision #2). CONTRACT ONLY — not enforced in this phase:
+# role enablement still requires the authentication system to be approved and
+# isolated-tested. The simulator gate keeps only a role *existence* check
+# (exit code 8); no value/permission enforcement is wired in here.
+#
+#   viewer   — read-only
+#   reviewer — may submit / confirm review decisions, but CANNOT execute a
+#              formal migration
+#   executor — may only execute a migration that already has an approval
+#              reference
+#   admin    — may manage configuration and revoke approvals, but CANNOT
+#              complete both review and execution under the same identity
+ROLES: tuple[str, ...] = ("viewer", "reviewer", "executor", "admin")
+
+ROLE_PERMISSION_MATRIX: dict[str, dict[str, bool]] = {
+    "viewer":   {"read": True,  "submit_review": False, "confirm_review": False,
+                 "execute_migration": False, "manage_config": False, "revoke_approval": False},
+    "reviewer": {"read": True,  "submit_review": True,  "confirm_review": True,
+                 "execute_migration": False, "manage_config": False, "revoke_approval": False},
+    "executor": {"read": True,  "submit_review": False, "confirm_review": False,
+                 "execute_migration": True,  "manage_config": False, "revoke_approval": False},
+    "admin":    {"read": True,  "submit_review": True,  "confirm_review": True,
+                 "execute_migration": True,  "manage_config": True,  "revoke_approval": True},
+}
+# Invariant: no single role may both confirm a review and execute a migration,
+# except admin — and even admin cannot complete both review and execution under
+# the same identity (enforced operationally when auth is enabled, not here).
 
 
 def principal_id_error(value: Any) -> str | None:

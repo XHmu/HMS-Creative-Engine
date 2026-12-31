@@ -61,6 +61,86 @@ class CanonStatusTransitionTests(unittest.TestCase):
         self.assertIsNotNone(pcs.canon_status_transition_error("proposed", "not_a_status"))
 
 
+class CanonStatusAuthoritativeGraphTests(unittest.TestCase):
+    """Phase-13 authoritative transition graph (ChatGPT decision)."""
+
+    ALL = ("verified", "inferred", "proposed", "disputed", "deprecated")
+
+    # Expected legal targets per current state (identity included).
+    EXPECTED = {
+        "proposed": {"proposed", "inferred", "verified", "disputed"},
+        "inferred": {"inferred", "verified", "disputed"},
+        "verified": {"verified", "disputed", "deprecated"},
+        "disputed": {"disputed", "verified", "deprecated"},
+        "deprecated": {"deprecated"},
+    }
+
+    def test_graph_constant_matches_contract(self):
+        self.assertEqual(pcs.CANON_STATUS_TRANSITIONS, self.EXPECTED)
+
+    def test_graph_contained_in_declared_status_enum(self):
+        # no enum drift: every key/value in the graph is a declared STATUS value
+        values = pcs.canon_status_values()
+        self.assertTrue(values, "registry STATUS enum must be declared")
+        for current, targets in pcs.CANON_STATUS_TRANSITIONS.items():
+            self.assertIn(current, values)
+            for t in targets:
+                self.assertIn(t, values)
+
+    def test_every_legal_edge_passes(self):
+        for current, targets in self.EXPECTED.items():
+            for proposed in targets:
+                self.assertTrue(
+                    pcs.is_legal_canon_status_transition(current, proposed),
+                    f"{current} -> {proposed} must be legal")
+                self.assertIsNone(
+                    pcs.canon_status_transition_error(current, proposed))
+
+    def test_every_illegal_edge_blocked(self):
+        for current in self.ALL:
+            for proposed in self.ALL:
+                legal = proposed in self.EXPECTED[current]
+                self.assertEqual(
+                    pcs.is_legal_canon_status_transition(current, proposed), legal,
+                    f"{current} -> {proposed} legality mismatch")
+                if not legal:
+                    self.assertIsNotNone(
+                        pcs.canon_status_transition_error(current, proposed),
+                        f"{current} -> {proposed} must produce an error")
+
+    def test_specific_illegal_edges(self):
+        # decision-explicit blocked edges
+        for current, proposed in (
+            ("proposed", "deprecated"),
+            ("inferred", "proposed"),
+            ("inferred", "deprecated"),
+            ("verified", "proposed"),
+            ("verified", "inferred"),
+            ("disputed", "proposed"),
+            ("disputed", "inferred"),
+            ("deprecated", "proposed"),
+            ("deprecated", "inferred"),
+            ("deprecated", "verified"),
+            ("deprecated", "disputed"),
+        ):
+            self.assertFalse(
+                pcs.is_legal_canon_status_transition(current, proposed),
+                f"{current} -> {proposed} must be blocked")
+            self.assertIsNotNone(pcs.canon_status_transition_error(current, proposed))
+
+    def test_deprecated_is_terminal(self):
+        for proposed in self.ALL:
+            if proposed == "deprecated":
+                self.assertTrue(pcs.is_legal_canon_status_transition("deprecated", proposed))
+            else:
+                self.assertFalse(pcs.is_legal_canon_status_transition("deprecated", proposed))
+
+    def test_no_proposed_change_is_legal_from_any_state(self):
+        for current in self.ALL:
+            self.assertTrue(pcs.is_legal_canon_status_transition(current, None))
+            self.assertIsNone(pcs.canon_status_transition_error(current, None))
+
+
 class CanonStatusSimulationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -145,6 +225,37 @@ class CanonStatusSimulationTests(unittest.TestCase):
         self.assertEqual(cand["result"], "applied")
         # 写入的是候选请求的合法值（不是自动推进到其它值）
         self.assertEqual(self._canon_status(sandbox), legal)
+
+    def test_status_transition_without_source_evidence_blocked(self):
+        # Phase-13 contract: a canon_status change requires evidence. Evidence =
+        # candidate source/provenance refs that exist & resolve. A candidate
+        # requesting a (otherwise legal) transition but carrying no source refs
+        # is blocked upstream (no_source_evidence) and canon_status is unchanged.
+        allowed = pcs.CANON_STATUS_TRANSITIONS.get(self.current_status, set())
+        legal = next((s for s in allowed if s != self.current_status), self.current_status)
+        staging = self._staging_copy("cs_noev_staging.db")
+        with closing(sqlite3.connect(staging)) as db:
+            _insert_asset(db, "a" * 64, "char-cs-noev", "cn", {"name": "辛"}, [])  # no source evidence
+            _insert_rev(db, "char-cs-noev", 1, {"name": "辛", "canon_status": legal}, "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("char-cs-noev", 1, "primary", 0, "辛", self.entity_id, "confirmed", "match"))
+            db.commit()
+        sandbox = self._fresh_sandbox("cs_noev_sandbox.db")
+        before = self._canon_status(sandbox)
+        r, code = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                     selection_spec="asset_id=char-cs-noev", manifest_path=None,
+                                     expected_revisions=None, environment="sandbox",
+                                     operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code, psf.EXIT_OK)
+        cand = r["candidates"][0]
+        # 缺证据 → 不写入（锁定决策语义为 needs_more_evidence，可补充证据后重试；
+        # net 效果为 blocked from applying）。见 docs/review/HMS-PARALLEL-013 合同 §3。
+        self.assertEqual(cand["decision"], "needs_more_evidence")
+        self.assertEqual(cand["result"], "not_applied")
+        self.assertTrue(any(b["code"] == "no_source_evidence" for b in cand["blockers"]),
+                        "missing source evidence must block a status-change candidate")
+        # 不写入、不自动推进：canon_status 保持不变
+        self.assertEqual(self._canon_status(sandbox), before)
 
 
 if __name__ == "__main__":
