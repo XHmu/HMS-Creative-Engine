@@ -6,11 +6,32 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
 DATA = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data"
 
+def _reject_constant(value):
+    raise ValueError(f"non-finite JSON number {value}")
+
 def read(path):
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line, parse_constant=_reject_constant) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+def json_object_or_list(value, field, record_id):
+    if value is None:
+        return {}
+    if not isinstance(value, (dict, list)):
+        raise ValueError(f"{record_id}: {field} must be an object or array, refusing silent replacement")
+    return value
 
 def integer_or_none(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise ValueError(f"expected integer, got {value!r}")
+
+def chapter_or_none(value, record_id):
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise ValueError(f"{record_id}: chapter must be an integer, got {value!r}")
 
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
@@ -57,7 +78,9 @@ def main():
                 c.execute("INSERT INTO character_profiles(entity_id,extra_data) VALUES(?,?)", (cid, json.dumps({"pilot_batches":[batch]},ensure_ascii=False)))
                 all_snapshots[cid] = True
             c.execute("INSERT INTO character_snapshots(id,character_id,chapter,name,experience,free_attribute_points,potential_points,source_id,evidence,created_at) VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)", (s["snapshot_id"],cid,s["chapter"],s.get("character_name") or cid,integer_or_none(s.get("experience")),integer_or_none(s.get("free_attribute_points")),integer_or_none(s.get("potential_points")),source_ids[s["chapter"]],s.get("evidence","")))
-            confidence = s.get("confidence") if isinstance(s.get("confidence"),(int,float)) else None
+            confidence = s.get("confidence")
+            if confidence is not None and (isinstance(confidence, bool) or not isinstance(confidence, (int, float))):
+                raise ValueError(f"{s.get('snapshot_id')}: confidence must be numeric")
             c.execute("INSERT OR IGNORE INTO entity_sources(entity_id,source_id,evidence_type,confidence,notes) VALUES(?,?,?,?,?)", (cid,source_ids[s["chapter"]],"explicit",confidence,"PILOT snapshot"))
         for event in events:
             cid = event["character_id"]
@@ -74,10 +97,10 @@ def main():
             profession_payloads.setdefault(original_pid, (batch, p))
             pid = p["profession_id"] if p["profession_id"] not in ("CLS-AGENT","CLS-JIXIE-XUETU") or batch == "001-050" else p["profession_id"] + "-051-100"
             c.execute("INSERT OR IGNORE INTO entities(id,entity_type,name,description,source_type,canon_status,status,current_version,metadata) VALUES(?,?,?,?,?,?,?,?,?)", (pid,"profession",p.get("profession_name",pid),"PILOT职业节点","canon","verified" if not p.get("is_placeholder") else "proposed","active",1,json.dumps({"pilot_batch":batch,"raw_id":p["profession_id"]},ensure_ascii=False)))
-            rewards = p.get("growth_rewards") if isinstance(p.get("growth_rewards"),(dict,list)) else {}
-            conditions = p.get("advancement_conditions") if isinstance(p.get("advancement_conditions"),(dict,list)) else {}
+            rewards = json_object_or_list(p.get("growth_rewards"), "growth_rewards", original_pid)
+            conditions = json_object_or_list(p.get("advancement_conditions"), "advancement_conditions", original_pid)
             c.execute("INSERT OR IGNORE INTO professions(entity_id,profession_category,parent_profession_id,base_attributes_json,growth_rules_json,special_traits_json,is_advanced) VALUES(?,?,?,?,?,?,?)", (pid,p.get("profession_branch"),None,json.dumps({},ensure_ascii=False),json.dumps(conditions,ensure_ascii=False),json.dumps({"raw":p,"growth_rewards":rewards},ensure_ascii=False),0))
-            chapter = p.get("first_appearance_chapter")
+            chapter = chapter_or_none(p.get("first_appearance_chapter"), original_pid)
             if isinstance(chapter, int) and chapter in source_ids:
                 c.execute("INSERT OR IGNORE INTO entity_sources(entity_id,source_id,evidence_type,notes) VALUES(?,?,?,?)", (pid, source_ids[chapter], "explicit", f"PILOT {batch} profession node"))
         for kind, rows, prefix in [("skill",skills,"skill"),("equipment",equipment,"equipment")]:
@@ -88,7 +111,8 @@ def main():
                 c.execute("INSERT INTO entities(id,entity_type,name,description,source_type,canon_status,status,current_version,metadata) VALUES(?,?,?,?,?,?,?,?,?)", (eid,"skill" if kind=="skill" else "equipment",name,"PILOT投影记录","canon","verified" if x.get("verification_status") in (None,"verified") else "proposed","active",1,json.dumps({"pilot_batch":batch,"projection":True},ensure_ascii=False)))
                 table = "skills" if kind=="skill" else "equipment"
                 c.execute(f"INSERT INTO {table}(entity_id) VALUES(?)", (eid,))
-                chapter = x.get("chapter") or x.get("acquisition_chapter")
+                chapter = x.get("chapter") if x.get("chapter") is not None else x.get("acquisition_chapter")
+                chapter = chapter_or_none(chapter, eid)
                 if isinstance(chapter, int) and chapter in source_ids:
                     c.execute("INSERT OR IGNORE INTO entity_sources(entity_id,source_id,evidence_type,notes) VALUES(?,?,?,?)", (eid, source_ids[chapter], "explicit", f"PILOT {batch} projection; raw record {x.get('record_id') or x.get('source_record_id') or eid}"))
         c.commit()
