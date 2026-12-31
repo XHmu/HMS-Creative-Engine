@@ -367,7 +367,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
         expected = str(_expected_temp_data_dir())
         server, port, thread = _start_canned_server(
             {"version": VERSION, "mode": "temp", "data_mode": "custom",
-             "data_dir": str(ROOT.parent / "Runtime" / "DevData" / "Integration")})
+             "data_dir": str(ROOT.parent / "Runtime" / "DevData" / "__mismatch__")})
         try:
             with self.assertRaises(EnvironmentConflict):
                 env_service._probe_target(f"http://127.0.0.1:{port}", "temp", expected)
