@@ -1,0 +1,42 @@
+"""Map HMS-CANON-ASSETS-001 into Schema 002 staging tables in a disposable DB."""
+import argparse,hashlib,json,sqlite3,zipfile
+from datetime import datetime,timezone
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parents[1]
+def preview(asset_zip, output):
+ output=Path(output).resolve()
+ if output.exists(): raise FileExistsError(output)
+ with zipfile.ZipFile(asset_zip) as archive:
+  names=[n for n in archive.namelist() if n.endswith('.jsonl') and '/data/' in n]
+  rows=[]
+  for name in names:
+   for line_no,line in enumerate(archive.read(name).decode('utf8').splitlines(),1):
+    if not line.strip(): continue
+    row=json.loads(line); payload=row.get('payload')
+    if not isinstance(payload,dict): raise ValueError(f'{name}:{line_no} payload must be an object')
+    aid=row.get('asset_id'); kind=row.get('kind') or name.split('/data/')[1].split('.')[0]
+    if not isinstance(aid,str) or not aid: raise ValueError(f'{name}:{line_no} asset_id missing')
+    raw=json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode()
+    locator=row.get('locator') if isinstance(row.get('locator'),dict) else {}
+    row_sha=locator.get('row_sha256')
+    if not isinstance(row_sha,str) or len(row_sha)!=64: row_sha=hashlib.sha256(raw).hexdigest()
+    chapters=row.get('chapters') if isinstance(row.get('chapters'),list) else []
+    source_refs=row.get('source_refs') if isinstance(row.get('source_refs'),list) else []
+    candidates=row.get('reference_candidates') if isinstance(row.get('reference_candidates'),list) else []
+    rows.append((aid,row.get('unit') or 'unknown',kind,row.get('local_id'),chapters,source_refs,candidates,locator,payload,row_sha))
+ with sqlite3.connect(output) as db:
+  db.executescript((ROOT/'backend/schema.sql').read_text(encoding='utf8'))
+  schema_zip=ROOT.parent/'Assets'/'重要资源'/'HMS-SCHEMA-002.zip'
+  with zipfile.ZipFile(schema_zip) as contract: staging=contract.read('HMS-SCHEMA-002/staging_schema.sql').decode('utf8')
+  db.executescript(staging); package=hashlib.sha256(Path(asset_zip).read_bytes()).hexdigest(); now=datetime.now(timezone.utc).isoformat()
+  db.execute('INSERT INTO staging_packages VALUES(?,?,?,?,?,?)',(package,Path(asset_zip).name,'HMS-CANON-ASSETS-001',package,len(rows),now))
+  for aid,unit,kind,local_id,chapters,source_refs,reference_candidates,locator,payload,row_sha in rows:
+   db.execute('INSERT INTO staging_assets(asset_id,package_sha256,unit,kind,local_id,chapters_json,source_refs_json,reference_candidates_json,locator_json,original_payload_json,row_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(aid,package,unit,kind,local_id,json.dumps(chapters,ensure_ascii=False),json.dumps(source_refs,ensure_ascii=False),json.dumps(reference_candidates,ensure_ascii=False),json.dumps(locator,ensure_ascii=False),json.dumps(payload,ensure_ascii=False),row_sha))
+   db.execute('INSERT INTO staging_asset_revisions VALUES(?,?,?,?,?,?,?)',(aid,1,json.dumps(payload,ensure_ascii=False),'unreviewed','001 asset preview','codex',now))
+  db.commit(); db.execute('PRAGMA user_version=9')
+  dup=db.execute('SELECT kind,local_id,count(*) FROM staging_assets GROUP BY kind,local_id HAVING count(*)>1').fetchall(); unknown=db.execute("SELECT count(*) FROM staging_assets WHERE kind NOT IN ('raw_record','fact_observation','source_evidence','entity_candidate','growth_event','ability_candidate','item_candidate','character_snapshot','profession_candidate','acquisition_candidate','ability_instance_candidate','item_instance_candidate','mechanism_observation','review_issue','conflict','processing_queue','legacy_ability_evidence','legacy_item_evidence','legacy_item_projection','legacy_skill_projection')").fetchone()[0]
+  return {'database':str(output),'schema_version':9,'records':len(rows),'duplicate_groups':len(dup),'unknown_kinds':unknown,'integrity_check':db.execute('PRAGMA integrity_check').fetchone()[0],'foreign_key_violations':len(db.execute('PRAGMA foreign_key_check').fetchall())}
+def main():
+ p=argparse.ArgumentParser();p.add_argument('asset_zip',type=Path);p.add_argument('output',type=Path);a=p.parse_args();print(json.dumps(preview(a.asset_zip,a.output),ensure_ascii=False,indent=2))
+if __name__=='__main__':main()
