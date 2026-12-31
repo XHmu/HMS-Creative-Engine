@@ -3,6 +3,7 @@ import csv, io, json
 from typing import Literal
 from pydantic import Field, model_validator
 from .mechanics import Model
+from .lossless_json import loads as strict_json_loads
 Kind = Literal["skill","perk","equipment"]
 class Acquisition(Model):
     lifecycle: Literal["permanent","equipment_dependent","temporary","expired"] = "permanent"
@@ -28,7 +29,7 @@ class Batch(Model):
     commit:bool=False
 def decode(batch):
     if batch.format=="json":
-        raw=json.loads(batch.content)
+        raw=strict_json_loads(batch.content)
         if isinstance(raw,dict): raw=raw.get("records")
         if not isinstance(raw,list): raise ValueError("JSON 必须是能力记录数组或 records 对象")
         return raw
@@ -39,7 +40,7 @@ def decode(batch):
     for row in reader:
         if None in row or any(value is None for value in row.values()): raise ValueError("CSV 列数与标题不一致")
         values={key:value.strip() for key,value in row.items() if value.strip()}
-        if "detail" in values: values["detail"]=json.loads(values["detail"])
+        if "detail" in values: values["detail"]=strict_json_loads(values["detail"])
         result.append(values)
     return result
 def parse(batch):

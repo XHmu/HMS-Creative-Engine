@@ -2,13 +2,14 @@
 import json, os, sqlite3, sys
 from contextlib import closing
 from pathlib import Path
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from backend.app.services.lossless_json import loads as strict_json_loads
 PACKAGE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
 DATA = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data"
 
 def read(path):
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [strict_json_loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 def integer_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
