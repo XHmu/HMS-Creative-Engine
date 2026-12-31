@@ -21,6 +21,13 @@ assert.deepEqual(parsed1.list, [BIG, BIG + 1n]);
 assert.equal(stringifyLossless(parsed1), src1);
 assert.equal(typeof parsed1.long_id, 'bigint');
 
+// Decimal precision and tiny non-zero values must not be rounded or flushed to zero.
+const preciseDecimal = parseLossless('{"x":9007199254740993.0,"tiny":1e-400}');
+assert.equal(preciseDecimal.x.raw, '9007199254740993.0');
+assert.equal(preciseDecimal.tiny.raw, '1e-400');
+assert.equal(stringifyLossless(preciseDecimal), '{"x":9007199254740993.0,"tiny":1e-400}');
+assert.throws(() => parseLossless('{"x":1,"x":2}'), /Duplicate JSON object key/);
+
 // 2. safe integers stay plain numbers (not BigInt), so existing behavior holds.
 const parsed2 = parseLossless('{"a":1,"b":-5,"c":9007199254740991}');
 assert.equal(typeof parsed2.a, 'number');

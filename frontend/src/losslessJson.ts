@@ -20,6 +20,14 @@
 const JSON_NUMBER_RE = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 const FLOAT_CHARS_RE = /[.eE]/;
 
+/** A JSON number whose exact spelling cannot be represented by JavaScript Number. */
+export class LosslessNumber {
+  readonly raw: string;
+  constructor(raw: string) { this.raw = raw; }
+  valueOf(): number { return Number(this.raw); }
+  toString(): string { return this.raw; }
+}
+
 class JsonParser {
   private pos = 0;
   private readonly src: string;
@@ -74,6 +82,9 @@ class JsonParser {
       this.skipWs();
       if (this.peek() !== '"') throw new SyntaxError("Expected string key in JSON object");
       const key = this.parseString();
+      if (Object.prototype.hasOwnProperty.call(out, key)) {
+        throw new SyntaxError(`Duplicate JSON object key: ${key}`);
+      }
       this.skipWs();
       if (this.peek() !== ':') throw new SyntaxError("Expected ':' after property name in JSON");
       this.pos++;
@@ -116,7 +127,7 @@ class JsonParser {
     throw new SyntaxError('Unterminated string in JSON');
   }
 
-  private parseNumber(): number | bigint {
+  private parseNumber(): number | bigint | LosslessNumber {
     const start = this.pos;
     if (this.peek() === '-') this.pos++;
     while (!this.eof()) {
@@ -133,6 +144,16 @@ class JsonParser {
       const asNumber = Number(token);
       if (!Number.isFinite(asNumber)) {
         throw new RangeError(`JSON number literal cannot be represented losslessly: ${token}`);
+      }
+      // Preserve non-zero underflow (for example 1e-400) instead of silently
+      // turning it into zero. Also preserve decimal spellings of integers that
+      // exceed the safe integer range, such as 9007199254740993.0.
+      if (asNumber === 0 && /[1-9]/.test(token)) return new LosslessNumber(token);
+      const normalized = token.replace(/[.eE][+-]?\d+$/, '').replace('.', '');
+      const isIntegerValued = Number(token) % 1 === 0 && /^[+-]?\d+$/.test(normalized);
+      const explicitZeroFraction = /^-?\d+\.0+$/.test(token);
+      if (explicitZeroFraction && isIntegerValued && Math.abs(asNumber) > Number.MAX_SAFE_INTEGER) {
+        return new LosslessNumber(token);
       }
       return asNumber;
     }
@@ -160,6 +181,7 @@ function writeValue(
     value = (value as { toJSON: () => unknown }).toJSON();
   }
   if (value === null) { out.push('null'); return; }
+  if (value instanceof LosslessNumber) { out.push(value.raw); return; }
   const t = typeof value;
   if (t === 'bigint') { out.push((value as bigint).toString()); return; }
   if (t === 'string') { out.push(JSON.stringify(value as string)); return; }
