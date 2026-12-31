@@ -24,5 +24,7 @@ class GrowthBatchTests(unittest.TestCase):
   event(11,kind='profession_level_up',instance_id=job)
   event(12,kind='profession_removed',instance_id=job)
   at10=self.c.get('/api/characters/hero/state?chapter=10').json();self.assertEqual(len(at10['professions']),1);self.assertTrue(at10['event_order_valid'])
+  self.assertEqual(at10['professions'][0]['path'][0]['level'],1);self.assertTrue(at10['professions'][0]['active'])
   at11=self.c.get('/api/characters/hero/state?chapter=11').json();self.assertEqual(len(at11['professions']),1);self.assertTrue(at11['event_order_valid']);self.assertTrue(at11['reconstruction_complete']);self.assertEqual([e['revision'] for e in at11['events']],[2,1])
+  self.assertEqual(at11['professions'][0]['path'][0]['level'],2);self.assertTrue(at11['professions'][0]['active'])
   at12=self.c.get('/api/characters/hero/state?chapter=12').json();self.assertEqual(at12['professions'],[]);self.assertTrue(at12['event_order_valid'])
