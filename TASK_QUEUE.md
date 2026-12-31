@@ -26,6 +26,7 @@
 
 ## HMS-FILESYSTEM-003 CodeBuddy 工作区初始化及迁移最终收尾（已完成）
 完成：基于 Source 最新本地基线建立 `Development-CodeBuddy` 独立仓库与 `dev/codebuddy-development`；复用已有缓存配置独立 Python/Node 环境与 `Runtime\DevData\CodeBuddy`。环境切换增加 `data_dir` 身份核对、冷启动就绪确认，跨源仅放行只读 `/api/health`，修正正式环境 e2e 构造与过时数据库目录文案，重建构建产物；恢复真实 Chromium 浏览器测试（37 项定向测试通过）。增量修复审阅包脚本排除 `.git` 等无关文件并附提交清单、差异、测试结果与校验清单。正式库未写入；未执行范围外业务开发。
+集成修复（ChatGPT 审查必改）：`config.workspace_dev_data_dir()` 统一工作区路径解析，启动脚本经 `launcher.py --dev-data-dir` 动态获取隔离目录，清除公共 BAT 中的 `CodeBuddy` 硬编码；`preview.bat` 改为调用 `start_temp.bat`，环境标识与数据库模式一致（temp/custom）。补充工作区隔离回归测试与真实 BAT 冷启动验证；正式库未启动未修改。
 
 ## JSON 精度缺陷（全书批量入库前必修，待设计）
 已记录外部复现的 `9007199254740993.0`、`9.007199254740993e15`、`1e-400` 和 `__proto__` 字段问题。本轮不重写解析器，不启动 WORK-005，不进行全书导入。

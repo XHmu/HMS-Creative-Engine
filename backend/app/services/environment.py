@@ -38,7 +38,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-from backend.app.core.config import PROJECT_ROOT, VERSION, shared_data_dir
+from backend.app.core.config import PROJECT_ROOT, VERSION, shared_data_dir, workspace_dev_data_dir
 
 ENTRY_KEYS = ("formal", "temp")
 
@@ -63,14 +63,7 @@ def expected_data_dir(entry_key):
         override = os.environ.get("HMS_TEMP_DATA_DIR")
         if override:
             return Path(override).resolve()
-        name = PROJECT_ROOT.name
-        if name.casefold() == "source":
-            slot = "Integration"
-        elif name.casefold().startswith("development-"):
-            slot = name[len("development-"):]
-        else:
-            slot = "Integration"
-        return (PROJECT_ROOT.parent / "Runtime" / "DevData" / slot).resolve()
+        return workspace_dev_data_dir()
     raise ValueError("非法环境入口：" + str(entry_key))
 
 

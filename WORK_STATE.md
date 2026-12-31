@@ -17,3 +17,4 @@
 - 建立 `Development-CodeBuddy` 独立 Git 仓库（继承 Source 本地 `5d8c18e` 基线，分支 `dev/codebuddy-development`，origin 指向 GitHub），独立 `.venv`、`frontend/node_modules`、`Runtime\DevData\CodeBuddy`、测试端口 18110/18111。
 - 环境切换补齐 `data_dir` 身份校验与冷启动就绪确认，跨源仅放行只读 `/api/health`，修正正式环境 e2e 构造（隔离 shared 沙箱库）与过时数据库目录文案；重建 dist（`index-CRflO7Sz.js`）。
 - 审阅包脚本排除 `.git`/WAL/SHM/凭据/历史报告等，附提交清单、差异、测试结果与完整性校验。37 项定向测试（含真实 Chromium 5 项）通过；正式库 `data\hms.db` 只读未变。
+- 集成修复：`config.workspace_dev_data_dir()` 统一 `start_temp.bat`/`preview.bat` 与 `environment.py` 的隔离目录规则，移除公共 BAT 中的 `CodeBuddy` 硬编码；`preview.bat` 统一走 `start_temp.bat`（temp + custom 一致）。新增工作区路径隔离回归与真实 BAT 冷启动验证；正式库未启动未修改。

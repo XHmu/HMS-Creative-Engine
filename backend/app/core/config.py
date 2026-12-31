@@ -23,6 +23,24 @@ def workspace_root(project_root=PROJECT_ROOT):
 def shared_data_dir(project_root=PROJECT_ROOT):
     return (workspace_root(project_root) / "data").resolve()
 
+def workspace_dev_data_dir(project_root=PROJECT_ROOT):
+    """Per-workspace isolated temp/acceptance data directory.
+
+    ``Source`` uses ``Runtime/DevData/Integration``; ``Development-<slot>`` uses
+    ``Runtime/DevData/<slot>``. Shared by start_temp.bat, preview.bat and
+    ``environment.expected_data_dir('temp')`` so no common source hardcodes an
+    engineer-specific path.
+    """
+    root = Path(project_root).resolve()
+    name = root.name
+    if name.casefold() == "source":
+        slot = "Integration"
+    elif name.casefold().startswith("development-"):
+        slot = name[len("development-"):]
+    else:
+        slot = "Integration"
+    return (workspace_root(root) / "Runtime" / "DevData" / slot).resolve()
+
 def resolve_data_dir(project_root=PROJECT_ROOT, environ=None):
     """Explicit override is for deliberate custom/test directories."""
     env = os.environ if environ is None else environ

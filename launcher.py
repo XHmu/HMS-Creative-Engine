@@ -8,14 +8,22 @@ import errno
 import json
 import os
 import socket
+import sys
 import threading
 import urllib.request
 import webbrowser
 from pathlib import Path
 
-import uvicorn
+from backend.app.core.config import (
+    VERSION, DataLocationError, require_prepared_database,
+    resolve_data_dir, workspace_dev_data_dir,
+)
 
-from backend.app.core.config import VERSION, resolve_data_dir, require_prepared_database, DataLocationError
+if "--dev-data-dir" in sys.argv:
+    print(workspace_dev_data_dir())
+    raise SystemExit(0)
+
+import uvicorn
 
 ROOT = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
