@@ -60,6 +60,7 @@ def transaction():
                 yield c
         finally: c.close()
 def rows(c,sql,args=()): return [dict(r) for r in c.execute(sql,args)]
+def like_pattern(q): return "%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
 def one(c,sql,args=()):
     r=c.execute(sql,args).fetchone()
     return dict(r) if r else None
@@ -1479,7 +1480,7 @@ def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", pag
         if kind: where.append("a.kind=?"); args.append(kind)
         if batch: where.append("a.unit=?"); args.append(batch)
         if unit: where.append("a.unit=?"); args.append(unit)
-        if q: where.append("(a.asset_id LIKE ? OR a.local_id LIKE ?)"); args.extend([f"%{q}%"]*2)
+        if q: where.append("(a.asset_id LIKE ? ESCAPE '\\' OR a.local_id LIKE ? ESCAPE '\\')"); args.extend([like_pattern(q)]*2)
         clause=" WHERE "+" AND ".join(where) if where else ""
         latest="FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)"
         if disposition: clause += (" AND " if clause else " WHERE ")+"r.disposition=?"; args.append(disposition)
@@ -1495,9 +1496,14 @@ def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", pag
         return {"items":items,"total":total,"page":page,"page_size":page_size}
 
 def get_staging_asset_v2(asset_id):
-    result=list_staging_assets_v2(q=asset_id,page_size=1)
-    if not result["items"] or result["items"][0]["asset_id"] != asset_id: fail("Schema 9 resource missing",404)
-    return {"asset":result["items"][0]}
+    with transaction() as c:
+        require_schema9(c)
+        latest="FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)"
+        item=one(c,"SELECT a.*,r.revision,r.candidate_json,r.disposition,r.reason "+latest+" WHERE a.asset_id=?",(asset_id,))
+        if not item: fail("Schema 9 resource missing",404)
+        for key in ("chapters_json","source_refs_json","reference_candidates_json","locator_json","original_payload_json","candidate_json"):
+            if item.get(key): item[key.removesuffix("_json")]=json.loads(item[key])
+        return {"asset":item}
 
 def list_staging_asset_revisions_v2(asset_id):
     with transaction() as c:
@@ -1805,7 +1811,7 @@ def list_entities_v2(continuity_id="", entity_type="", identity_status="", q="",
         if continuity_id: where.append("x.continuity_id=?"); args.append(continuity_id)
         if entity_type: where.append("e.entity_type=?"); args.append(entity_type)
         if identity_status: where.append("x.identity_status=?"); args.append(identity_status)
-        if q: where.append("(e.id LIKE ? OR e.name LIKE ?)"); args.extend([f"%{q}%"] * 2)
+        if q: where.append("(e.id LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\')"); args.extend([like_pattern(q)]*2)
         clause=" WHERE "+" AND ".join(where) if where else ""
         total=c.execute("SELECT count(*) FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause,args).fetchone()[0]; lim=min(200,max(1,limit)); off=max(0,offset)
         items=rows(c,"SELECT e.*,x.continuity_id,x.identity_status FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause+" ORDER BY e.id LIMIT ? OFFSET ?",args+[lim,off])

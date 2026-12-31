@@ -23,3 +23,7 @@
 - 能力导入、副职业、原著资料导入表单统一到现有 `.form`/`.upload` 视觉体系；新增领域 `fieldset` 重置、堆叠表单与操作区、文件名、焦点与禁用状态样式；能力/副职业/原著候选文件选择统一为按钮式上传控件。
 - A4 有限修复：职业路线导入文件按钮与检查器表单控件样式；原著审计历史恢复文件按钮样式。
 - 重建 dist（`index-BHS4bxgs.js`/`index-Da2KAstH.css`）；真实 Chromium 验证三页面样式与交互通过，截图位于 `Runtime\TestTemp\CodeBuddy-night-004\A-styles`；既有副职业、人物+原著、职业路线 UI 脚本功能断言 PASS（Windows 临时目录 `.hms.lock` 清理退出码非 0 为测试环境清理问题）。
+
+## HMS-NIGHT-004 任务 B 资料库与审核工作台可用性完善（2027-01-01）
+- 修复明确缺陷：`get_staging_asset_v2` 改用精确 asset_id 查询，避免子串/通配符匹配返回其他资产 404；v2 实体与 staging 搜索转义 `%`/`_` 为字面量；前端临时审核资产无修订时以 expected_revision=0 提交、加载失败显示可见错误；观察证据切换时清理来源详情并显示来源详情加载失败；`IDENTITY` 补 `legacy_unresolved` 中文标签与筛选项；资料库新增资料操作递增 openReq，保存完成按导航令牌避免迟到响应覆盖当前页面。
+- 重建 dist（`index-Blg_QYQY.js`）；验证：Schema9 v2 HTTP 21 项 OK、Mock Chromium UI 26 项 OK、真实 Chromium e2e (work003 4 项 + schema9 9 项) 均 OK；修复既有 overview 测试 strict-mode 选择器歧义。

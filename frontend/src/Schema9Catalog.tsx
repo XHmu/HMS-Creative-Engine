@@ -21,7 +21,7 @@ const EVIDENCE_ROLE:Row={supports:'支持',contradicts:'矛盾',context:'背景'
 const VERIFICATION:Row={verified:'已核验',unverified:'未核验',transcribed:'已转录待核对',derived:'推导'};
 const DIRECTION:Row={directed:'单向',bidirectional:'双向'};
 const CONT_KIND:Row={canon:'原著',fanwork:'二创',original:'原创',legacy_unresolved:'遗留未解析'};
-const IDENTITY:Row={candidate:'候选',confirmed:'已确认',retired:'已停用',merged:'已合并'};
+const IDENTITY:Row={candidate:'候选',confirmed:'已确认',retired:'已停用',merged:'已合并',legacy_unresolved:'遗留未解析'};
 const SOURCE_TYPE:Row={canon:'原著',derived:'原著推导',fanmade:'原创',modified:'原著改编'};
 const CANON_STATUS:Row={verified:'已核实',inferred:'推导',proposed:'待确认',disputed:'有争议',deprecated:'已废弃'};
 const PREDICATE_LABELS:Row={level:'等级',name:'名称',title:'头衔',gender:'性别',race:'种族',age:'年龄',birth_date:'出生日期',origin:'出身地',faction:'所属势力',profession:'职业',status:'状态',description:'描述',height:'身高',weight:'体重',stamina:'体力',strength:'力量',agility:'敏捷',spirit:'精神',intelligence:'智力',hp:'生命值',mp:'法力值',luck:'幸运',charm:'魅力'};
@@ -100,8 +100,8 @@ function Pager({offset,limit,total,onChange,label}:{offset:number;limit:number;t
 function Chip({label,count,active,onClick,title}:{label:string;count:number;active:boolean;onClick?:()=>void;title?:string}){
   return <button className={active?'':'light'} style={{margin:'2px'}} onClick={onClick} title={title}>{label} <b>{count}</b></button>;
 }
-function ObsEvidenceBlock({loading,error,sources,sourceDetail,onOpenSource,onCloseSource}:{
-  loading:boolean;error:string;sources:Row[];sourceDetail:Row|null;
+function ObsEvidenceBlock({loading,error,sources,sourceDetail,sourceDetailError,onOpenSource,onCloseSource}:{
+  loading:boolean;error:string;sources:Row[];sourceDetail:Row|null;sourceDetailError:string;
   onOpenSource:(id:string)=>void;onCloseSource:()=>void;
 }){
   return <div className="inset">
@@ -109,6 +109,7 @@ function ObsEvidenceBlock({loading,error,sources,sourceDetail,onOpenSource,onClo
       <div className="tablewrap"><table><thead><tr><th>来源</th><th>章节</th><th>定位</th><th>核验</th><th>证据角色</th><th>字段</th><th></th></tr></thead><tbody>
         {sources.map((s:Row)=><tr key={s.source_id+s.field_path}><td>{s.work_title}<small>{s.source_id}</small></td><td>{s.chapter??'—'}</td><td>{s.locator_short||'—'}</td><td>{labelOf(VERIFICATION,s.verification_status)}</td><td>{labelOf(EVIDENCE_ROLE,s.evidence_role)}</td><td>{s.field_path}</td><td><button className="light" onClick={()=>void onOpenSource(s.source_id)}>来源详情</button></td></tr>)}
       </tbody></table></div>}
+    {sourceDetailError&&<p className="notice error">来源详情加载失败：{sourceDetailError}</p>}
     {sourceDetail&&<div className="inset"><h4>来源详情</h4><button className="light" onClick={onCloseSource}>关闭</button>
       <p><b>{sourceDetail.source?.title}</b> <small>{sourceDetail.source?.id}</small> · {sourceDetail.source?.source_type?labelOf(SOURCE_TYPE,sourceDetail.source.source_type):''}</p>
       {sourceDetail.context&&<p>文档：{sourceDetail.context.document_title??'—'} · 版本：{sourceDetail.context.edition??'—'} · 定位：{sourceDetail.context.locator_short??sourceDetail.source?.location??'—'}</p>}
@@ -174,7 +175,9 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [obsSources,setObsSources]=useState<Row[]>([]),[sourcesLoading,setSourcesLoading]=useState(false);
   const [sourcesError,setSourcesError]=useState('');
   const [sourceDetail,setSourceDetail]=useState<Row|null>(null);
-  const entityReqId=useRef(0),obsReqId=useRef(0);
+  const [sourceDetailError,setSourceDetailError]=useState('');
+  const [assetError,setAssetError]=useState('');
+  const entityReqId=useRef(0),obsReqId=useRef(0),sourceDetailReqId=useRef(0);
   const entityListRef=useRef<HTMLDivElement>(null);
 
   const [staging,setStaging]=useState<Row[]>([]),[stagingTotal,setStagingTotal]=useState(0);
@@ -265,7 +268,7 @@ export default function Schema9Catalog({api}:{api:Api}){
     setSelected(null);setDetailError('');
     setObs([]);setObsOffset(0);setObsTotal(0);
     setRelations([]);setNarrative([]);setNarrativeOffset(0);setNarrativeTotal(0);
-    setPossessions(null);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null);
+    setPossessions(null);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null);setSourceDetailError('');sourceDetailReqId.current++;
     try{
       const [e,rel]=await Promise.all([
         api('/v2/entities/'+encodeURIComponent(id)),
@@ -294,16 +297,20 @@ export default function Schema9Catalog({api}:{api:Api}){
   },[selected?.id,narrativeOffset,api]);
 
   async function toggleObsSources(obsId:string){
-    if(expandedObs===obsId){setExpandedObs(null);setObsSources([]);setSourcesError('');return}
+    if(expandedObs===obsId){setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null);setSourceDetailError('');sourceDetailReqId.current++;return}
     const reqId=++obsReqId.current;
-    setExpandedObs(obsId);setSourcesLoading(true);setObsSources([]);setSourcesError('');
+    setExpandedObs(obsId);setSourcesLoading(true);setObsSources([]);setSourcesError('');setSourceDetail(null);setSourceDetailError('');sourceDetailReqId.current++;
     try{const r=await api('/v2/observations/'+encodeURIComponent(obsId)+'/sources');if(reqId!==obsReqId.current)return;setObsSources(Array.isArray(r)?r:[])}
     catch(e:any){if(reqId===obsReqId.current){setObsSources([]);setSourcesError(String(e?.message??e))}}
     finally{if(reqId===obsReqId.current)setSourcesLoading(false)}
   }
   async function openSourceDetail(sourceId:string){
-    try{const r=await api('/v2/sources/'+encodeURIComponent(sourceId));setSourceDetail(r)}catch{setSourceDetail(null)}
+    const reqId=++sourceDetailReqId.current;
+    setSourceDetailError('');
+    try{const r=await api('/v2/sources/'+encodeURIComponent(sourceId));if(reqId!==sourceDetailReqId.current)return;setSourceDetail(r)}
+    catch(e:any){if(reqId===sourceDetailReqId.current){setSourceDetail(null);setSourceDetailError(String(e?.message??e))}}
   }
+  function closeSourceDetail(){sourceDetailReqId.current++;setSourceDetail(null);setSourceDetailError('')}
 
   const loadRevisions=useCallback(async(assetId:string)=>{
     const reqId=++assetRevReqId.current;
@@ -317,6 +324,8 @@ export default function Schema9Catalog({api}:{api:Api}){
   },[api]);
   async function openAsset(id:string){
     const reqId=++assetReqId.current;
+    setAssetError('');
+    setSelectedAsset(prev=>prev&&prev.asset_id===id?prev:null);
     try{
       const r=await api('/v2/staging/assets/'+encodeURIComponent(id));
       if(reqId!==assetReqId.current)return;
@@ -327,7 +336,7 @@ export default function Schema9Catalog({api}:{api:Api}){
       setAssetReason(r.asset.reason??'');
       setAssetMsg(null);
       void loadRevisions(id);
-    }catch(e:any){if(reqId===assetReqId.current)setAssetMsg({type:'error',text:String(e?.message??e)})}
+    }catch(e:any){if(reqId===assetReqId.current){setAssetMsg(null);setAssetError(String(e?.message??e))}}
   }
   async function reloadAsset(id:string){
     try{
@@ -387,7 +396,7 @@ export default function Schema9Catalog({api}:{api:Api}){
     if(!candidateValid){setAssetMsg({type:'error',text:'候选字段有误，请修正后再提交（重名、空字段名或无效类型值均不允许）。'});return}
     setAssetSaving(true);setAssetMsg(null);
     try{
-      await api('/v2/staging/assets/'+encodeURIComponent(selectedAsset.asset_id),'PATCH',{expected_revision:selectedAsset.revision,candidate,disposition,reason:assetReason||undefined});
+      await api('/v2/staging/assets/'+encodeURIComponent(selectedAsset.asset_id),'PATCH',{expected_revision:selectedAsset.revision??0,candidate,disposition,reason:assetReason||undefined});
       setAssetReason('');
       await loadStaging();await openAsset(selectedAsset.asset_id);
       void loadFacets();
@@ -409,7 +418,7 @@ export default function Schema9Catalog({api}:{api:Api}){
     else if(section==='observation'){setObsListFilter(key);setObsListOffset(0)}
   },[]);
   const clearEntityFilters=useCallback(()=>{setQ('');setEntityType('');setContinuityId('');setIdentityStatus('');setOffset(0)},[]);
-  const clearObsFilter=useCallback(()=>{setObsListFilter('');setObsList([]);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null)},[]);
+  const clearObsFilter=useCallback(()=>{setObsListFilter('');setObsList([]);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null);setSourceDetailError('');sourceDetailReqId.current++},[]);
   const facetActive={entityType,continuityId,identityStatus,disposition:sf.disposition,kind:sf.kind,obsReview:obsListFilter};
 
   return <section className="box">
@@ -437,7 +446,7 @@ export default function Schema9Catalog({api}:{api:Api}){
              <td><button className="light" onClick={()=>void toggleObsSources(o.id)}>证据</button></td>
            </tr>)}
          </tbody></table></div>}
-        {expandedObs&&obsList.some((o:Row)=>o.id===expandedObs)&&<ObsEvidenceBlock loading={sourcesLoading} error={sourcesError} sources={obsSources} sourceDetail={sourceDetail} onOpenSource={openSourceDetail} onCloseSource={()=>setSourceDetail(null)}/>}
+        {expandedObs&&obsList.some((o:Row)=>o.id===expandedObs)&&<ObsEvidenceBlock loading={sourcesLoading} error={sourcesError} sources={obsSources} sourceDetail={sourceDetail} sourceDetailError={sourceDetailError} onOpenSource={openSourceDetail} onCloseSource={closeSourceDetail}/>}
         <Pager offset={obsListOffset} limit={LIMIT} total={obsListTotal} onChange={setObsListOffset} label="观察 · "/>
       </details>}
 
@@ -459,8 +468,8 @@ export default function Schema9Catalog({api}:{api:Api}){
       {detailError&&<p className="notice error">{detailError}</p>}
       {selected&&<EntityDetail selected={selected} obs={obs} obsLoading={obsLoading} obsTotal={obsTotal} obsOffset={obsOffset} onObsPage={setObsOffset}
         relations={relations} narrative={narrative} narrativeTotal={narrativeTotal} narrativeOffset={narrativeOffset} onNarrativePage={setNarrativeOffset} possessions={possessions}
-        contMap={contMap} obsGroups={obsGroups} expandedObs={expandedObs} obsSources={obsSources} sourcesLoading={sourcesLoading} sourcesError={sourcesError} sourceDetail={sourceDetail}
-        onToggleSources={toggleObsSources} onOpenSource={openSourceDetail} onCloseSource={()=>setSourceDetail(null)} onBack={()=>setSelected(null)}/>}
+        contMap={contMap} obsGroups={obsGroups} expandedObs={expandedObs} obsSources={obsSources} sourcesLoading={sourcesLoading} sourcesError={sourcesError} sourceDetail={sourceDetail} sourceDetailError={sourceDetailError}
+        onToggleSources={toggleObsSources} onOpenSource={openSourceDetail} onCloseSource={closeSourceDetail} onBack={()=>setSelected(null)}/>}
 
       {schema.staging_enabled&&<>
         <details className="inset" open><summary>临时审核资产 {stagingTotal}</summary>
@@ -471,6 +480,7 @@ export default function Schema9Catalog({api}:{api:Api}){
             <label>搜索 <input value={sf.q} onChange={e=>setSf(s=>({...s,q:e.target.value}))} placeholder="资产 ID 或 local_id"/></label>
           </div>
           {stagingError&&<p className="notice error">{stagingError}</p>}
+          {assetError&&<p role="alert" className="notice error">审核资产加载失败：{assetError}</p>}
           <div className="tablewrap"><table><thead><tr><th>资产</th><th>类型</th><th>单元</th><th>修订</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>{stagingLoading&&staging.length===0?<tr><td colSpan={6}>加载中…</td></tr>:
               staging.length===0?<tr><td colSpan={6}>没有匹配的审核资产。</td></tr>:
@@ -487,7 +497,7 @@ export default function Schema9Catalog({api}:{api:Api}){
 }
 
 function EntityDetail(props:any){
-  const {selected,obs,obsLoading,obsTotal,obsOffset,onObsPage,relations,narrative,narrativeTotal,narrativeOffset,onNarrativePage,possessions,contMap,obsGroups,expandedObs,obsSources,sourcesLoading,sourcesError,sourceDetail,onToggleSources,onOpenSource,onCloseSource,onBack}=props;
+  const {selected,obs,obsLoading,obsTotal,obsOffset,onObsPage,relations,narrative,narrativeTotal,narrativeOffset,onNarrativePage,possessions,contMap,obsGroups,expandedObs,obsSources,sourcesLoading,sourcesError,sourceDetail,sourceDetailError,onToggleSources,onOpenSource,onCloseSource,onBack}=props;
   const tlabel=Object.fromEntries(ENTITY_TYPES.map((t:any)=>[t.key,t.label]));
   return <details className="inset" open>
     <summary><b>{selected.name}</b> · {labelOf(tlabel,selected.entity_type)} · 观察 {obsTotal} · 关系 {relations.length} <button className="light" onClick={onBack}>关闭</button></summary>
@@ -512,7 +522,7 @@ function EntityDetail(props:any){
             <td><button className="light" onClick={()=>void onToggleSources(o.id)}>证据</button></td>
           </tr>)}
         </tbody></table></div>
-        {expandedObs!==null&&items.some((o:Row)=>o.id===expandedObs)&&<ObsEvidenceBlock loading={sourcesLoading} error={sourcesError} sources={obsSources} sourceDetail={sourceDetail} onOpenSource={onOpenSource} onCloseSource={onCloseSource}/>}
+        {expandedObs!==null&&items.some((o:Row)=>o.id===expandedObs)&&<ObsEvidenceBlock loading={sourcesLoading} error={sourcesError} sources={obsSources} sourceDetail={sourceDetail} sourceDetailError={sourceDetailError} onOpenSource={onOpenSource} onCloseSource={onCloseSource}/>}
       </div>)}
       <Pager offset={obsOffset} limit={200} total={obsTotal} onChange={onObsPage} label="观察 · "/>
     </details>}

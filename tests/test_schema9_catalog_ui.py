@@ -372,7 +372,7 @@ class Schema9CatalogUiTests(unittest.TestCase):
     def test_overview_pagination_and_next_page(self):
         state = build_state()
         with self._open(state) as (page, errors):
-            page.get_by_text("临时环境", exact=False).wait_for()
+            page.locator("section.box").get_by_text("临时环境", exact=False).wait_for()
             page.get_by_text("目录 16 表", exact=False).wait_for()
             page.get_by_text("实体 20/25", exact=False).wait_for()
             page.get_by_role("button", name="下一页").first.click()
@@ -665,6 +665,43 @@ class Schema9CatalogUiTests(unittest.TestCase):
             page.get_by_text("审核已提交", exact=False).wait_for()
             page.get_by_text("修订历史 3", exact=False).wait_for()
             page.get_by_text("#3", exact=True).wait_for()
+            assert not errors, errors
+
+    def test_no_revision_staging_asset_can_be_reviewed(self):
+        state = make_staging_state([_staging_asset("asset-zero", "local-zero", {"name": "无修订"}, revision=0)])
+        state["staging"][0]["revision"] = None
+        state["revision"]["asset-zero"] = 0
+        state["revisions"]["asset-zero"] = []
+        with self._open(state) as (page, errors):
+            page.get_by_text("临时审核资产 1", exact=False).wait_for()
+            self._open_staging(page, "local-zero")
+            page.get_by_label("审核原因", exact=True).fill("首次审核")
+            page.get_by_role("button", name="接受", exact=True).click()
+            page.get_by_text("审核已提交", exact=False).wait_for()
+            page.get_by_text("修订 1", exact=False).wait_for()
+            assert not errors, errors
+
+    def test_source_detail_error_visible_and_cleared_when_switching_observation(self):
+        state = build_state()
+        state["obs_sources"]["obs-3"] = [
+            {"source_id": "src-missing", "work_title": "缺失来源", "chapter": 1, "locator_short": "",
+             "verification_status": "unverified", "evidence_role": "supports", "field_path": "$"},
+        ]
+        with self._open(state) as (page, errors):
+            page.get_by_role("row").filter(has_text="阿尔法").get_by_role("button", name="查看详情").click()
+            page.get_by_text("观察记录 3", exact=False).wait_for()
+            buttons = page.get_by_role("button", name="证据")
+            buttons.nth(0).click()
+            page.get_by_text("原著正文", exact=False).wait_for()
+            page.get_by_role("button", name="来源详情").click()
+            page.get_by_text("文档：第一卷", exact=False).wait_for()
+            buttons.nth(1).click()
+            page.get_by_text("该观察未关联来源。", exact=False).wait_for()
+            assert page.get_by_text("来源详情", exact=True).count() == 0
+            buttons.nth(2).click()
+            page.get_by_text("缺失来源", exact=False).wait_for()
+            page.get_by_role("button", name="来源详情").click()
+            page.get_by_text("来源详情加载失败", exact=False).wait_for()
             assert not errors, errors
 
     def test_formal_mode_hides_review_controls(self):

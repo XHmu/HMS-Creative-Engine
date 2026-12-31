@@ -409,6 +409,48 @@ class Schema9V2HttpTests(unittest.TestCase):
             self.assertEqual(r.status_code, 503)
             self.assertEqual(r.json()["code"], 503)
 
+    def test_staging_asset_detail_exact_lookup_despite_substring_collision(self):
+        with closing(storage.connect(self.db)) as db:
+            pkg = "a" * 64
+            _insert_staging(db, pkg, "asset-z", "batch-alpha", "candidate", "x", {})
+            _insert_staging(db, pkg, "asset-z-extra", "batch-alpha", "candidate", "a", {})
+            db.execute("INSERT INTO staging_asset_revisions VALUES (?,?,?,?,?,?,?)",
+                       ("asset-z", 1, '{"name":"target"}', "unreviewed", None, "fixture", "t1"))
+            db.commit()
+        try:
+            r = self.client.get("/api/v2/staging/assets/asset-z")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["asset"]["asset_id"], "asset-z")
+            self.assertEqual(r.json()["asset"]["candidate"], {"name": "target"})
+        finally:
+            with closing(storage.connect(self.db)) as db:
+                db.execute("DELETE FROM staging_asset_revisions WHERE asset_id IN ('asset-z','asset-z-extra')")
+                db.execute("DELETE FROM staging_assets WHERE asset_id IN ('asset-z','asset-z-extra')")
+                db.commit()
+
+    def test_entities_and_staging_search_treat_wildcards_as_literal_substrings(self):
+        with closing(storage.connect(self.db)) as db:
+            row = db.execute("SELECT id,name FROM entities ORDER BY id LIMIT 1").fetchone()
+            entity_id, old_name = row["id"], row["name"]
+            db.execute("UPDATE entities SET name=? WHERE id=?", ("literal%_name", entity_id))
+            pkg = "a" * 64
+            _insert_staging(db, pkg, "asset-_1", "batch-alpha", "candidate", "l_wild", {})
+            db.commit()
+        try:
+            entities = self.client.get("/api/v2/entities", params={"q": "%_", "limit": 100})
+            self.assertEqual(entities.status_code, 200)
+            self.assertEqual(entities.json()["total"], 1)
+            self.assertEqual(entities.json()["items"][0]["id"], entity_id)
+            staging = self.client.get("/api/v2/staging/assets", params={"q": "asset-_1", "limit": 100})
+            self.assertEqual(staging.status_code, 200)
+            self.assertEqual(staging.json()["total"], 1)
+            self.assertEqual(staging.json()["items"][0]["asset_id"], "asset-_1")
+        finally:
+            with closing(storage.connect(self.db)) as db:
+                db.execute("UPDATE entities SET name=? WHERE id=?", (old_name, entity_id))
+                db.execute("DELETE FROM staging_assets WHERE asset_id='asset-_1'")
+                db.commit()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
