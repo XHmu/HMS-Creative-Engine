@@ -13,3 +13,5 @@
 - E 人物历史状态重建提交见后续：按事件 before/after 逐章重放职业、技能、装备，不再使用当前实例；章节10/11/12 职业状态回归通过。
 
 - F/G 前端保护提交见后续：路线冲突仅在服务端图未变化时安全重试，真实冲突保留本地编辑并提示；能力编辑读取完整详情和编辑基线 revision，保留 source_type/canon_status，使用基线版本拒绝覆盖。
+
+- 前端 npm install 完成，npm run build 成功（tsc + Vite）。构建产物按仓库既有策略恢复为基线 dist，未将 node_modules 或新 hash 产物纳入提交。
