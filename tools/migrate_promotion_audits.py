@@ -57,6 +57,11 @@ EXIT_NOT_FOUND = 4
 EXIT_SAFETY = 5
 EXIT_NOT_FORMAL = 6
 EXIT_UNEXPECTED = 1
+EXIT_APPROVAL = 7  # Q-U12-2：缺少 approval_reference 时拒绝执行
+
+# 演练引用前缀：以此前缀开头的 approval_reference 明确标识为临时库演练用途，
+# 不构成 owner 正式批准（合同：docs/review/HMS-PARALLEL-011/合同与审批包Checklist更新说明.md §3.3）。
+DRILL_REFERENCE_PREFIX = "drill:"
 
 
 class MigrationSafetyError(RuntimeError):
@@ -65,6 +70,36 @@ class MigrationSafetyError(RuntimeError):
 
 class MigrationError(RuntimeError):
     """Migration failed structural validation or could not apply."""
+
+
+class ApprovalReferenceMissing(RuntimeError):
+    """Q-U12-2: approval_reference missing/empty — execution rejected before connect."""
+
+
+def _normalize_approval_reference(value: str | None) -> str | None:
+    if value is None:
+        return None
+    ref = value.strip()
+    return ref or None
+
+
+def _require_approval_reference(value: str | None) -> str:
+    """Q-U12-2 gate: non-empty owner approval reference required to execute.
+
+    A ``drill:<标识>`` reference is accepted for temp-library drills and does NOT
+    constitute formal owner approval (contract §3.3). Raises before any DB connect.
+    """
+    ref = _normalize_approval_reference(value)
+    if ref is None:
+        raise ApprovalReferenceMissing(
+            "缺少 approval_reference：每次迁移/演练须提供 owner 书面批准引用"
+            "（含批准版本/执行窗口/回滚责任人）；临时库演练可使用 'drill:<标识>'，"
+            "不构成正式批准。")
+    return ref
+
+
+def _approval_reference_kind(ref: str) -> str:
+    return "drill" if ref.startswith(DRILL_REFERENCE_PREFIX) else "formal"
 
 
 def _now() -> str:
@@ -132,11 +167,14 @@ def _sql_statements() -> list[str]:
 
 
 def migrate(target_db: Path, *, version: str = MIGRATION_VERSION,
+            approval_reference: str | None = None,
             _inject_failure: bool = False) -> dict:
     """Apply the promotion_audits migration to a temp target DB. Atomic + idempotent.
 
-    ``_inject_failure`` (test-only) raises after the DDL runs but before commit,
-    exercising the rollback path.
+    ``approval_reference`` is recorded in the result when provided (Q-U12-2). The
+    CLI entry enforces it is non-empty before calling; direct library callers
+    (tests/internal drills) may omit it. ``_inject_failure`` (test-only) raises
+    after the DDL runs but before commit, exercising the rollback path.
     """
     target = Path(target_db)
     _assert_safe_target(target)
@@ -153,7 +191,9 @@ def migrate(target_db: Path, *, version: str = MIGRATION_VERSION,
             if row is not None:
                 _validate_structure(c)
                 return {"database": str(target.resolve()), "migration_version": version,
-                        "status": "already_applied", "tables_created": 0}
+                        "status": "already_applied", "tables_created": 0,
+                        "approval_reference": approval_reference,
+                        "approval_reference_kind": _approval_reference_kind(approval_reference) if approval_reference else None}
         statements = _sql_statements()
         try:
             c.execute("BEGIN IMMEDIATE")
@@ -175,7 +215,9 @@ def migrate(target_db: Path, *, version: str = MIGRATION_VERSION,
             if ro.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MigrationError("重开后 integrity_check 失败")
     return {"database": str(target.resolve()), "migration_version": version,
-            "status": "applied", "tables_created": 1}
+            "status": "applied", "tables_created": 1,
+            "approval_reference": approval_reference,
+            "approval_reference_kind": _approval_reference_kind(approval_reference) if approval_reference else None}
 
 
 def _data_fingerprint(c, tables: list[str]) -> dict[str, str]:
@@ -219,6 +261,7 @@ def _safe_restore(backup: Path, target: Path) -> None:
 
 
 def backup_and_drill(target_db: Path, *, backup_dir: Path | None = None,
+                     approval_reference: str | None = None,
                      _inject_failure: bool = False, _corrupt_backup: bool = False) -> dict:
     """Backup → migrate → verify → restore → verify-consistency drill (temp-only).
 
@@ -259,7 +302,9 @@ def backup_and_drill(target_db: Path, *, backup_dir: Path | None = None,
                 raise MigrationError("回滚后表集合变化")
             if after_fail["row_counts"] != baseline["row_counts"]:
                 raise MigrationError("回滚后行数变化")
-            return {"status": "rolled_back", "baseline": baseline, "after": after_fail}
+            return {"status": "rolled_back", "baseline": baseline, "after": after_fail,
+                    "approval_reference": approval_reference,
+                    "approval_reference_kind": _approval_reference_kind(approval_reference) if approval_reference else None}
 
         # 2b. apply migration
         migrate(target)
@@ -290,7 +335,9 @@ def backup_and_drill(target_db: Path, *, backup_dir: Path | None = None,
                 raise MigrationError("损坏的备份应被拒绝，但恢复未报错")
             retained = _drill_snapshot(target)
             return {"status": "restore_skipped_corrupt_backup",
-                    "post_migration": post, "retained": retained}
+                    "post_migration": post, "retained": retained,
+                    "approval_reference": approval_reference,
+                    "approval_reference_kind": _approval_reference_kind(approval_reference) if approval_reference else None}
 
         _safe_restore(backup, target)
 
@@ -308,7 +355,9 @@ def backup_and_drill(target_db: Path, *, backup_dir: Path | None = None,
             if _table_exists(c, "promotion_audits"):
                 raise MigrationError("恢复后 promotion_audits 仍存在")
         return {"status": "restored", "baseline": baseline,
-                "post_migration": post, "restored": restored}
+                "post_migration": post, "restored": restored,
+                "approval_reference": approval_reference,
+                "approval_reference_kind": _approval_reference_kind(approval_reference) if approval_reference else None}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -320,13 +369,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--drill", action="store_true",
                         help="执行备份→迁移→校验→恢复→校验的完整演练（仅临时库）")
     parser.add_argument("--backup-dir", type=Path, default=None, help="演练备份目录（默认临时目录）")
+    parser.add_argument("--approval-reference", type=str, default=None,
+                        help="Q-U12-2：owner 书面批准引用（含批准版本/执行窗口/回滚责任人）；"
+                             "临时库演练用 'drill:<标识>'（不构成正式批准）；缺少则拒绝执行")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
+    target = args.target_db
+    # 优先级：受保护路径安全拒绝（EXIT_SAFETY）先于批准引用校验，绝不连接正式/共享库。
+    try:
+        _assert_safe_target(target)
+    except MigrationSafetyError as exc:
+        sys.stderr.write(f"安全拒绝：{exc}\n")
+        return EXIT_SAFETY
+    try:
+        ref = _require_approval_reference(args.approval_reference)
+    except ApprovalReferenceMissing as exc:
+        sys.stderr.write(f"批准引用缺失：{exc}\n")
+        return EXIT_APPROVAL
     try:
         if args.drill:
-            result = backup_and_drill(args.target_db, backup_dir=args.backup_dir)
+            result = backup_and_drill(target, backup_dir=args.backup_dir, approval_reference=ref)
         else:
-            result = migrate(args.target_db, version=args.version)
+            result = migrate(target, version=args.version, approval_reference=ref)
     except MigrationSafetyError as exc:
         sys.stderr.write(f"安全拒绝：{exc}\n")
         return EXIT_SAFETY
