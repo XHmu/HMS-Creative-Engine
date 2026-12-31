@@ -1,5 +1,6 @@
 import {EvidenceDetails, fieldEvidenceLabel} from './CanonEvidence'
 import {useEffect,useState} from 'react'
+import {parseLossless,stringifyLossless} from './losslessJson'
 
 export type Row = Record<string,any>
 export type Api = (path:string,method?:string,body?:unknown)=>Promise<any>
@@ -252,7 +253,7 @@ export function GrowthPanel({id,api,items,sources,onChanged}:{id:string,api:Api,
   </details>
   <details><summary>成长事件时间线</summary>{(state?.events??[]).map((e:Row)=><details key={e.id}>
    <summary>第 {e.chapter} 章 · {events[e.kind]} · {sourceLabel(sources,e.source_id)}</summary>
-   <p>来源类型 {sourceType(e.source_id)} · 事件 ID {e.id} · 获取定义 {e.after?.definition_id||e.after?.id||"—"}</p><p>{e.evidence||"未提供事件证据"}</p><div className="twocol"><div>变化前<pre>{JSON.stringify(e.before,null,2)}</pre></div><div>变化后<pre>{JSON.stringify(e.after,null,2)}</pre></div></div>
+   <p>来源类型 {sourceType(e.source_id)} · 事件 ID {e.id} · 获取定义 {e.after?.definition_id||e.after?.id||"—"}</p><p>{e.evidence||"未提供事件证据"}</p><div className="twocol"><div>变化前<pre>{stringifyLossless(e.before,null,2)}</pre></div><div>变化后<pre>{stringifyLossless(e.after,null,2)}</pre></div></div>
   </details>)}</details>
   {feedback&&<p role="status">{feedback}</p>}
  </section>

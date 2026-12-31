@@ -1,4 +1,5 @@
 import {useState, type FormEvent} from 'react';
+import {parseLossless,stringifyLossless} from './losslessJson';
 
 type Api = (path:string, method?:string, body?:unknown)=>Promise<any>;
 type Item = {id:string; name:string};
@@ -49,7 +50,7 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
     event.preventDefault();
     await run(async()=>{
       const result:Report=await api('/secondary-professions/batch','POST',{
-        format:'json',content:JSON.stringify([data]),commit:true,
+        format:'json',content:stringifyLossless([data]),commit:true,
       });
       if(!result.committed) throw Error(result.records.map(row=>row.message).join('；'));
       await onSaved();await load(data.id);setNotice('副职业已保存');
@@ -66,7 +67,7 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
   }
 
   function download(){
-    const url=URL.createObjectURL(new Blob([JSON.stringify([data],null,2)],{type:'application/json'}));
+    const url=URL.createObjectURL(new Blob([stringifyLossless([data],null,2)],{type:'application/json'}));
     const link=document.createElement('a');link.href=url;link.download='secondary-professions.json';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
@@ -133,7 +134,7 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
           <button disabled={busy} onClick={()=>{if(confirm('确认写入此副职业批次？'))void batch(true)}}>确认写入副职业批次</button>}
         <ul>{report.records.map(row=><li key={row.index}>
           第 {row.index} 条 · {labels[row.status]} {row.name||row.id} {row.message}
-          {row.profile&&<details><summary>配置预览</summary><pre>{JSON.stringify(row.profile,null,2)}</pre></details>}
+          {row.profile&&<details><summary>配置预览</summary><pre>{stringifyLossless(row.profile,null,2)}</pre></details>}
         </li>)}</ul>
       </>}
       {error&&<p role="alert">{error}</p>}

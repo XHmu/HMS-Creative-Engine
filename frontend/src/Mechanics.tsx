@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import {parseLossless,stringifyLossless} from './losslessJson'
 
 type Growth = {level:number, attribute_id:string, amount:number, source_id:string|null}
 type Stage = {stage_key:string, name:string, max_level:number, growth:Growth[]}
@@ -48,7 +49,7 @@ export default function Mechanics({id,api,sources}:Props) {
         setAttrs(attributes); setHistory(versions)
         const raw = localStorage.getItem(draftKey)
         if(raw){
-          try { const draft=JSON.parse(raw); if(draft.baseRevision===data.revision && confirm('发现未保存的职业成长草稿，是否恢复？')) {setPlan(draft.plan);setDirty(true)} else {setPlan(data); if(draft.baseRevision!==data.revision) setMessage('发现旧版本草稿，因配置已更新未自动恢复；草稿仍保留在本地。')} }
+          try { const draft=parseLossless(raw); if(draft.baseRevision===data.revision && confirm('发现未保存的职业成长草稿，是否恢复？')) {setPlan(draft.plan);setDirty(true)} else {setPlan(data); if(draft.baseRevision!==data.revision) setMessage('发现旧版本草稿，因配置已更新未自动恢复；草稿仍保留在本地。')} }
           catch {setPlan(data); setError('本地草稿无法读取，原草稿未自动删除。')}
         } else setPlan(data)
       }
@@ -57,7 +58,7 @@ export default function Mechanics({id,api,sources}:Props) {
   },[url,api,draftKey])
 
   useEffect(()=>{
-    if(dirty && plan) localStorage.setItem(draftKey, JSON.stringify({baseRevision:plan.revision,plan, savedAt:new Date().toISOString()}))
+    if(dirty && plan) localStorage.setItem(draftKey, stringifyLossless({baseRevision:plan.revision,plan, savedAt:new Date().toISOString()}))
   },[dirty,plan,draftKey])
 
   useEffect(()=>{
