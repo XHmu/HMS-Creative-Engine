@@ -1,4 +1,5 @@
 import {useEffect,useState,useMemo,useCallback,useRef} from 'react';
+import {parseLossless,stringifyLossless} from './losslessJson';
 
 type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
 type Row=Record<string,any>;
@@ -35,14 +36,14 @@ function detectFieldType(v:any):FieldType{
   if(v===null||v===undefined)return 'null';
   const t=typeof v;
   if(t==='string')return 'text';
-  if(t==='number')return 'number';
+  if(t==='number'||t==='bigint')return 'number';
   if(t==='boolean')return 'boolean';
   return 'json';
 }
 function fieldToRaw(v:any,t:FieldType):string{
   if(t==='null')return v===null||v===undefined?'null':String(v);
   if(v===null||v===undefined)return '';
-  if(t==='json')return JSON.stringify(v,null,2);
+  if(t==='json')return stringifyLossless(v,null,2);
   if(t==='boolean')return v?'true':'false';
   return String(v);
 }
@@ -64,13 +65,14 @@ function coerceFieldValue(raw:string,t:FieldType):{ok:true;value:any}|{ok:false;
       const s=raw.trim();
       if(s==='')return{ok:false,error:'数值不能为空'};
       if(!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(s))return{ok:false,error:'不是合法数值（仅支持整数与小数）'};
+      if(/^-?\d+$/.test(s)&&!Number.isSafeInteger(Number(s)))return{ok:false,error:'该整数超出安全数值范围，保存会丢精度，请改用文本类型保留原文'};
       const n=Number(s);
       if(!Number.isFinite(n))return{ok:false,error:'数值超出可表示范围'};
       if(String(n)!==s)return{ok:false,error:'该写法会改变数值表示（如前导零、尾随零或精度丢失），请改用文本类型保留原文'};
       return{ok:true,value:n};
     }
     case 'json':{
-      try{return{ok:true,value:JSON.parse(raw)}}catch{return{ok:false,error:'JSON 解析失败，请检查格式'}}
+      try{return{ok:true,value:parseLossless(raw)}}catch{return{ok:false,error:'JSON 解析失败，请检查格式'}}
     }
   }
 }
@@ -80,7 +82,7 @@ function formatObsValue(o:Row):string{
   const v=o.value;
   if(v===null||v===undefined)return '未知';
   if(typeof v==='boolean')return v?'是':'否';
-  if(typeof v==='object')return JSON.stringify(v);
+  if(typeof v==='object')return stringifyLossless(v);
   return String(v);
 }
 function continuityName(contId:any,map:Row){return contId?(map[contId]??contId):'—'}
@@ -111,7 +113,7 @@ function ObsEvidenceBlock({loading,error,sources,sourceDetail,onOpenSource,onClo
       <p><b>{sourceDetail.source?.title}</b> <small>{sourceDetail.source?.id}</small> · {sourceDetail.source?.source_type?labelOf(SOURCE_TYPE,sourceDetail.source.source_type):''}</p>
       {sourceDetail.context&&<p>文档：{sourceDetail.context.document_title??'—'} · 版本：{sourceDetail.context.edition??'—'} · 定位：{sourceDetail.context.locator_short??sourceDetail.source?.location??'—'}</p>}
       {sourceDetail.chapters?.length?<div className="tablewrap"><table><thead><tr><th>章节</th><th>标题</th><th>区间</th></tr></thead><tbody>{sourceDetail.chapters.map((c:Row,i:number)=><tr key={i}><td>{c.number}</td><td>{c.title}</td><td>{c.start_offset}–{c.end_offset}</td></tr>)}</tbody></table></div>:<p>无章节信息。</p>}
-      <details><summary>原始字段</summary><pre>{JSON.stringify(sourceDetail,null,2)}</pre></details>
+      <details><summary>原始字段</summary><pre>{stringifyLossless(sourceDetail,null,2)}</pre></details>
     </div>}
   </div>;
 }
@@ -533,7 +535,7 @@ function EntityDetail(props:any){
       {possessions.observations?.length>0&&<div className="tablewrap"><table><thead><tr><th>观察</th><th>谓词</th><th>值</th></tr></thead><tbody>{possessions.observations.map((o:Row)=><tr key={o.id}><td>{o.id}</td><td>{o.predicate_key}</td><td>{formatObsValue(o)}</td></tr>)}</tbody></table></div>}
     </details>}
 
-    <details><summary>原始字段</summary><pre>{JSON.stringify(selected,null,2)}</pre></details>
+    <details><summary>原始字段</summary><pre>{stringifyLossless(selected,null,2)}</pre></details>
   </details>;
 }
 
@@ -543,7 +545,7 @@ function StagingAssetDetail(props:any){
     <summary>审核资产详情 · {asset.asset_id} <button className="light" onClick={onClose}>关闭</button></summary>
     <p>原始记录只读保留：<b>{asset.local_id}</b> · {asset.kind} · {asset.unit??'—'} · 修订 {asset.revision??0} · 当前状态 {labelOf(DISPOSITION,asset.disposition)}</p>
     {assetMsg&&<p className={'notice '+(assetMsg.type==='error'?'error':assetMsg.type==='conflict'?'error':'')}>{assetMsg.text}{assetMsg.type==='conflict'&&<><button className="light" onClick={onReload}>重新载入最新版本</button></>}</p>}
-    <details><summary>原始 payload（只读）</summary><pre>{JSON.stringify(asset.original_payload??{},null,2)}</pre></details>
+    <details><summary>原始 payload（只读）</summary><pre>{stringifyLossless(asset.original_payload??{},null,2)}</pre></details>
     <h4>候选字段{isTemp?'（可编辑）':'（只读）'}</h4>
     {isTemp&&<p className="notice">每个字段可显式选择类型（文本/数字/布尔/空值/JSON），未切换时保留原有类型，不会自动转换。</p>}
     {!candidateValid&&<p className="notice error">候选字段存在错误（重名、空字段名或类型值无效），修正后才能提交。</p>}
@@ -585,7 +587,7 @@ function StagingAssetDetail(props:any){
       <div className="tablewrap"><table><thead><tr><th>修订</th><th>状态</th><th>原因</th><th>编辑者</th><th>编辑时间</th><th>候选快照</th></tr></thead><tbody>
         {[...revisions].reverse().map((r:Row)=><tr key={r.revision}>
           <td>#{r.revision}</td><td>{labelOf(DISPOSITION,r.disposition)}</td><td>{r.reason??'—'}</td><td>{r.edited_by??'—'}</td><td>{r.edited_at??'—'}</td>
-          <td><details><summary>展开</summary><pre>{JSON.stringify(r.candidate??{},null,2)}</pre></details></td>
+          <td><details><summary>展开</summary><pre>{stringifyLossless(r.candidate??{},null,2)}</pre></details></td>
         </tr>)}
       </tbody></table></div>}
     </details>

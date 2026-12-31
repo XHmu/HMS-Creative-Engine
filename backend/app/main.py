@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions, environment as env_service
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -272,6 +272,29 @@ def health():
             "character_equipment_instances": c.execute("SELECT count(*) FROM character_equipment_instances").fetchone()[0],
         })
     return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
+
+@app.get("/api/environment/entries")
+def environment_entries_api():
+    """Read-only: current environment and the fixed whitelist of launch entries."""
+    current = runtime_environment()
+    return {"current": current, "entries": [env_service.environment_entries()[k] for k in env_service.ENTRY_KEYS]}
+
+class EnvironmentLaunch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry: Literal["formal","temp"]
+
+@app.post("/api/environment/launch")
+def environment_launch_api(request: EnvironmentLaunch):
+    """Launch or locate a whitelisted environment entry. Only formal/temp allowed;
+    the request never controls the script, path or arguments."""
+    try:
+        return env_service.launch_environment(request.entry, runtime_environment())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except env_service.EnvironmentConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
 
 @app.get("/api/pilot/preview")
 def pilot_preview():

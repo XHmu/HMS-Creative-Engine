@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useState} from 'react';
+import {parseLossless,stringifyLossless} from './losslessJson';
 
 type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
 type Row=Record<string,any>;
@@ -50,7 +51,7 @@ export default function PromotionGate({api}:{api:Api}){
   async function load(withExpected=false){
     const p=buildParams();
     if(!p.toString()){setError('请先选择资产、批次或选择集');return}
-    if(withExpected&&expected&&Object.keys(expected).length){p.set('expected_revisions',JSON.stringify(expected))}
+    if(withExpected&&expected&&Object.keys(expected).length){p.set('expected_revisions',stringifyLossless(expected))}
     setLoading(true);setError('');setConflict(null);
     try{
       const r=await api('/v2/staging/promotion-preview?'+p.toString());
@@ -207,9 +208,9 @@ function AssetDetail({item,onClose}:{item:Row;onClose:()=>void}){
     <details><summary>原始 payload（只读摘要）</summary>
       <p>SHA256：<code>{item.original_payload_summary?.sha256}</code></p>
       <p>顶层键：{(item.original_payload_summary?.top_level_keys??[]).join(', ')||'—'} · 字节数：{item.original_payload_summary?.byte_length??0}</p>
-      <pre>{JSON.stringify(item.original_payload??{},null,2)}</pre>
+      <pre>{stringifyLossless(item.original_payload??{},null,2)}</pre>
     </details>
-    <details><summary>候选字段（只读）</summary><pre>{JSON.stringify(item.candidate??{},null,2)}</pre></details>
+    <details><summary>候选字段（只读）</summary><pre>{stringifyLossless(item.candidate??{},null,2)}</pre></details>
     <details><summary>来源证据（只读）</summary>
       {(item.source_evidence?.resolvable??[]).length===0?<p>无引用来源。</p>:
       <div className="tablewrap"><table><thead><tr><th>来源 ID</th><th>可解析</th></tr></thead><tbody>
@@ -225,7 +226,7 @@ function AssetDetail({item,onClose}:{item:Row;onClose:()=>void}){
     <details open><summary>预演 diff（只读）</summary>
       {item.diff?.available?
         <div className="tablewrap"><table><thead><tr><th>字段</th><th>候选值</th><th>formal 当前</th><th>变化</th></tr></thead><tbody>
-          {(item.diff?.changes??[]).map((c:Row,i:number)=><tr key={i}><td>{c.field}</td><td><pre style={{margin:0}}>{JSON.stringify(c.candidate)}</pre></td><td><pre style={{margin:0}}>{JSON.stringify(c.formal_current)}</pre></td><td>{c.op}</td></tr>)}
+          {(item.diff?.changes??[]).map((c:Row,i:number)=><tr key={i}><td>{c.field}</td><td><pre style={{margin:0}}>{stringifyLossless(c.candidate)}</pre></td><td><pre style={{margin:0}}>{stringifyLossless(c.formal_current)}</pre></td><td>{c.op}</td></tr>)}
         </tbody></table></div>
         :<p className="notice">{item.diff?.reason??'不可用'}</p>}
     </details>

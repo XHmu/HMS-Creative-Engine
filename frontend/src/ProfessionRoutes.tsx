@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type DragEvent, type PointerEvent} from 'react';
 import './profession-routes.css';
+import {parseLossless,stringifyLossless} from './losslessJson';
 
 type Api = (path:string, method?:string, body?:unknown)=>Promise<any>;
 type Direction = {id:string; name:string};
@@ -74,7 +75,7 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
   const drag=useRef<DragState|null>(null);
   const panStart=useRef<{x:number;y:number;left:number;top:number}|null>(null);
   const wireStart=useRef<string|null>(null);
-  const dirty=Boolean(record&&graph&&JSON.stringify(record.graph)!==JSON.stringify(graph));
+  const dirty=Boolean(record&&graph&&stringifyLossless(record.graph)!==stringifyLossless(graph));
 
   async function execute(action:()=>Promise<void>){
     setBusy(true);setError('');setMessage('');
@@ -168,7 +169,7 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
     }
     if(drag.current){
       const original=drag.current.original;drag.current=null;
-      if(JSON.stringify(original)!==JSON.stringify(data)) commit(data,original);
+      if(stringifyLossless(original)!==stringifyLossless(data)) commit(data,original);
     }
   }
   function cancel(){
@@ -183,7 +184,7 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
     edit(d=>d.links.push(next));setEdge(next.id);setSelected([]);
   }
   function exportGraph(){
-    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const url=URL.createObjectURL(new Blob([stringifyLossless(data,null,2)],{type:'application/json'}));
     const anchor=document.createElement('a');anchor.href=url;anchor.download='profession-route.json';anchor.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
@@ -207,7 +208,7 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
         const file=e.target.files?.[0];e.target.value='';
         if(!file)return;
         void execute(async()=>{
-          const checked:Document=await api(url+'/preview','POST',{revision:record.revision,graph:JSON.parse(await file.text())});
+          const checked:Document=await api(url+'/preview','POST',{revision:record.revision,graph:parseLossless(await file.text())});
           commit(checked.graph);setSelected([]);setEdge('');setMessage('导入预览已载入，保存后写入');
         });
       }}/></label>
