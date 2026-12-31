@@ -200,8 +200,11 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
           setMessage('路线已保存');
         }catch(e){
           const err=e as Error & {status?:number};
-          if(err.status!==409||!err.message.includes('版本已更新')) throw e;
+          if(err.status!==409) throw e;
           const latest:Document=await api(url);
+          if(stringifyLossless(latest.graph)!==stringifyLossless(record.graph)) {
+            throw new Error('职业路线已被其他操作修改，请刷新后手动合并；当前编辑仍保留');
+          }
           saved=await api(url,'PUT',{revision:latest.revision,graph:data});
           setMessage('成长或副职业配置已更新版本，路线按最新版本保存');
         }
