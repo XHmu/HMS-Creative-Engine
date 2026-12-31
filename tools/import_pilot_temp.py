@@ -3,8 +3,8 @@ import json, sqlite3, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "HMS-Temp-Data" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
-DATA = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "HMS-Temp-Data" / "pilot-001-100" / "data"
+PACKAGE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
+DATA = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data"
 
 def read(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -99,3 +99,4 @@ def main():
     conflict_output.write_text(json.dumps(conflicts,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps({"database":str(db),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(raw_output),"conflicts":len(conflicts)},ensure_ascii=False))
 if __name__ == "__main__": main()
+

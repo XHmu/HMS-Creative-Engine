@@ -35,7 +35,7 @@ from backend.app.services import promotion_decisions as pd
 from tools import promote_staging_to_formal as psf
 from tools.migrate_schema9_temp import copy_and_migrate
 
-SOURCE = Path(__file__).resolve().parents[1].parent / "HMS-Temp-Data" / "pilot-001-100" / "data" / "hms.db"
+SOURCE = Path(__file__).resolve().parents[1].parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
 PROD_DB = shared_data_dir(PROJECT_ROOT) / "hms.db"
 
 AUTH = dict(principal_id="u123", role="promotion_approver", auth_source="feishu",

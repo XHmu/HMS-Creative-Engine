@@ -6,7 +6,7 @@ from backend.app.services import storage
 class MigrationSafetyBoundaryTests(unittest.TestCase):
  def test_copy_migrates_temp_and_preserves_source(self):
   with tempfile.TemporaryDirectory() as d:
-   source=Path(__file__).resolve().parents[1].parent/'HMS-Temp-Data'/'pilot-001-100'/'data'/'hms.db';dest=Path(d)/'nested'/'dest.db'
+   source=Path(__file__).resolve().parents[1].parent/'Staging'/'batches'/'pilot-001-100'/'data'/'hms.db';dest=Path(d)/'nested'/'dest.db'
    before=source.read_bytes(); result=copy_and_migrate(source,dest)
    self.assertEqual(result['schema_version'],9);self.assertEqual(result['integrity_check'],'ok');self.assertEqual(result['foreign_key_violations'],0);self.assertEqual(before,source.read_bytes())
  def test_invalid_version_does_not_overwrite_destination(self):

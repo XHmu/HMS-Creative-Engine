@@ -6,3 +6,9 @@
 - 主线：暂停扩展认证/角色/复杂审批；优先产品开发（TASK_QUEUE WORK-001～005）。暂停项：正式迁移（待 owner 书面批准）；Codex 暂停；在线升级/真实认证/外部查询/自动推进关闭。
 - 下一步：HMS-WORK-005（人物成长模拟与可视化二设编辑器，按已批准设计进入，设计未定部分先交 ChatGPT 决策）。阻塞：无（阶段三晋升流与正式库 Schema9 升级留待后续阶段/owner 批准，不阻塞当前队列）。
 - 工作流：短会话、只读必要文件、定向测试优先、精简交接、提交推送；见 AGENTS.md/TASK_QUEUE.md/DECISIONS.md。
+
+## HMS-FILESYSTEM-002 迁移收尾（2026-12-31）
+- 已建立 `Source` 集成入口、`Development-Codex`、`Development-TRAE` 独立 Git 元数据，三个工作区的 Git common-dir 均为自身 `.git`。
+- 正式库 `data\hms.db` 未写入。Pilot 批次移至 `Staging\batches\pilot-001-100`，开发验收库移至 `Runtime\DevData\Codex\acceptance-data`。
+- 环境切换增加本机跨端口健康响应读取，并校验 `version`、`mode`、`data_mode`。真实浏览器验证受 Playwright 浏览器可执行文件不可用阻塞，后端定向验证通过。
+- Source 完整回归使用 TRAE 现有验证解释器执行 461 项，非浏览器逻辑通过，浏览器相关 37 项因浏览器可执行文件缺失失败。WORK-005 仍暂停。

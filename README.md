@@ -4,7 +4,7 @@
 
 ## Windows 启动
 
-双击 `start.bat` 使用公共正式数据目录。双击 `preview.bat` 使用验收目录。双击 `start_temp.bat` 使用 `HMS-Temp-Data/runtime-data` 独立临时目录，适合导入预览和页面验收。三种入口都保留现有 Python 3.12 和前端构建检查。
+双击 `start.bat` 使用公共正式数据目录。双击 `preview.bat` 使用验收目录。双击 `start_temp.bat` 使用 `..\Runtime\DevData\TRAE` 独立临时目录，适合导入预览和页面验收。三种入口都保留现有 Python 3.12 和前端构建检查。
 
 解压到独立版本目录。双击 `preview.bat` 试用，使用版本内的独立验收库。需要 Python 3.12，首次安装后端依赖需要网络。发布包已包含前端构建产物，运行无需 npm。服务就绪后会自动打开浏览器，关闭窗口前可按 Ctrl+C 停止服务。
 
@@ -44,3 +44,4 @@
   "transitions": [{"from_stage": "starter", "to_stage": "specialist", "required_level": 2}]
 }
 ```
+
