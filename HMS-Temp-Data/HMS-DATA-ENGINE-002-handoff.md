@@ -11,3 +11,5 @@
 - D Pilot 全链路验证完成：Staging/batches/pilot-001-100 交付包定位成功，隔离目录 Runtime/DevData/Codex/d-pilot-validation-20270101 导入 227 entities/100 sources，integrity_check=ok、foreign_key_violations=0、原子写入完成；发现 profession_conflicts=2，按现有工具保留冲突。
 
 - E 人物历史状态重建提交见后续：按事件 before/after 逐章重放职业、技能、装备，不再使用当前实例；章节10/11/12 职业状态回归通过。
+
+- F/G 前端保护提交见后续：路线冲突仅在服务端图未变化时安全重试，真实冲突保留本地编辑并提示；能力编辑读取完整详情和编辑基线 revision，保留 source_type/canon_status，使用基线版本拒绝覆盖。
