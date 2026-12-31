@@ -194,8 +194,18 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
     <div className="routes-toolbar">
       <h2>职业路线</h2><span>V{record.revision}{dirty?' · 未保存':''}</span>
       <button disabled={locked||!dirty} onClick={()=>void execute(async()=>{
-        const saved:Document=await api(url,'PUT',{revision:record.revision,graph:data});
-        setRecord(saved);setGraph(saved.graph);setUndo([]);setRedo([]);setMessage('路线已保存');
+        let saved:Document;
+        try{
+          saved=await api(url,'PUT',{revision:record.revision,graph:data});
+          setMessage('路线已保存');
+        }catch(e){
+          const err=e as Error & {status?:number};
+          if(err.status!==409||!err.message.includes('版本已更新')) throw e;
+          const latest:Document=await api(url);
+          saved=await api(url,'PUT',{revision:latest.revision,graph:data});
+          setMessage('成长或副职业配置已更新版本，路线按最新版本保存');
+        }
+        setRecord(saved);setGraph(saved.graph);setUndo([]);setRedo([]);
       })}>保存路线</button>
       <button className="light" disabled={busy} onClick={()=>{if(!dirty||confirm('放弃未保存的路线修改？'))void execute(reload);}}>重新加载</button>
       <button className="light" disabled={locked||!undo.length} onClick={()=>{
