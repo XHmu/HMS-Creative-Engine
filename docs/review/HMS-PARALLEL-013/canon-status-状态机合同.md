@@ -6,6 +6,8 @@
 - 生效性质：值集与完整合法流转图均**定稿生效**，在 dry-run / 沙箱预演中按本图校验（非法 → blocked，不自动推进）。
 
 > 阶段十二原文档 `docs/review/HMS-PARALLEL-012/canon-status-状态机合同.md` 保留作为历史草案记录，其流转图以本定稿版为准。
+>
+> **阶段十四透明更新（v1.1.0 不变，§3.2 口径定稿）**：ChatGPT 阶段十四决定确认——缺来源证据 / 来源暂不可解析 / 证据不足 → `needs_more_evidence`（审查决定、`not_applied`、`status_unchanged`、可补证重演、不写入不晋升），与非法流转 `blocked` 严格区分。权威定义见 `docs/review/HMS-PARALLEL-014/needs_more_evidence-vs-blocked-口径定义与合同更新说明.md`。本合同流转图与值集不变，仅 §3.2 表述定稿。
 
 ## 1. canon_status 值集（定稿，版本化）
 
@@ -53,11 +55,13 @@
 
 该定义引用既有结构与证据来源：`tools/promote_staging_to_formal._evaluate_candidate` 的通用来源证据校验（blocker `missing/no_source_evidence` 与 `source_evidence/source_ref_unresolvable`），不新增业务规则。
 
-### 3.2 缺证据行为
+### 3.2 缺证据行为（阶段十四口径定稿）
 
-- 任何请求 `canon_status` 变更的候选，若缺证据（来源引用缺失或不可解析）→ **不写入、不自动推进**，状态保持不变。
-- 锁定决策语义下，缺证据对应决策 `needs_more_evidence`（可补充证据后重试），net 效果为 blocked from applying；非法流转对应 `blocked`。二者均导致零写入、零审计行。
-- 证据校验与流转校验独立但都在 `_evaluate_candidate` 中执行：缺证据 + 非法流转时均 blocked，不写入。
+- 任何请求 `canon_status` 变更的候选，若缺证据（来源引用缺失 / 不可解析 / 无法关联到候选字段）→ **不写入、不自动推进**，状态保持不变。
+- **阶段十四定稿口径**：缺来源证据 / 来源暂不可解析 / 证据不足对应 decision code **`needs_more_evidence`**（审查决定），结果 `not_applied`、`status_unchanged=true`，**可补证后重新预演**，**不写入、不晋升**；非法流转对应 decision code **`blocked`**（系统不变量 / 合同失败，须修复根因后重演）。二者均导致零晋升写入、零审计行。
+- 二者严格不可互换：`needs_more_evidence` 允许补证重试；`blocked` 要求修复数据或系统约束。聚合优先级 `blocked > needs_more_evidence`（同时命中时 `review_decision=blocked`，`decision_codes` 保留两者）。
+- 证据校验与流转校验独立但都在 `_evaluate_candidate` 中执行：缺证据 + 非法流转时均不写入，`review_decision` 取高优先级 `blocked`。
+- `no_source_evidence` / `source_ref_unresolvable` → `needs_more_evidence`（保持 `status_unchanged=true`，与既有证据测试一致）；`canon_status_transition_invalid` → `blocked`。
 
 ### 3.3 未决（交 DSH→ChatGPT，不自行设计）
 
