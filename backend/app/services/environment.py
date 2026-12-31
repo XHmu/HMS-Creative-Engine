@@ -11,8 +11,12 @@ Safety invariants enforced here:
   and ``HMS_ENVIRONMENT`` removed, so launching the formal entry from a temp
   server can never leak the temp data directory into the formal launcher (which
   would bypass the shared-database read-only boundary).
-- The target port is probed first; if it already serves HMS with the matching
-  version we return its URL without spawning anything (idempotent switch).
+- Before switching we verify the target's identity: the target port must either
+  be free, or serve THIS project (matching ``version``) in the EXPECTED
+  environment (``mode`` equals the requested entry key). A port occupied by a
+  different service, or by HMS in the wrong environment, is rejected loud
+  (``EnvironmentConflict``) instead of being misread as "already running" or
+  navigated into.
 - The whole API is local-only (see ``main.local_only``), so only the page on
   this machine can trigger a launch.
 
@@ -27,10 +31,22 @@ import socket
 import subprocess
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 from backend.app.core.config import PROJECT_ROOT, VERSION
 
 ENTRY_KEYS = ("formal", "temp")
+
+_MODE_LABELS = {"formal": "正式", "temp": "临时"}
+
+
+class EnvironmentConflict(RuntimeError):
+    """Target port is occupied by a service that is not the expected environment.
+
+    Raised instead of silently treating the port as free (which would make the
+    launcher fail to bind) or as "already running" (which would navigate the
+    user into the wrong service). Mapped to HTTP 409 by the launch route.
+    """
 
 
 def environment_entries():
@@ -82,15 +98,63 @@ def sanitized_subprocess_env():
     return env
 
 
-def _probe_health(url):
+def _port_listening(host, port):
+    """True if something accepts a TCP connection on host:port (short timeout)."""
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        try:
+            s.connect((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _probe_target(url, expected_mode):
+    """Verify a target port before switching to it.
+
+    Returns ``None`` if nothing listens on the port (free to launch). Returns a
+    dict ``{"status": "ok", "payload": ...}`` if the port serves THIS project
+    (matching ``version``) in the expected environment (``mode`` equals
+    ``expected_mode``). Raises ``EnvironmentConflict`` if the port is occupied
+    by anything else: a non-HMS service, an HMS service with the wrong version,
+    or an HMS service running in the wrong environment.
+
+    Comparing ``version`` alone is not enough: a coincidental version string
+    would let a foreign server be mistaken for our target, and a same-version
+    server in the other environment would be navigated into. The TCP pre-check
+    also distinguishes a genuinely free port from one occupied by a service
+    that answers 404 / non-JSON on ``/api/health``.
+    """
+    parsed = urlparse(url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port
+    if port is None:
+        raise EnvironmentConflict(f"无法解析目标地址端口：{url}")
+    if not _port_listening(host, port):
+        return None
     try:
         with urllib.request.urlopen(f"{url}/api/health", timeout=1) as response:
             payload = json.load(response)
     except OSError:
-        return None
-    if payload.get("version") != VERSION:
-        return None
-    return payload
+        raise EnvironmentConflict(
+            f"目标端口 {port} 已被占用，但无法识别为本项目服务")
+    except ValueError:
+        raise EnvironmentConflict(
+            f"目标端口 {port} 已被占用，但健康检查响应不是有效 JSON")
+    if not isinstance(payload, dict):
+        raise EnvironmentConflict(
+            f"目标端口 {port} 已被占用，但健康检查响应不是对象")
+    got_version = payload.get("version")
+    got_mode = payload.get("mode")
+    if got_version != VERSION or got_mode != expected_mode:
+        label = _MODE_LABELS.get(expected_mode, expected_mode)
+        detail = []
+        if got_version is not None or got_mode is not None:
+            detail.append(f"检测到 version={got_version!r}, mode={got_mode!r}")
+        raise EnvironmentConflict(
+            f"目标端口 {port} 已被占用，但不是预期的{label}环境"
+            + ("（" + "，".join(detail) + "）" if detail else ""))
+    return {"status": "ok", "payload": payload}
 
 
 def launch_environment(entry_key, current_env):
@@ -98,7 +162,9 @@ def launch_environment(entry_key, current_env):
 
     Returns a dict with ``launched``, ``reason``, ``url`` and the entry
     metadata. Raises ValueError for non-whitelisted keys (defense in depth; the
-    route model normally rejects them with 422 first).
+    route model normally rejects them with 422 first). Raises
+    EnvironmentConflict if the target port is occupied by a service that is not
+    the expected environment (mapped to HTTP 409 by the route).
     """
     entries = environment_entries()
     if entry_key not in ENTRY_KEYS:
@@ -106,7 +172,8 @@ def launch_environment(entry_key, current_env):
     target = entries[entry_key]
     if entry_key == current_env:
         return {**target, "launched": False, "reason": "already_current"}
-    if _probe_health(target["url"]):
+    probe = _probe_target(target["url"], entry_key)
+    if probe is not None:
         return {**target, "launched": False, "reason": "already_running"}
     subprocess.Popen(
         launch_argv(target),

@@ -10,20 +10,27 @@ Coverage:
   inherited HMS_DATA_DIR / HMS_ENVIRONMENT, and argv is the fixed script only.
 - Switch behavior: already_current and already_running are no-op launches.
 """
+import json
 import os
 import re
+import socket
 import sqlite3
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from backend.app import main
+from backend.app.core.config import VERSION
 from backend.app.services import environment as env_service
 from backend.app.services import storage
+from backend.app.services.environment import EnvironmentConflict
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -98,7 +105,7 @@ class EnvironmentEntryUnitTests(unittest.TestCase):
             env_service.launch_environment("", "formal")
 
     def test_launch_already_current_does_not_spawn(self):
-        with patch.object(env_service, "_probe_health", return_value=None) as probe, \
+        with patch.object(env_service, "_probe_target", return_value=None) as probe, \
                 patch("backend.app.services.environment.subprocess.Popen") as popen:
             result = env_service.launch_environment("formal", "formal")
         self.assertFalse(result["launched"])
@@ -107,7 +114,7 @@ class EnvironmentEntryUnitTests(unittest.TestCase):
         probe.assert_not_called()
 
     def test_launch_already_running_returns_url_without_spawn(self):
-        with patch.object(env_service, "_probe_health", return_value={"version": "0.7.0-dev"}) as probe, \
+        with patch.object(env_service, "_probe_target", return_value={"status": "ok"}) as probe, \
                 patch("backend.app.services.environment.subprocess.Popen") as popen:
             result = env_service.launch_environment("temp", "formal")
         self.assertFalse(result["launched"])
@@ -126,7 +133,7 @@ class EnvironmentEntryUnitTests(unittest.TestCase):
             return object()
 
         with patch.dict(os.environ, {"HMS_DATA_DIR": "/leaked", "HMS_ENVIRONMENT": "temp"}), \
-                patch.object(env_service, "_probe_health", return_value=None), \
+                patch.object(env_service, "_probe_target", return_value=None), \
                 patch("backend.app.services.environment.subprocess.Popen", side_effect=fake_popen) as popen:
             result = env_service.launch_environment("temp", "formal")
         self.assertTrue(result["launched"])
@@ -192,7 +199,7 @@ class EnvironmentEntryHttpTests(unittest.TestCase):
 
     def test_launch_valid_entry_spawns_fixed_script(self):
         with patch.dict(os.environ, {"HMS_ENVIRONMENT": "formal", "HMS_DATA_DIR": "/leaked"}), \
-                patch.object(env_service, "_probe_health", return_value=None), \
+                patch.object(env_service, "_probe_target", return_value=None), \
                 patch("backend.app.services.environment.subprocess.Popen") as popen:
             resp = self.client.post("/api/environment/launch", json={"entry": "temp"})
         self.assertEqual(resp.status_code, 200, resp.text)
@@ -206,12 +213,152 @@ class EnvironmentEntryHttpTests(unittest.TestCase):
 
     def test_launch_to_already_running_target_is_noop(self):
         with patch.dict(os.environ, {"HMS_ENVIRONMENT": "temp"}), \
-                patch.object(env_service, "_probe_health", return_value={"version": "0.7.0-dev"}), \
+                patch.object(env_service, "_probe_target", return_value={"status": "ok"}), \
                 patch("backend.app.services.environment.subprocess.Popen") as popen:
             resp = self.client.post("/api/environment/launch", json={"entry": "formal"})
         self.assertEqual(resp.status_code, 200, resp.text)
         self.assertFalse(resp.json()["launched"])
         popen.assert_not_called()
+
+    def test_launch_conflict_returns_409_without_spawning(self):
+        with patch("backend.app.services.environment.subprocess.Popen") as popen, \
+                patch.object(env_service, "launch_environment",
+                             side_effect=EnvironmentConflict("目标端口已被其他环境占用")):
+            resp = self.client.post("/api/environment/launch", json={"entry": "temp"})
+        self.assertEqual(resp.status_code, 409, resp.text)
+        popen.assert_not_called()
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _pick_confirmed_free_port():
+    for _ in range(50):
+        port = _free_port()
+        if not env_service._port_listening("127.0.0.1", port):
+            return port
+    raise RuntimeError("无法找到空闲端口")
+
+
+class _CannedHealthHandler(BaseHTTPRequestHandler):
+    payload = None
+    status = 200
+
+    def do_GET(self):
+        body = self.payload
+        if isinstance(body, (dict, list)):
+            data = json.dumps(body).encode("utf-8")
+            ctype = "application/json"
+        else:
+            data = str(body).encode("utf-8") if body is not None else b""
+            ctype = "text/plain"
+        self.send_response(self.status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+def _start_canned_server(payload, status=200):
+    port = _pick_confirmed_free_port()
+    handler = type("CannedH", (_CannedHealthHandler,), {"payload": payload, "status": status})
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    for _ in range(100):
+        try:
+            with socket.socket() as s:
+                s.connect(("127.0.0.1", port))
+                break
+        except OSError:
+            time.sleep(0.01)
+    return server, port, thread
+
+
+def _stop_canned_server(server, thread):
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+
+class EnvironmentProbeIdentityTests(unittest.TestCase):
+    """Real-socket verification of target identity before switching.
+
+    All servers bind 127.0.0.1 on auto-assigned free ports, so the production
+    fixed ports (8000 / 18082) and the protected databases are never touched.
+    """
+
+    def test_free_port_probes_none_and_launches(self):
+        port = _pick_confirmed_free_port()
+        self.assertIsNone(env_service._probe_target(f"http://127.0.0.1:{port}", "temp"))
+        with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port)}), \
+                patch("backend.app.services.environment.subprocess.Popen") as popen:
+            result = env_service.launch_environment("temp", "formal")
+        self.assertTrue(result["launched"])
+        self.assertEqual(result["reason"], "started")
+        popen.assert_called_once()
+
+    def test_correct_identity_is_already_running(self):
+        server, port, thread = _start_canned_server({"version": VERSION, "mode": "temp"})
+        try:
+            probe = env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
+            self.assertEqual(probe["status"], "ok")
+            with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port)}), \
+                    patch("backend.app.services.environment.subprocess.Popen") as popen:
+                result = env_service.launch_environment("temp", "formal")
+            self.assertFalse(result["launched"])
+            self.assertEqual(result["reason"], "already_running")
+            popen.assert_not_called()
+        finally:
+            _stop_canned_server(server, thread)
+
+    def test_wrong_environment_on_target_port_conflicts(self):
+        server, port, thread = _start_canned_server({"version": VERSION, "mode": "formal"})
+        try:
+            with self.assertRaises(EnvironmentConflict):
+                env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
+            with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port)}), \
+                    patch("backend.app.services.environment.subprocess.Popen") as popen:
+                with self.assertRaises(EnvironmentConflict):
+                    env_service.launch_environment("temp", "formal")
+            popen.assert_not_called()
+        finally:
+            _stop_canned_server(server, thread)
+
+    def test_non_project_service_on_target_port_conflicts(self):
+        server, port, thread = _start_canned_server({"version": "1.2.3", "mode": "temp"})
+        try:
+            with self.assertRaises(EnvironmentConflict):
+                env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
+            with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port)}), \
+                    patch("backend.app.services.environment.subprocess.Popen") as popen:
+                with self.assertRaises(EnvironmentConflict):
+                    env_service.launch_environment("temp", "formal")
+            popen.assert_not_called()
+        finally:
+            _stop_canned_server(server, thread)
+
+    def test_non_json_response_conflicts(self):
+        server, port, thread = _start_canned_server("<html>not hms</html>")
+        try:
+            with self.assertRaises(EnvironmentConflict):
+                env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
+        finally:
+            _stop_canned_server(server, thread)
+
+    def test_health_404_on_occupied_port_conflicts(self):
+        server, port, thread = _start_canned_server("not found", status=404)
+        try:
+            with self.assertRaises(EnvironmentConflict):
+                env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
+        finally:
+            _stop_canned_server(server, thread)
 
 
 if __name__ == "__main__":

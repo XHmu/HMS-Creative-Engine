@@ -291,6 +291,8 @@ def environment_launch_api(request: EnvironmentLaunch):
         return env_service.launch_environment(request.entry, runtime_environment())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    except env_service.EnvironmentConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from None
 
