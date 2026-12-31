@@ -1,5 +1,7 @@
 # Canon 结构规范 v1 — aliases / sources / provenance / relations → formal 关系子表
 
+> **阶段十三更新（HMS-PARALLEL-013，决定四）**：结构投影语义已经阶段十三**确认定稿**——present key 按稳定键 replace；absent key no-op，**不删除未出现在候选中的既有关系**（`sources`/`provenance`/`relations` 同样不得因候选缺键隐式清空）；空白 aliases 过滤，规范化后去重。实现已符合裁决，阶段十三补测试锁定（`tests/test_promotion_simulator.py::test_absent_structure_keys_preserve_existing_rows`）。详见 `docs/review/HMS-PARALLEL-013/阶段十三决定记录与合同更新说明.md` §4。本文档规范内容不变。
+
 - 阶段：HMS-PARALLEL-012（阶段十二：批准前材料补齐）
 - 版本：`v1.0.0`（结构规范版本；对应 `promotion_mapping_registry.json` bump 至 `registry_version=1.3.0`）
 - 责任 Bot：HMS开发助理-DSH · 工作智能体：应用工程师 TRAE（本轮唯一主动开发智能体；Codex 暂停）

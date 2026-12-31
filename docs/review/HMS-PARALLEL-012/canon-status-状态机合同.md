@@ -1,5 +1,7 @@
 # canon_status 状态机合同（U-13）— HMS-PARALLEL-012
 
+> **阶段十三更新（HMS-PARALLEL-013）**：本文档 §2 的流转图为阶段十二**草案**，已被阶段十三定稿版取代。权威流转图、证据定义、终态与不自动推进规则以 `docs/review/HMS-PARALLEL-013/canon-status-状态机合同.md`（v1.1.0）为准。值集（§1）与校验机制不变。本文档保留作为历史草案记录。
+
 - 阶段：HMS-PARALLEL-012（阶段十二：批准前材料补齐）
 - 版本：`v1.0.0-draft`（**流转图为草案，待 ChatGPT/owner 确认，不视为生效**；值集与校验机制生效）
 - 裁决依据：`docs/review/HMS-PARALLEL-011/owner-14项裁决记录.md` Q-U13-1（选 A：未来状态机初始只覆盖 `canon_status`）、Q-U13-2（选 A：只做合法流转校验，非法 blocked，不自动推进；状态值与流转图待 U-11 后发布）
