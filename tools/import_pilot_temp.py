@@ -1,5 +1,6 @@
 """Import the supplied PILOT JSONL package into an isolated HMS data directory."""
-import json, sqlite3, sys
+import json, os, sqlite3, sys
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,12 +16,14 @@ def integer_or_none(value):
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
     db = DATA / "hms.db"
-    if db.exists(): db.unlink()
+    candidate = DATA / "hms.db.importing"
+    candidate.unlink(missing_ok=True)
+    db = candidate
     c = sqlite3.connect(db)
     c.row_factory = sqlite3.Row
     c.executescript((ROOT / "backend" / "schema.sql").read_text(encoding="utf-8"))
-    raw_output = DATA / "pilot_raw_records.jsonl"
-    conflict_output = DATA / "pilot_conflicts.json"
+    raw_output = DATA / "pilot_raw_records.jsonl.importing"
+    conflict_output = DATA / "pilot_conflicts.json.importing"
     raw_output.unlink(missing_ok=True); conflict_output.unlink(missing_ok=True)
     conflicts = []
     batches = {
@@ -95,8 +98,17 @@ def main():
     for row in c.execute("SELECT id,entity_type,name,description,source_type,canon_status,status,current_version FROM entities").fetchall():
         c.execute("INSERT OR IGNORE INTO entity_versions(entity_id,version_number,snapshot_json,change_note,created_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)", (row[0],1,json.dumps(dict(row),ensure_ascii=False),"PILOT临时导入"))
     c.execute("PRAGMA user_version=8")
-    c.commit(); c.close()
+    c.commit()
+    if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or c.execute("PRAGMA foreign_key_check").fetchall():
+        c.close(); candidate.unlink(missing_ok=True); raise RuntimeError("pilot import validation failed")
+    c.close()
     conflict_output.write_text(json.dumps(conflicts,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(json.dumps({"database":str(db),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(raw_output),"conflicts":len(conflicts)},ensure_ascii=False))
+    if (DATA / "hms.db").exists():
+        from backend.app.services.storage import make_backup
+        make_backup(DATA / "hms.db", DATA / "backups", "pilot-pre-import")
+    os.replace(candidate, DATA / "hms.db")
+    os.replace(raw_output, DATA / "pilot_raw_records.jsonl")
+    os.replace(conflict_output, DATA / "pilot_conflicts.json")
+    print(json.dumps({"database":str(DATA / "hms.db"),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(DATA / "pilot_raw_records.jsonl"),"conflicts":len(conflicts)},ensure_ascii=False))
 if __name__ == "__main__": main()
 
