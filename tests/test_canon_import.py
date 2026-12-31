@@ -81,6 +81,22 @@ class CanonImportTests(unittest.TestCase):
         self.assertEqual(len(self.client.get(path).json()), 1)
         self.assertEqual(self.client.get(f"{path}/{sid}").json(), snapshot)
 
+    def test_formal_environment_blocks_commit_but_allows_preview(self):
+        with closing(storage.connect(self.db)) as db:
+            before_entities = db.execute("SELECT count(*) FROM entities").fetchone()[0]
+            before_snapshots = db.execute("SELECT count(*) FROM character_snapshots").fetchone()[0]
+        with patch.object(main, "runtime_environment", lambda: "formal"):
+            blocked = self.client.post("/api/canon/import", params={"commit": "true"}, json=self.batch)
+            self.assertEqual(blocked.status_code, 403)
+            preview = self.client.post("/api/canon/import", json=self.batch)
+            self.assertEqual(preview.status_code, 200)
+            report = preview.json()
+            self.assertFalse(report["committed"])
+            self.assertEqual(report["counts"]["new"], 1)
+        with closing(storage.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM entities").fetchone()[0], before_entities)
+            self.assertEqual(db.execute("SELECT count(*) FROM character_snapshots").fetchone()[0], before_snapshots)
+
     def test_evidence_grade_and_verification_are_independent(self):
         source = self.batch["records"][0]["source"]
         for status in ("unverified", "transcribed", "verified", "disputed", "rejected"):

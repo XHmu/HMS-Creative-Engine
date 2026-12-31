@@ -14,7 +14,8 @@ class MappingAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "records.json"
             path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(TOOL), "--json", str(path)], capture_output=True, text=True, check=True)
+            result = subprocess.run([sys.executable, str(TOOL), "--json", str(path)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
         report = json.loads(result.stdout)
         codes = {item["code"] for item in report["findings"]}
         self.assertIn("holder_without_acquisition_evidence", codes)

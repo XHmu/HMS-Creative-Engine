@@ -1,5 +1,5 @@
 """Exercise the shared form and batch flows with a temporary Windows test server."""
-from test_character_ui import BASE, main
+from tests.test_character_ui import BASE, main
 
 
 def workflow(page):

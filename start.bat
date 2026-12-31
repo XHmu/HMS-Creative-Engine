@@ -2,6 +2,7 @@
 setlocal
 cd /d "%~dp0"
 title HMS Creative Engine 0.7.0-dev
+set "HMS_ENVIRONMENT=formal"
 if not exist ".venv\Scripts\python.exe" (
   py -3.12 -m venv .venv || python -m venv .venv
   if errorlevel 1 goto fail

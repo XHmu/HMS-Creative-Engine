@@ -13,3 +13,8 @@ aside button{justify-content:flex-start} @media(max-width:800px){aside button{ju
 .mechanics .inset input,.mechanics .inset select{background:white}
 
 .mechanics .mech-check{display:flex;flex-direction:row;align-items:center;gap:8px;flex:0 1 auto;white-space:nowrap}.mechanics .mech-check input{width:auto}
+
+.timeline-note{overflow-wrap:anywhere;line-height:1.5}.timeline-table td{vertical-align:top}.timeline-table pre{white-space:pre-wrap;word-break:break-word;max-width:320px}.quality-note{line-height:1.7;overflow-wrap:anywhere}@media(max-width:800px){.timeline-table{min-width:620px}.timeline-table pre{max-width:220px}.quality-note{font-size:11px}}
+ .row{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.row label{display:flex;flex-direction:column;gap:6px;color:#667789;font-size:11px}.row input,.row select{border:1px solid #dfe6ed;border-radius:8px;padding:8px;background:white;font:inherit;font-size:12px;color:#35495c}.table-scroll{overflow:auto;max-height:420px}.table-scroll table{min-width:760px}
+ .staging-details{white-space:pre-wrap;max-width:420px;max-height:260px;overflow:auto;background:#f7f9fb;padding:8px;border-radius:6px;font-size:10px}
+ .stat-button{padding:5px 8px;margin:0 4px 4px 0;font-size:11px}

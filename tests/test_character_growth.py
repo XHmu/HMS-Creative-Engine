@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from backend.app import main
 from backend.app.services import storage
-from test_mechanics import request
+from tests.test_mechanics import request
 
 
 class CharacterGrowthTests(unittest.IsolatedAsyncioTestCase):
