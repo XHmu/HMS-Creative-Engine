@@ -92,6 +92,8 @@
 ## 4. 异常行为与决策归类（草案，待 ChatGPT / owner 确认）
 
 > ⚠️ **本节为 TRAE 起草的草案，不视为生效、不强制执行。** 外部查询未启用前，以下行为均不发生。权威行为由 ChatGPT 定义并经 owner 确认后发布。
+>
+> **阶段十六已裁决（Q14）**：ChatGPT 已确认采用 fail-closed——`pending` → `needs_more_evidence`；`rejected` / `revoked`、timeout、unreachable、解析失败、窗口 / 版本不匹配、身份不匹配 → `blocked`；不缓存、单次查询、超时即拒绝，不默认放行。行为已定稿作为合同目标（锁定为 contract-only 常量 `EXTERNAL_QUERY_CLASSIFICATION` / `EXTERNAL_QUERY_CACHING_DECISION` / `EXTERNAL_QUERY_MODE_DECISION` / `EXTERNAL_QUERY_TIMEOUT_POLICY`），但**外部查询当前未启用**（Q13 选 A），这些异常场景不发生；不新增 blocker code、不改 `BLOCKER_TO_DECISION` 映射、不改退出码 3 / 5 / 7 / 8。原文草案表保留供追溯。
 
 ### 4.1 异常场景与草案归类
 
@@ -165,6 +167,8 @@
 ---
 
 ## 7. 未决问题（汇总交 DSH→ChatGPT→owner，不自行决定）
+
+> **阶段十六已裁决**：第 1 项（Q13 选 A）——外部查询当前不启用，满足提供方、角色矩阵、审批系统接口、隔离测试和审计落盘全部前置后，才可由 owner 决定启用；第 2 项（Q14 + Q12 选 A）——异常行为 / fail-closed 归类 / 不缓存 / 单次查询 / 超时即拒绝 / 状态值集不扩充均已定稿（见 §4 顶部与 `docs/review/HMS-PARALLEL-016/阶段十五 15 项决策落地记录与合同更新说明.md` §1）。第 3 项（审批系统接口选型）与第 4 项（启用后实现）仍待 owner 指定审批系统并确认启用后推进，当前不实现。原文保留供追溯。
 
 1. 外部查询启用时机：§3 全部前置条件满足后，由 owner 确认是否启用。
 2. §4.4 第 1–7 项异常行为 / 错误码 / 缓存 / 超时策略定稿。

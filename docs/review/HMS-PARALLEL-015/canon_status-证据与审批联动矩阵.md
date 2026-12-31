@@ -95,6 +95,8 @@
 ## 4. role / approval_reference 联动矩阵（草案，待 ChatGPT / owner 确认）
 
 > ⚠️ **本节为 TRAE 起草的草案，仅用于对齐讨论，不视为生效、不强制执行。** 权威矩阵由 ChatGPT 定义并经 owner 确认后发布；发布前代码不执行任何基于 role / `approval_reference` 状态的流转联动判定。`CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL` 代码常量保持空占位（见 §6）。
+>
+> **阶段十六已裁决（Q9）**：ChatGPT 已确认本联动矩阵——需要批准的流转保持现有 6 条边（`proposed→verified`、`inferred→verified`、`verified→disputed`、`verified→deprecated`、`disputed→verified`、`disputed→deprecated`）。矩阵**已定稿**作为合同目标（`CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT` 保持 6 边、注释升级为确认目标），但**当前不启用强制校验**：执行占位 `CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL` 保持空 `frozenset`，不被任何校验路径读取，既有 dry-run / 沙箱预演通过行为不变。凡涉及启用的部分仍待 owner 另行确认（角色 / 外部查询前置满足后）。原文草案保留供追溯。
 
 ### 4.1 草案矩阵（提议，待确认）
 
@@ -120,6 +122,8 @@
 ### 4.2 缺失 / 不满足时的归类（草案提议，待 ChatGPT / owner 确认）
 
 > 以下归类为草案提议，**待 ChatGPT / owner 确认**。确认前不生效，不改变既有 dry-run / 沙箱预演行为。
+>
+> **阶段十六已裁决（Q10）**：ChatGPT 已确认本归类口径——缺失或 pending `approval_reference` → `needs_more_evidence`；rejected / revoked、权限不足、同身份审核执行 → `blocked`。归类已定稿作为合同目标（锁定为 contract-only 常量 `APPROVAL_REFERENCE_CLASSIFICATION`），但**当前不在执行侧强制**（外部查询与角色强制鉴权未启用，不产生这些 blocker；不新增 blocker code 落入 `BLOCKER_TO_DECISION`，不改既有 dry-run / 沙箱结果）。原文草案表保留供追溯。
 
 | 缺失 / 不满足情形 | 草案归类 | 理由（草案） | 重试方式（草案） |
 |---|---|---|---|
@@ -140,8 +144,8 @@
 2. §4.1 哪些流转必须要求 `approved` 状态的 `approval_reference`（当前草案：所有 `→ verified` / `→ deprecated`）。
 3. §4.2 缺失 / 不满足 approval_reference 时归 `needs_more_evidence` 还是 `blocked`（当前草案：缺失 / pending → `needs_more_evidence`；rejected / revoked → `blocked`）。
 4. §4.2 role 不满足时归 `blocked` 还是 `needs_more_evidence`（当前草案：`blocked`）。
-5. 是否需要「特定流转需特定来源类型 / 证据等级」（如 `disputed→verified` 需 `canon` 级来源）——本阶段不细化，待 ChatGPT 明确。
-6. `approval_reference` 状态值集是否仅 `pending/approved/rejected/revoked`，是否需 `expired` / `cancelled` 等（阶段十二未决项 2，延续至本阶段）。
+5. 是否需要「特定流转需特定来源类型 / 证据等级」（如 `disputed→verified` 需 `canon` 级来源）——本阶段不细化，待 ChatGPT 明确。**阶段十六已裁决（Q11 选 A）**：暂不按流转细化来源类型或证据等级，维持通用证据口径；本项关闭，不自行设计。
+6. `approval_reference` 状态值集是否仅 `pending/approved/rejected/revoked`，是否需 `expired` / `cancelled` 等（阶段十二未决项 2，延续至本阶段）。**阶段十六已裁决（Q12 选 A）**：暂不扩充 `approval_reference` 状态值集，保持 `pending / approved / rejected / revoked`；`APPROVAL_REFERENCE_STATUSES` 不变，本项关闭。
 
 ---
 
@@ -188,6 +192,8 @@
 ---
 
 ## 9. 未决问题（汇总交 DSH→ChatGPT→owner，不自行决定）
+
+> **阶段十六已裁决**：第 1 项（Q9 矩阵定稿，6 条需批准边，当前不强制）、第 2 项（Q10 归类定稿）、第 3 项（Q11 选 A，维持通用证据口径）、第 4 项（Q12 选 A，不扩充状态值集）均已由 ChatGPT 最终裁决；详见 `docs/review/HMS-PARALLEL-016/阶段十五 15 项决策落地记录与合同更新说明.md` §1。第 5 项（启用时机）仍待 owner 另行确认 + 角色 / 外部查询前置条件满足后推进，当前不启用强制校验。原文保留供追溯。
 
 1. §4.1 联动矩阵的 role / approval_reference 要求定稿。
 2. §4.2 缺失 / 不满足时的归类定稿（`blocked` vs `needs_more_evidence`）。
