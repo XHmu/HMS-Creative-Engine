@@ -15,3 +15,11 @@
 - F/G 前端保护提交见后续：路线冲突仅在服务端图未变化时安全重试，真实冲突保留本地编辑并提示；能力编辑读取完整详情和编辑基线 revision，保留 source_type/canon_status，使用基线版本拒绝覆盖。
 
 - 前端 npm install 完成，npm run build 成功（tsc + Vite）。构建产物按仓库既有策略恢复为基线 dist，未将 node_modules 或新 hash 产物纳入提交。
+
+## Final D-G closure (2027-01-01)
+- A-G status: complete on dev/codex-data-engine-fix. Final implementation commits: 42c1fa0, 6984b04, 8243d7c; documentation/build commits: d2a5000, a85ffb2, b49bba3, 38bce07.
+- Final regression command used venv Python with isolated HMS_DATA_DIR=Runtime/DevData/Codex/final-regression. unittest discover ran 343 tests with 2 failures, 55 errors, 2 skipped. Failures/errors are pre-existing environment/path and fixture availability issues because this detached worktree lacks the workspace-root name and workspace-relative Staging fixture. No D-G targeted failures remain.
+- Formal DB read-only checks before/after are identical: SHA256 A68970C4C0C2B4080E35231A7D4D67C979B0E448DBD1F9D3D769874B2BB2985D, 303104 bytes, user_version=8, 28 tables, integrity=ok, mtime unchanged.
+- Quota evidence: exact primary 5h and weekly 7d usage and token totals are unavailable from accessible session logs. Work stopped after D-G, final regression, formal read-only checks, and bundle creation. Model session metadata available: gpt-6.2-sol, medium effort.
+- Review bundle: D:/Documents/HMS-Creative-Engine/HMS-Temp-Data/HMS-DATA-ENGINE-002-Codex-review-bundle.zip, 245 entries, 790372 bytes, SHA256 4031ad1068f3803ed90f5c029d4fc79f4b60f1eca029fbbc643f1ad7ee539939.
+- External decisions remain staging-to-formal promotion, Schema 9 formal migration approval, and review of profession stage_key display semantics.
