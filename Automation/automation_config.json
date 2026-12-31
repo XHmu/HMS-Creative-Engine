@@ -1,0 +1,8 @@
+{
+  "project_root": "D:\\Documents\\HMS-Creative-Engine\\Development-Codex",
+  "max_runtime_minutes": 30,
+  "max_retries": 2,
+  "codex_executable": "codex",
+  "task_name": "HMS-Codex-Autodev",
+  "readonly_test_prompt": "只读验证任务。读取当前项目版本信息、Schema 版本、Git 分支和 HEAD，检查工作区状态，生成简短报告。严禁修改文件、数据库或远端仓库。"
+}
