@@ -21,7 +21,9 @@ from typing import Any
 SUPPORTED_NORMALIZATIONS = frozenset({
     "strip", "str", "none",
     "enum(SOURCE_TYPES)", "enum(STATUS)",
-    "json_field", "int_nonneg", "int_bool", "real_range",
+    "enum(EVIDENCE_TYPES)", "enum(RELATION_DIRECTIONS)",
+    "json_field", "int_nonneg", "int_bool", "real_range", "real_unit_range",
+    "str_nonempty",
 })
 
 # token -> (declared input_type, declared target_type). The loader cross-checks
@@ -32,10 +34,14 @@ NORMALIZATION_TYPES: dict[str, tuple[str, str]] = {
     "none": ("str", "str"),
     "enum(SOURCE_TYPES)": ("str", "str"),
     "enum(STATUS)": ("str", "str"),
+    "enum(EVIDENCE_TYPES)": ("str", "str"),
+    "enum(RELATION_DIRECTIONS)": ("str", "str"),
     "json_field": ("str_or_json", "json"),
     "int_nonneg": ("int", "int"),
     "int_bool": ("int", "int"),
     "real_range": ("number", "number"),
+    "real_unit_range": ("number", "number"),
+    "str_nonempty": ("str", "str"),
 }
 
 SUPPORTED_FAILURE_BEHAVIORS = frozenset({"block"})
@@ -130,6 +136,19 @@ def normalize_value(token: str, value: Any) -> Any:
         if not (0 <= value <= 1e100):
             raise NormalizationError("数值超出 [0, 1e100]")
         return value
+    if token == "real_unit_range":
+        if isinstance(value, bool) or type(value) not in (int, float):
+            raise NormalizationError("需要数值")
+        if not (0 <= value <= 1):
+            raise NormalizationError("数值超出 [0, 1]")
+        return value
+    if token == "str_nonempty":
+        if not isinstance(value, str):
+            raise NormalizationError("需要 str 输入")
+        stripped = value.strip()
+        if not stripped:
+            raise NormalizationError("不能为空字符串")
+        return stripped
     raise NormalizationError(f"不支持的 normalization：{token!r}")
 
 
@@ -174,3 +193,157 @@ def normalize_candidate(kind: str | None, candidate: Any) -> tuple[dict[str, Any
             errors.append({"field": key, "code": "normalization_failed",
                            "message": f"{key}: {exc}"})
     return normalized, errors
+
+
+def _struct_error(structure: str, index: int | None, field: str | None, message: str) -> dict[str, Any]:
+    return {"structure": structure, "index": index, "field": field,
+            "code": "structure_invalid", "message": message}
+
+
+def normalize_structures(kind: str | None, candidate: Any, *,
+                         target_id: str | None = None,
+                         resolve_refs=None) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Validate + normalize the registry-declared list structures (U-01 v1).
+
+    Validates ``aliases`` / ``sources`` / ``provenance`` / ``relations`` declared
+    in ``registry.structure_fields`` against ``main.Entry`` / ``apply()`` and the
+    locked Schema 9 relation subtables. Returns ``(rows_by_structure, errors)``:
+
+      - ``rows_by_structure`` maps structure name -> list of row dicts ready to
+        INSERT (the ``entity_ref_column`` value is NOT injected; the caller
+        injects the resolved target id). Only fully-valid rows are included.
+      - ``errors`` lists ``{"structure", "index", "field", "code":
+        "structure_invalid", "message"}`` for any violation. On any error the
+        caller must block the candidate (no partial write).
+
+    ``resolve_refs(table, ids) -> set[str]`` (optional) resolves FK existence
+    against the target library read-only; when None, FK existence checks are
+    degraded (format-only) and reported as unverified, per the v1 spec §6/§10.
+    ``target_id`` (optional) enables the relations self-reference rejection.
+    """
+    from backend.app.services import promotion_mapping as pm  # lazy
+
+    rows_out: dict[str, list[dict[str, Any]]] = {}
+    errors: list[dict[str, Any]] = []
+    if not isinstance(candidate, dict):
+        return rows_out, errors
+    try:
+        reg = pm.load()
+    except pm.RegistryError:
+        return rows_out, errors
+    structures: dict[str, Any] = reg.get("structure_fields") or {}
+    if not structures:
+        return rows_out, errors
+
+    for structure, spec in structures.items():
+        if structure not in candidate:
+            continue
+        raw = candidate[structure]
+        row_shape = spec.get("row_shape")
+        if not isinstance(raw, list):
+            errors.append(_struct_error(structure, None, None, f"{structure} 必须为列表"))
+            continue
+        fields: dict[str, Any] = spec["fields"]
+        rows: list[dict[str, Any]] = []
+        fk_checks: list[tuple[str, str, int, Any]] = []  # (table, field, index, value)
+
+        for i, elem in enumerate(raw):
+            if row_shape == "scalar_list":
+                scalar_field = spec.get("scalar_field")
+                if not isinstance(elem, str):
+                    errors.append(_struct_error(structure, i, scalar_field, f"{structure}[{i}] 必须为字符串"))
+                    continue
+                try:
+                    value = normalize_value(fields[scalar_field]["normalization"], elem)
+                except NormalizationError as exc:
+                    errors.append(_struct_error(structure, i, scalar_field, f"{structure}[{i}]: {exc}"))
+                    continue
+                if spec.get("filter_blank") and not value:
+                    continue
+                rows.append({scalar_field: value})
+                continue
+
+            # object_list
+            if not isinstance(elem, dict):
+                errors.append(_struct_error(structure, i, None, f"{structure}[{i}] 必须为对象"))
+                continue
+            extra = set(elem.keys()) - set(fields.keys())
+            if extra:
+                errors.append(_struct_error(structure, i, None,
+                                            f"{structure}[{i}] 含未声明字段: {sorted(extra)}"))
+                continue
+            row: dict[str, Any] = {}
+            row_invalid = False
+            for field, fspec in fields.items():
+                present = field in elem
+                value = elem.get(field)
+                if value is None:
+                    if fspec.get("required"):
+                        errors.append(_struct_error(structure, i, field,
+                                                    f"{structure}[{i}].{field} 为必填"))
+                        row_invalid = True
+                        continue
+                    row[field] = fspec.get("default")
+                    continue
+                try:
+                    value = normalize_value(fspec["normalization"], value)
+                except NormalizationError as exc:
+                    errors.append(_struct_error(structure, i, field, f"{structure}[{i}].{field}: {exc}"))
+                    row_invalid = True
+                    continue
+                ml = fspec.get("max_length")
+                if ml is not None and isinstance(value, str) and len(value) > ml:
+                    errors.append(_struct_error(structure, i, field,
+                                                f"{structure}[{i}].{field} 超出最大长度 {ml}"))
+                    row_invalid = True
+                    continue
+                if fspec.get("reject_self_ref") and target_id is not None and value == target_id:
+                    errors.append(_struct_error(structure, i, field,
+                                                f"{structure}[{i}].{field} 不得引用目标实体自身"))
+                    row_invalid = True
+                    continue
+                fk = fspec.get("fk_ref")
+                if fk:
+                    fk_checks.append((fk["table"], field, i, value))
+                row[field] = value
+            if not row_invalid:
+                rows.append(row)
+
+        if spec.get("dedup_preserve_order") and rows:
+            key_field = spec.get("scalar_field") or next(iter(fields))
+            seen: set = set()
+            deduped: list[dict[str, Any]] = []
+            for r in rows:
+                k = r.get(key_field)
+                if k not in seen:
+                    seen.add(k)
+                    deduped.append(r)
+            rows = deduped
+
+        ref_col = spec.get("entity_ref_column")
+        for uniq in spec.get("unique") or []:
+            key_cols = [c for c in uniq if c != ref_col]
+            seen: set = set()
+            for r in rows:
+                key = tuple(r.get(c) for c in key_cols)
+                if key in seen:
+                    errors.append(_struct_error(structure, None, None,
+                                                f"{structure} 存在重复唯一键 {uniq}: {key}"))
+                    break
+                seen.add(key)
+
+        if resolve_refs is not None and fk_checks:
+            by_table: dict[str, list[tuple[str, int, Any]]] = {}
+            for table, field, idx, val in fk_checks:
+                by_table.setdefault(table, []).append((field, idx, val))
+            for table, items in by_table.items():
+                ids = [v for _, _, v in items]
+                existing = resolve_refs(table, ids) or set()
+                for field, idx, val in items:
+                    if val not in existing:
+                        errors.append(_struct_error(structure, idx, field,
+                                                    f"{structure}[{idx}].{field} 引用不存在: {table}.id={val!r}"))
+
+        rows_out[structure] = rows
+
+    return rows_out, errors

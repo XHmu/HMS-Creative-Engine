@@ -23,7 +23,7 @@ class RegistryContractTests(unittest.TestCase):
         cls.reg = pm.load()
 
     def test_registry_version_supported(self):
-        self.assertEqual(self.reg["registry_version"], "1.2.0")
+        self.assertEqual(self.reg["registry_version"], "1.3.0")
         self.assertEqual(self.reg["schema_version"], 9)
         self.assertTrue(self.reg["sources"])
         self.assertEqual(self.reg["registry_id"], "hms-staging-to-formal-mapping")
@@ -157,13 +157,15 @@ class RegistryContractTests(unittest.TestCase):
 
     def test_enums_section_declared_and_complete(self):
         enums = self.reg["enums"]
-        self.assertEqual(set(enums), {"SOURCE_TYPES", "STATUS"})
+        self.assertEqual(set(enums),
+                         {"SOURCE_TYPES", "STATUS", "EVIDENCE_TYPES", "RELATION_DIRECTIONS", "AUTH_SOURCE"})
         for name, entry in enums.items():
             for key in ("version", "values", "source_ref", "normalization", "unknown_value_failure_behavior"):
                 self.assertIn(key, entry, f"enum {name} missing {key}")
             self.assertEqual(entry["normalization"], "exact")
             self.assertEqual(entry["unknown_value_failure_behavior"], "block")
-            self.assertEqual(set(entry["values"]), set(getattr(main, name)))
+            if hasattr(main, name):
+                self.assertEqual(set(entry["values"]), set(getattr(main, name)))
             self.assertIn(entry["source_ref"], self.reg["sources"])
 
     def test_validate_rejects_missing_enums(self):
@@ -209,6 +211,75 @@ class RegistryContractTests(unittest.TestCase):
         bad3["shared_entity_fields"]["source_type"]["normalization"] = "enum(NOT_DECLARED)"
         with self.assertRaises(pm.RegistryError):
             pm._validate(bad3)
+
+    def test_structure_fields_declared_for_four_structures(self):
+        sf = self.reg["structure_fields"]
+        self.assertEqual(set(sf), {"aliases", "sources", "provenance", "relations"})
+        expected = {
+            "aliases": "entity_aliases", "sources": "entity_sources",
+            "provenance": "field_provenance", "relations": "entity_relations",
+        }
+        for name, ttable in expected.items():
+            entry = sf[name]
+            for key in ("target_table", "entity_ref_column", "cardinality", "row_shape",
+                        "write_semantics", "normalization_version", "failure_behavior",
+                        "source", "fields"):
+                self.assertIn(key, entry, f"structure {name} missing {key}")
+            self.assertEqual(entry["target_table"], ttable)
+            self.assertEqual(entry["cardinality"], "list")
+            self.assertEqual(entry["write_semantics"], "replace")
+            self.assertEqual(entry["failure_behavior"], "block")
+            self.assertTrue(entry["fields"])
+            for field, fspec in entry["fields"].items():
+                for key in ("target_column", "type", "nullable", "normalization",
+                            "normalization_version", "input_type", "target_type",
+                            "failure_behavior", "source"):
+                    self.assertIn(key, fspec, f"structure {name}.{field} missing {key}")
+
+    def test_classify_structure_keys_are_mapped_not_unmapped(self):
+        cand = {"name": "x", "gender": "f", "weird": 1,
+                "aliases": ["a"], "sources": [], "provenance": [], "relations": []}
+        mapped, unmapped = pm.classify_candidate_fields("character", cand)
+        for f in ("aliases", "sources", "provenance", "relations", "name", "gender"):
+            self.assertIn(f, mapped)
+        self.assertEqual(unmapped, {"weird"})
+
+    def test_validate_rejects_missing_structure_fields(self):
+        bad = copy.deepcopy(self.reg)
+        bad.pop("structure_fields")
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_structure_unknown_target_table(self):
+        bad = copy.deepcopy(self.reg)
+        bad["structure_fields"]["aliases"]["target_table"] = "nonexistent_table"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_structure_unknown_target_column(self):
+        bad = copy.deepcopy(self.reg)
+        bad["structure_fields"]["aliases"]["fields"]["alias"]["target_column"] = "nope"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_structure_undeclared_enum(self):
+        bad = copy.deepcopy(self.reg)
+        bad["structure_fields"]["sources"]["fields"]["evidence_type"]["normalization"] = "enum(NOT_DECLARED)"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_structure_bad_fk_ref(self):
+        bad = copy.deepcopy(self.reg)
+        bad["structure_fields"]["sources"]["fields"]["source_id"]["fk_ref"] = {
+            "table": "no_such_table", "column": "id"}
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
+
+    def test_validate_rejects_structure_bad_write_semantics(self):
+        bad = copy.deepcopy(self.reg)
+        bad["structure_fields"]["aliases"]["write_semantics"] = "append"
+        with self.assertRaises(pm.RegistryError):
+            pm._validate(bad)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,9 @@ BLOCKER_TO_DECISION: dict[tuple[str, str], str] = {
     ("target_entity", "multiple_confirmed_targets"): DECISION_BLOCKED,
     ("mapping", "missing_kind_mapping"): DECISION_BLOCKED,
     ("mapping", "unmapped_field"): DECISION_BLOCKED,
+    ("mapping", "structure_invalid"): DECISION_BLOCKED,
     ("mapping", "registry_invalid"): DECISION_BLOCKED,
+    ("canon_status", "canon_status_transition_invalid"): DECISION_BLOCKED,
     ("schema_incompatible", "formal_target_not_ready"): DECISION_BLOCKED,
     ("schema_incompatible", "staging_unavailable"): DECISION_BLOCKED,
     ("schema_incompatible", "formal_table_missing"): DECISION_BLOCKED,
@@ -99,19 +101,24 @@ def review_decision(codes: Iterable[str], *, already_applied: bool = False) -> s
 
 
 def canonical_content_hash(*, registry_id: str, registry_version: str,
-                           normalized_candidate: dict, original_payload: Any) -> str:
-    """Stable SHA256 over the canonical content envelope (Q-7).
+                           normalized_candidate: dict, original_payload: Any,
+                           normalized_structures: dict[str, list[dict[str, Any]]] | None = None) -> str:
+    """Stable SHA256 over the canonical content envelope (Q-7, extended v1.3.0).
 
     Scope is fixed: mapping registry {id, version} + registry-normalized
-    candidate field set + immutable original_payload. Audit/runtime metadata
-    (edited_by/edited_at/operator/reason/port/...) and source_revision are
-    excluded — source_revision participates only in the idempotency key.
+    candidate scalar field set + registry-normalized structure rows (U-01 v1,
+    format-only so the hash is DB-independent) + immutable original_payload.
+    Audit/runtime metadata (edited_by/edited_at/operator/reason/port/...) and
+    source_revision are excluded — source_revision participates only in the
+    idempotency key.
     """
     envelope = {
         "mapping_registry": {"id": registry_id, "version": registry_version},
         "normalized_candidate": normalized_candidate,
         "original_payload": original_payload,
     }
+    if normalized_structures is not None:
+        envelope["normalized_structures"] = normalized_structures
     canonical = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -123,14 +130,18 @@ def compute_candidate_content_hash(kind: str | None, candidate: Any,
     Returns ``(content_hash, normalization_errors)``. Errors are reported to
     the caller (which surfaces them as ``normalization_failed`` blockers); the
     hash is still computed over the fields that normalized successfully so a
-    content identity is always available for reporting.
+    content identity is always available for reporting. Structure rows (U-01)
+    are included format-only (no FK resolver) so structure content changes
+    affect the hash for idempotency/no-op/409 correctness.
     """
     from backend.app.services import promotion_mapping as pm
     from backend.app.services import promotion_normalization as pn
     reg = pm.load()
     normalized, errors = pn.normalize_candidate(kind, candidate)
+    struct_rows, _struct_errs = pn.normalize_structures(kind, candidate)
     h = canonical_content_hash(registry_id=reg["registry_id"], registry_version=reg["registry_version"],
-                               normalized_candidate=normalized, original_payload=original_payload)
+                               normalized_candidate=normalized, original_payload=original_payload,
+                               normalized_structures=struct_rows)
     return h, errors
 
 

@@ -1,6 +1,6 @@
 {
   "registry_id": "hms-staging-to-formal-mapping",
-  "registry_version": "1.2.0",
+  "registry_version": "1.3.0",
   "schema_version": 9,
   "purpose": "read-only-promotion-preview-and-dry-run",
   "sources": {
@@ -8,6 +8,7 @@
     "main_ENTITY_TYPES": {"ref": "backend/app/main.py:39", "note": "封闭实体类型集合"},
     "main_FIELDS": {"ref": "backend/app/main.py:43-48", "note": "各 entity_type 的 detail 字段白名单"},
     "main_apply": {"ref": "backend/app/main.py:116-192", "note": "Entry 模型与 apply() 写入字段契约、规范化规则、子表结构"},
+    "u11_auth_contract": {"ref": "docs/review/HMS-PARALLEL-012/身份提供方接口合同.md", "note": "U-11 抽象认证合同：auth_source 抽象取值与 principal_id 格式（提供方未定，草案待确认）"},
     "main_constants": {"ref": "backend/app/main.py:41-42", "note": "SOURCE_TYPES / STATUS 枚举集合"},
     "schema_sql_entities": {"ref": "backend/schema.sql:2", "note": "entities 表列定义"},
     "schema_sql_universal": {"ref": "backend/schema.sql:5-8,15-16", "note": "entity_aliases/entity_sources/field_provenance/entity_relations 列定义"},
@@ -29,6 +30,28 @@
       "source_ref": "main_constants",
       "normalization": "exact",
       "unknown_value_failure_behavior": "block"
+    },
+    "EVIDENCE_TYPES": {
+      "version": "1.0.0",
+      "values": ["explicit", "inferred", "supplement"],
+      "source_ref": "main_apply",
+      "normalization": "exact",
+      "unknown_value_failure_behavior": "block"
+    },
+    "RELATION_DIRECTIONS": {
+      "version": "1.0.0",
+      "values": ["directed", "bidirectional"],
+      "source_ref": "main_apply",
+      "normalization": "exact",
+      "unknown_value_failure_behavior": "block"
+    },
+    "AUTH_SOURCE": {
+      "version": "1.0.0",
+      "values": ["oidc", "saml", "feishu", "internal", "external"],
+      "source_ref": "u11_auth_contract",
+      "normalization": "exact",
+      "unknown_value_failure_behavior": "block",
+      "note": "抽象取值，提供方未定；owner 指定提供方并批准后才启用真实认证（Q-U11-1 C / Q-U11-3 A）"
     }
   },
   "shared_entity_fields": {
@@ -36,6 +59,73 @@
     "description": {"target_table": "entities", "target_column": "description", "type": "TEXT", "nullable": true, "normalization": "none", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "conflict_behavior": "changed"},
     "source_type": {"target_table": "entities", "target_column": "source_type", "type": "TEXT", "nullable": false, "normalization": "enum(SOURCE_TYPES)", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_constants", "conflict_behavior": "changed"},
     "canon_status": {"target_table": "entities", "target_column": "canon_status", "type": "TEXT", "nullable": false, "normalization": "enum(STATUS)", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_constants", "conflict_behavior": "changed"}
+  },
+  "structure_fields": {
+    "aliases": {
+      "target_table": "entity_aliases",
+      "entity_ref_column": "entity_id",
+      "cardinality": "list",
+      "row_shape": "scalar_list",
+      "scalar_field": "alias",
+      "write_semantics": "replace",
+      "normalization_version": "1.0.0",
+      "failure_behavior": "block",
+      "source": "main_apply",
+      "dedup_preserve_order": true,
+      "filter_blank": true,
+      "fields": {
+        "alias": {"target_column": "alias", "type": "TEXT", "nullable": false, "normalization": "strip", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply"}
+      }
+    },
+    "sources": {
+      "target_table": "entity_sources",
+      "entity_ref_column": "entity_id",
+      "cardinality": "list",
+      "row_shape": "object_list",
+      "write_semantics": "replace",
+      "normalization_version": "1.0.0",
+      "failure_behavior": "block",
+      "source": "main_apply",
+      "unique": [["entity_id", "source_id"]],
+      "fields": {
+        "source_id": {"target_column": "source_id", "type": "TEXT", "nullable": false, "normalization": "str", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": true, "fk_ref": {"table": "source_references", "column": "id", "on_missing": "block"}},
+        "evidence_type": {"target_column": "evidence_type", "type": "TEXT", "nullable": false, "normalization": "enum(EVIDENCE_TYPES)", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": false, "default": "explicit"},
+        "confidence": {"target_column": "confidence", "type": "REAL", "nullable": true, "normalization": "real_unit_range", "normalization_version": "1.0.0", "input_type": "number", "target_type": "number", "failure_behavior": "block", "source": "main_apply", "required": false, "default": null},
+        "notes": {"target_column": "notes", "type": "TEXT", "nullable": true, "normalization": "str", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": false, "default": null}
+      }
+    },
+    "provenance": {
+      "target_table": "field_provenance",
+      "entity_ref_column": "entity_id",
+      "cardinality": "list",
+      "row_shape": "object_list",
+      "write_semantics": "replace",
+      "normalization_version": "1.0.0",
+      "failure_behavior": "block",
+      "source": "main_apply",
+      "fields": {
+        "field_path": {"target_column": "field_path", "type": "TEXT", "nullable": false, "normalization": "str_nonempty", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": true, "max_length": 200},
+        "source_id": {"target_column": "source_id", "type": "TEXT", "nullable": false, "normalization": "str", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": true, "fk_ref": {"table": "source_references", "column": "id", "on_missing": "block"}},
+        "evidence_type": {"target_column": "evidence_type", "type": "TEXT", "nullable": false, "normalization": "enum(EVIDENCE_TYPES)", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": false, "default": "explicit"},
+        "notes": {"target_column": "notes", "type": "TEXT", "nullable": true, "normalization": "str", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": false, "default": null}
+      }
+    },
+    "relations": {
+      "target_table": "entity_relations",
+      "entity_ref_column": "source_entity_id",
+      "cardinality": "list",
+      "row_shape": "object_list",
+      "write_semantics": "replace",
+      "normalization_version": "1.0.0",
+      "failure_behavior": "block",
+      "source": "main_apply",
+      "fields": {
+        "target_entity_id": {"target_column": "target_entity_id", "type": "TEXT", "nullable": false, "normalization": "str", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": true, "fk_ref": {"table": "entities", "column": "id", "on_missing": "block"}, "reject_self_ref": true},
+        "relation_type": {"target_column": "relation_type", "type": "TEXT", "nullable": false, "normalization": "str_nonempty", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": true, "max_length": 60},
+        "direction": {"target_column": "direction", "type": "TEXT", "nullable": false, "normalization": "enum(RELATION_DIRECTIONS)", "normalization_version": "1.0.0", "input_type": "str", "target_type": "str", "failure_behavior": "block", "source": "main_apply", "required": false, "default": "directed"},
+        "metadata": {"target_column": "metadata", "type": "TEXT", "nullable": false, "normalization": "json_field", "normalization_version": "1.0.0", "input_type": "str_or_json", "target_type": "json", "failure_behavior": "block", "source": "main_apply", "required": false, "default": "{}"}
+      }
+    }
   },
   "kinds": {
     "character": {

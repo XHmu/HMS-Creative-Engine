@@ -62,6 +62,8 @@ class PromotionSimulatorTests(unittest.TestCase):
         copy_and_migrate(SOURCE, cls.base_sandbox, include_staging=False)
         with closing(sqlite3.connect(cls.staging_db)) as db:
             cls.entity_id = db.execute("SELECT id FROM entities ORDER BY id LIMIT 1").fetchone()[0]
+            cls.other_entity_id = db.execute(
+                "SELECT id FROM entities WHERE id != ? ORDER BY id LIMIT 1", (cls.entity_id,)).fetchone()[0]
             cls.source_id = db.execute("SELECT id FROM source_references ORDER BY id LIMIT 1").fetchone()[0]
             pkg = "e" * 64
             db.execute("INSERT INTO staging_packages(sha256,package_name,asset_schema,source_book_sha256,row_count,imported_at) VALUES(?,?,?,?,?,?)",
@@ -359,9 +361,11 @@ class PromotionSimulatorTests(unittest.TestCase):
         self.assertEqual(r3["candidates"][0]["source_revision"], 2)
         self.assertEqual(self._entity_name(sandbox), "新")
 
-    def test_unmapped_structure_fields_blocked_not_dropped(self):
-        # 补充锁定：aliases/sources/provenance/relations 无规范结构前 → unmapped_field blocked，
-        # 不丢弃、不塞入 JSON、不猜测；blocker 必须列出这些字段。
+    def test_invalid_structures_blocked_not_dropped(self):
+        # U-01 v1 (registry 1.3.0): aliases/sources/provenance/relations are now
+        # mapped (no longer unmapped_field). Illegal structures → structure_invalid
+        # blocker; not dropped, not JSON-stuffed, not guessed; zero audit rows,
+        # entity unchanged.
         staging = self._staging_copy("staging_struct.db")
         with closing(sqlite3.connect(staging)) as db:
             pkg = "g" * 64
@@ -384,13 +388,74 @@ class PromotionSimulatorTests(unittest.TestCase):
         self.assertEqual(code, psf.EXIT_OK)
         cand = r["candidates"][0]
         self.assertEqual(cand["decision"], "blocked")
+        # structures are mapped now → no unmapped_field blocker for them
         unmapped = next((b for b in cand["blockers"] if b["code"] == "unmapped_field"), None)
-        self.assertIsNotNone(unmapped, "unmapped_field blocker required")
-        for f in ("aliases", "sources", "provenance", "relations"):
-            self.assertIn(f, unmapped["fields"], f"{f} must be surfaced, not dropped/JSON-stuffed")
+        self.assertIsNone(unmapped, "structures must not be reported as unmapped_field")
+        struct_blockers = [b for b in cand["blockers"] if b["code"] == "structure_invalid"]
+        self.assertTrue(struct_blockers, "structure_invalid blockers required")
         # 不写入：零审计行、实体不变
         self.assertEqual(self._audit_count(sandbox), 0)
         self.assertEqual(self._entity_name(sandbox), name_before)
+
+    def test_valid_structures_project_to_sandbox_subtables(self):
+        # U-01 v1: legal aliases/sources/provenance/relations project (replace) into
+        # the four relation subtables of the explicit --sandbox-db; formal untouched.
+        staging = self._staging_copy("staging_struct_ok.db")
+        with closing(sqlite3.connect(staging)) as db:
+            pkg = "h" * 64
+            _insert_asset(db, pkg, "char-struct-ok", "batch-s", "character", "lso",
+                          {"name": "戊"}, [{"source_id": self.source_id}], [])
+            _insert_rev(db, "char-struct-ok", 1,
+                        {"name": "戊", "gender": "男",
+                         "aliases": ["别名1", " 别名2 ", "别名1"],
+                         "sources": [{"source_id": self.source_id, "confidence": 0.5, "notes": "n"}],
+                         "provenance": [{"field_path": " name ", "source_id": self.source_id}],
+                         "relations": [{"target_entity_id": self.other_entity_id,
+                                        "relation_type": "朋友", "metadata": {"k": 1}}]},
+                        "accepted", "ok")
+            db.execute("INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                       ("char-struct-ok", 1, "primary", 0, "戊", self.entity_id, "confirmed", "match"))
+            db.commit()
+        sandbox = self._fresh_sandbox("struct_ok.db")
+        r, code = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                     selection_spec="asset_id=char-struct-ok", manifest_path=None,
+                                     expected_revisions=None, environment="sandbox",
+                                     operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code, psf.EXIT_OK)
+        cand = r["candidates"][0]
+        self.assertEqual(cand["decision"], "ready")
+        self.assertEqual(cand["result"], "applied")
+        self.assertGreaterEqual(cand["rows_written"], 1)
+        with closing(storage.connect(sandbox, readonly=True)) as c:
+            aliases = [row["alias"] for row in c.execute(
+                "SELECT alias FROM entity_aliases WHERE entity_id=? ORDER BY id", (self.entity_id,))]
+            self.assertEqual(aliases, ["别名1", "别名2"])  # stripped + deduped, blank-filtered
+            srcs = list(c.execute(
+                "SELECT source_id,evidence_type,confidence,notes FROM entity_sources WHERE entity_id=?",
+                (self.entity_id,)))
+            self.assertEqual(len(srcs), 1)
+            self.assertEqual(srcs[0]["source_id"], self.source_id)
+            self.assertEqual(srcs[0]["evidence_type"], "explicit")
+            self.assertEqual(srcs[0]["confidence"], 0.5)
+            provs = list(c.execute(
+                "SELECT field_path,source_id FROM field_provenance WHERE entity_id=?", (self.entity_id,)))
+            self.assertEqual(len(provs), 1)
+            self.assertEqual(provs[0]["field_path"], "name")  # stripped
+            rels = list(c.execute(
+                "SELECT target_entity_id,relation_type,direction,metadata FROM entity_relations "
+                "WHERE source_entity_id=?", (self.entity_id,)))
+            self.assertEqual(len(rels), 1)
+            self.assertEqual(rels[0]["target_entity_id"], self.other_entity_id)
+            self.assertEqual(rels[0]["direction"], "directed")
+            import json as _json
+            self.assertEqual(_json.loads(rels[0]["metadata"]), {"k": 1})
+        # a second apply of identical content is a no_op (idempotency includes structures)
+        r2, code2 = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                       selection_spec="asset_id=char-struct-ok", manifest_path=None,
+                                       expected_revisions=None, environment="sandbox",
+                                       operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code2, psf.EXIT_OK)
+        self.assertEqual(r2["candidates"][0]["result"], "no_op")
 
 
 if __name__ == "__main__":

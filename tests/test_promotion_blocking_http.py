@@ -95,7 +95,7 @@ class PromotionBlockingHttpTests(unittest.TestCase):
 
     def test_registry_metadata_in_response(self):
         body = self._get("char-ready")
-        self.assertEqual(body["mapping_registry"]["version"], "1.2.0")
+        self.assertEqual(body["mapping_registry"]["version"], "1.3.0")
         self.assertEqual(body["mapping_registry"]["id"], "hms-staging-to-formal-mapping")
         self.assertEqual(body["mapping_registry"]["kinds_enabled"], 4)
         self.assertTrue(body["mapping_registry"]["loaded"])

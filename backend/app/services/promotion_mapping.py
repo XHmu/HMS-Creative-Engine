@@ -119,6 +119,93 @@ def _validate_enums(data: dict[str, Any]) -> None:
                     f"(declared={sorted(declared)} runtime={sorted(runtime)})；请显式更新 registry 声明")
 
 
+def _validate_structures(data: dict[str, Any], schema_cols: dict[str, set[str]],
+                         enums: dict[str, Any], check_field) -> None:
+    """Validate registry ``structure_fields`` (U-01 v1.3.0).
+
+    Each declared list structure (aliases/sources/provenance/relations) must map
+    to a locked Schema 9 relation subtable and declare complete row-field specs
+    consistent with ``main.Entry`` / ``apply()`` and the normalization catalog.
+    ``check_field`` is the nested ``_validate._check_field`` closure (captures
+    enums/schema_cols/sources).
+    """
+    from backend.app.services import promotion_normalization as pn
+
+    structures = data.get("structure_fields")
+    if not isinstance(structures, dict) or not structures:
+        raise RegistryError("structure_fields must be a non-empty object (四类结构必须显式声明)")
+    sources = data.get("sources") or {}
+    for name, spec in structures.items():
+        if not isinstance(name, str) or not name.strip():
+            raise RegistryError("结构名称必须为非空字符串")
+        if not isinstance(spec, dict):
+            raise RegistryError(f"结构 {name!r} 声明必须为对象")
+        for key in ("target_table", "entity_ref_column", "cardinality", "row_shape",
+                    "write_semantics", "normalization_version", "failure_behavior",
+                    "source", "fields"):
+            if key not in spec:
+                raise RegistryError(f"结构 {name!r} 缺少 {key!r} 声明")
+        if spec["cardinality"] != "list":
+            raise RegistryError(f"结构 {name!r} cardinality 必须为 list")
+        if spec["row_shape"] not in ("scalar_list", "object_list"):
+            raise RegistryError(f"结构 {name!r} 不支持的 row_shape {spec['row_shape']!r}")
+        if spec["write_semantics"] != "replace":
+            raise RegistryError(f"结构 {name!r} write_semantics 必须为 replace")
+        if not isinstance(spec["normalization_version"], str) or not spec["normalization_version"]:
+            raise RegistryError(f"结构 {name!r} invalid normalization_version")
+        if spec["failure_behavior"] not in pn.SUPPORTED_FAILURE_BEHAVIORS:
+            raise RegistryError(f"结构 {name!r} unsupported failure_behavior {spec['failure_behavior']!r}")
+        if spec["source"] not in sources:
+            raise RegistryError(f"结构 {name!r} cites unknown source {spec['source']!r}")
+        ttable = spec["target_table"]
+        if ttable not in schema_cols:
+            raise RegistryError(f"结构 {name!r} target_table {ttable!r} not in schema.sql")
+        if spec["entity_ref_column"] not in schema_cols[ttable]:
+            raise RegistryError(
+                f"结构 {name!r} entity_ref_column {spec['entity_ref_column']!r} not in {ttable}")
+        fields = spec["fields"]
+        if not isinstance(fields, dict) or not fields:
+            raise RegistryError(f"结构 {name!r} fields 必须为非空对象")
+        if spec["row_shape"] == "scalar_list":
+            sf = spec.get("scalar_field")
+            if not sf or sf not in fields:
+                raise RegistryError(f"结构 {name!r} scalar_list 须声明 scalar_field 且 ∈ fields")
+        for field, fspec in fields.items():
+            if not isinstance(fspec, dict):
+                raise RegistryError(f"结构 {name!r}.{field!r} 声明必须为对象")
+            fspec = dict(fspec)
+            fspec["target_table"] = ttable
+            check_field(field, fspec, ttable, "structure")
+            if fspec.get("required") not in (True, False, None):
+                raise RegistryError(f"结构 {name!r}.{field!r} required 必须为布尔")
+            if fspec.get("max_length") is not None and (
+                    not isinstance(fspec["max_length"], int) or fspec["max_length"] <= 0):
+                raise RegistryError(f"结构 {name!r}.{field!r} max_length 必须为正整数")
+            fk = fspec.get("fk_ref")
+            if fk is not None:
+                if not isinstance(fk, dict) or "table" not in fk or "column" not in fk:
+                    raise RegistryError(f"结构 {name!r}.{field!r} fk_ref 须含 table/column")
+                if fk["table"] not in schema_cols:
+                    raise RegistryError(
+                        f"结构 {name!r}.{field!r} fk_ref table {fk['table']!r} not in schema.sql")
+                if fk["column"] not in schema_cols[fk["table"]]:
+                    raise RegistryError(
+                        f"结构 {name!r}.{field!r} fk_ref column {fk['column']!r} not in {fk['table']}")
+            if fspec.get("reject_self_ref") not in (True, False, None):
+                raise RegistryError(f"结构 {name!r}.{field!r} reject_self_ref 必须为布尔")
+            token = fspec["normalization"]
+            if pn.is_enum_token(token) and pn.enum_token_name(token) not in enums:
+                raise RegistryError(
+                    f"结构 {name!r}.{field!r} 引用未声明的枚举 {pn.enum_token_name(token)!r}")
+        for uniq in spec.get("unique") or []:
+            if not isinstance(uniq, list) or not uniq:
+                raise RegistryError(f"结构 {name!r} unique 必须为非空数组")
+            for col in uniq:
+                if col != spec["entity_ref_column"] and col not in fields:
+                    raise RegistryError(
+                        f"结构 {name!r} unique 列 {col!r} 须为 entity_ref_column 或 fields 键")
+
+
 def _validate(data: dict[str, Any]) -> None:
     # Imported lazily to avoid a circular import at module load (main imports
     # services, and tests patch main after import).
@@ -191,6 +278,8 @@ def _validate(data: dict[str, Any]) -> None:
                 f"field {field!r} target_column {spec['target_column']!r} not in {spec['target_table']} (schema.sql)")
         if spec["target_table"] == table and table not in schema_cols:
             raise RegistryError(f"{table_label} table {table!r} not in schema.sql")
+
+    _validate_structures(data, schema_cols, enums, _check_field)
 
     for field, spec in shared.items():
         _check_field(field, spec, "entities", "shared entity")
@@ -275,9 +364,21 @@ def get_kind_mapping(kind: str | None) -> dict[str, Any] | None:
     }
 
 
+def get_structure_fields() -> dict[str, Any]:
+    """Return the registry-declared list-structure mappings (U-01 v1.3.0)."""
+    return load().get("structure_fields") or {}
+
+
+def get_structure_field_names() -> set[str]:
+    return set(get_structure_fields().keys())
+
+
 def get_mapped_candidate_keys(kind: str | None) -> set[str]:
+    keys: set[str] = set(get_structure_field_names())
     m = get_kind_mapping(kind)
-    return set(m["field_mapping"].keys()) if m else set()
+    if m:
+        keys |= set(m["field_mapping"].keys())
+    return keys
 
 
 def classify_candidate_fields(kind: str | None, candidate: dict[str, Any]) -> tuple[set[str], set[str]]:

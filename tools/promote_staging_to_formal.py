@@ -28,7 +28,7 @@ from typing import Any
 
 from backend.app import main as _main
 from backend.app.core.config import PROJECT_ROOT, shared_data_dir
-from backend.app.services import storage, promotion_mapping, promotion_decisions, promotion_normalization
+from backend.app.services import storage, promotion_mapping, promotion_decisions, promotion_normalization, promotion_auth, promotion_canon_status
 from tools import migrate_promotion_audits
 
 EXIT_OK = 0
@@ -57,6 +57,27 @@ def _rows(c, sql, args=()) -> list[dict]:
 def _one(c, sql, args=()):
     r = c.execute(sql, args).fetchone()
     return dict(r) if r else None
+
+
+def _make_ref_resolver(c):
+    """Return resolve_refs(table, ids) -> set of existing ids for FK checks.
+
+    Used only for read-only structure validation; returns None when no
+    connection is available (degraded format-only check per U-01 spec §6).
+    """
+    if c is None:
+        return None
+
+    def resolver(table: str, ids: list[str]) -> set[str]:
+        if not ids:
+            return set()
+        qmarks = ",".join("?" for _ in ids)
+        try:
+            return {r["id"] for r in _rows(c, f"SELECT id FROM {table} WHERE id IN ({qmarks})", list(ids))}
+        except sqlite3.DatabaseError:
+            return set()
+
+    return resolver
 
 
 def _extract_ref_ids(items) -> list[str]:
@@ -156,6 +177,13 @@ def _validate_auth_fields(*, principal_id, role, auth_source, authenticated_at,
             errors.append("authenticated_at 不是合法 ISO 8601 时间")
     elif require_all:
         errors.append("authenticated_at 缺失（执行模拟器要求完整认证字段）")
+    # U-11: format/enum checks (dry-run 仅格式校验；不实现真实凭据校验).
+    pe = promotion_auth.principal_id_error(principal_id)
+    if pe:
+        errors.append(pe)
+    ae = promotion_auth.auth_source_error(auth_source)
+    if ae:
+        errors.append(ae)
     return errors
 
 
@@ -209,12 +237,16 @@ def _candidate_payload(c_staging, asset_id: str) -> tuple[dict, dict]:
 
 
 def _write_promotion(c_sandbox, kind: str | None, target_id: str | None,
-                     normalized: dict[str, Any]) -> int:
-    """Simulate the promotion write: UPDATE entities + UPSERT dedicated table.
+                     normalized: dict[str, Any],
+                     structure_rows: dict[str, list[dict[str, Any]]] | None = None) -> int:
+    """Simulate the promotion write: UPDATE entities + UPSERT dedicated table +
+    project registry-declared list structures (U-01 v1) into the four relation
+    subtables with replace semantics, mirroring ``main.apply()``.
 
-    Only registry-mapped fields that normalized successfully are written; this
-    mirrors the bounded write projection of ``main.apply()`` without aliases /
-    sources / provenance / relations (still unmapped per Q-2). Returns rows affected.
+    Only registry-mapped fields/structures that normalized successfully are
+    written. Structure keys absent from the candidate are left untouched
+    (partial merge, consistent with scalar projection); present keys use
+    replace (DELETE-then-INSERT). Returns rows affected.
     """
     mapping = promotion_mapping.get_kind_mapping(kind)
     if not mapping or not target_id:
@@ -247,6 +279,22 @@ def _write_promotion(c_sandbox, kind: str | None, target_id: str | None,
             names = ",".join(payload.keys())
             placeholders = ",".join("?" for _ in payload)
             c_sandbox.execute(f"INSERT INTO {dt} ({names}) VALUES ({placeholders})", list(payload.values()))
+            rows += 1
+    # U-01 v1: project validated list structures into relation subtables (replace).
+    structures = promotion_mapping.get_structure_fields()
+    for name, srows in (structure_rows or {}).items():
+        spec = structures.get(name)
+        if not spec:
+            continue
+        ttable = spec["target_table"]
+        ref_col = spec["entity_ref_column"]
+        c_sandbox.execute(f"DELETE FROM {ttable} WHERE {ref_col}=?", (target_id,))
+        for srow in srows:
+            payload = {ref_col: target_id, **srow}
+            names = ",".join(payload.keys())
+            placeholders = ",".join("?" for _ in payload)
+            c_sandbox.execute(f"INSERT INTO {ttable} ({names}) VALUES ({placeholders})",
+                              list(payload.values()))
             rows += 1
     return rows
 
@@ -319,7 +367,8 @@ def _simulate_one(c_staging, c_sandbox, c_sandbox_ro, asset_id: str, expected: d
                         "reason": "同 (env, asset_id, source_revision) 内容不同 → 409 冲突，要求重新预演"}
         cand, _orig = _candidate_payload(c_staging, asset_id)
         normalized, _norm_errs = promotion_normalization.normalize_candidate(kind, cand)
-        rows = _write_promotion(c_sandbox, kind, target_id, normalized)
+        rows = _write_promotion(c_sandbox, kind, target_id, normalized,
+                                eval_result["normalized_structures"])
         _insert_audit_row(c_sandbox, preview, dry_run=0, result="applied")
         if _inject_failure:
             raise RuntimeError("injected failure for rollback test")
@@ -418,6 +467,28 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
                          "message": "多条 confirmed 目标实体：" + ", ".join(confirmed[:5]), "severity": "blocking"})
     else:
         target_id = confirmed[0]; target_match = "exact_single"
+    # structure validation (U-01 v1): aliases/sources/provenance/relations
+    struct_rows: dict[str, list[dict[str, Any]]] = {}
+    if kind_mapping is not None:
+        struct_rows, struct_errs = promotion_normalization.normalize_structures(
+            kind, cand, target_id=target_id, resolve_refs=_make_ref_resolver(c_formal))
+        for se in struct_errs:
+            blockers.append({"category": "mapping", "code": "structure_invalid",
+                             "message": se["message"], "severity": "blocking",
+                             "structure": se.get("structure"), "index": se.get("index"),
+                             "field": se.get("field")})
+    # U-13: canon_status transition validation (only validates, never auto-advances).
+    proposed_status = cand.get("canon_status") if isinstance(cand, dict) else None
+    if proposed_status is not None:
+        current_status = None
+        if c_formal is not None and target_id:
+            cur = _one(c_formal, "SELECT canon_status FROM entities WHERE id=?", (target_id,))
+            current_status = cur["canon_status"] if cur else None
+        cs_err = promotion_canon_status.canon_status_transition_error(current_status, proposed_status)
+        if cs_err:
+            blockers.append({"category": "canon_status", "code": "canon_status_transition_invalid",
+                             "message": cs_err, "severity": "blocking",
+                             "current": current_status, "proposed": proposed_status})
     # schema incompatible (formal side)
     if formal_status is not None and not formal_status["ready"]:
         blockers.append({"category": "schema_incompatible", "code": "formal_table_missing",
@@ -466,6 +537,13 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
             if field not in cand:
                 continue
             fields.setdefault(spec["target_table"], []).append(spec["target_column"])
+        # U-01 v1: include present structures' target columns in the projection
+        for sname, srows in struct_rows.items():
+            sspec = promotion_mapping.get_structure_fields().get(sname, {})
+            ttable = sspec.get("target_table")
+            if ttable and sname in cand:
+                fields.setdefault(ttable, []).extend(
+                    spec["target_column"] for spec in sspec.get("fields", {}).values())
         write_projection = {"tables": tables, "fields": fields}
 
     formal_schema_version = formal_status["version"] if formal_status else 0
@@ -495,6 +573,7 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
                             "relatable": bool(kind_mapping and resolvable and (mapped_keys & set(cand)))},
         "diff": diff,
         "formal_write_projection": write_projection,
+        "normalized_structures": struct_rows,
         "blockers": blockers, "normalization_errors": norm_errors,
         "decision_codes": decision_codes, "review_decision": review_decision,
         "audit_preview": audit,
@@ -516,6 +595,11 @@ def build_report(*, staging_db: Path, formal_db: Path | None, selection_spec: st
         reg_kinds = len(reg["kinds"])
     except promotion_mapping.RegistryError:
         return None, EXIT_REGISTRY_INVALID
+    # U-11: dry-run 仅格式校验认证字段（非阻塞，记入报告；不实现真实凭据校验）
+    auth_errors = _validate_auth_fields(
+        principal_id=principal_id, role=role, auth_source=auth_source,
+        authenticated_at=authenticated_at, approval_reference=approval_reference,
+        require_all=False)
     if not staging_db.is_file():
         return None, EXIT_STAGING_UNAVAILABLE
     # safety: never let the formal target be the production shared data dir
@@ -570,7 +654,7 @@ def build_report(*, staging_db: Path, formal_db: Path | None, selection_spec: st
         "mapping_registry": {"id": reg_id, "version": reg_version, "schema_version": 9, "kinds_enabled": reg_kinds},
         "auth": {"principal_id": principal_id, "role": role, "auth_source": auth_source,
                  "authenticated_at": authenticated_at, "approval_reference": approval_reference,
-                 "validation_errors": [],
+                 "validation_errors": auth_errors,
                  "note": "认证字段仅作展示/格式校验，不作批准凭据；正式执行须绑定外部认证主体（本阶段不实现）。"},
         "environment": {"staging_db": str(staging_db), "formal_db": str(formal_db) if formal_db else None,
                         "formal_connected": formal_db is not None},
