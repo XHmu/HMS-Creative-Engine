@@ -103,7 +103,7 @@ def main():
     allowed_extra = []
     for item in a.include:
         p = Path(item).resolve()
-        if not p.is_file() or temp_root not in p.parents or p.suffix.lower() not in ('.json', '.txt', '.log', '.sha256') or p.suffix.lower() in ('.db', '.sqlite', '.sqlite3'):
+        if not p.is_file() or temp_root not in p.parents or p.suffix.lower() not in ('.json', '.txt', '.log', '.sha256', '.png') or p.suffix.lower() in ('.db', '.sqlite', '.sqlite3'):
             raise SystemExit('include must be one explicit JSON/log/SHA256 file under HMS-Temp-Data')
         allowed_extra.append(p)
     for p in allowed_extra:
