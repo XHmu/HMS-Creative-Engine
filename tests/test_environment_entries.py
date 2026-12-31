@@ -92,11 +92,26 @@ class EnvironmentEntryUnitTests(unittest.TestCase):
         self.assertEqual(script.parent.resolve(), env_service.PROJECT_ROOT.resolve())
 
     def test_sanitized_env_strips_hms_controls(self):
-        with patch.dict(os.environ, {"HMS_DATA_DIR": "/leaked/temp", "HMS_ENVIRONMENT": "temp", "PATH": "x"}):
+        with patch.dict(os.environ, {"HMS_DATA_DIR": "/leaked/temp", "HMS_ENVIRONMENT": "temp",
+                                     "HMS_FORMAL_DATA_DIR": "/leaked/formal",
+                                     "HMS_TEMP_DATA_DIR": "/leaked/other", "PATH": "x"}):
             env = env_service.sanitized_subprocess_env()
-        self.assertNotIn("HMS_DATA_DIR", env)
-        self.assertNotIn("HMS_ENVIRONMENT", env)
+        for key in ("HMS_DATA_DIR", "HMS_ENVIRONMENT", "HMS_FORMAL_DATA_DIR", "HMS_TEMP_DATA_DIR"):
+            self.assertNotIn(key, env)
         self.assertEqual(env.get("PATH"), "x")
+
+    def test_entries_advertise_expected_data_dirs(self):
+        temp_data = ROOT.parent / "Runtime" / "DevData" / "CodeBuddy"
+        with patch.dict(os.environ, {"HMS_FORMAL_DATA_DIR": str(ROOT.parent / "data"),
+                                     "HMS_TEMP_DATA_DIR": str(temp_data)}):
+            entries = env_service.environment_entries()
+        self.assertEqual(entries["formal"]["data_dir"], str(ROOT.parent / "data"))
+        self.assertEqual(entries["temp"]["data_dir"], str(temp_data))
+        self.assertNotIn("HMS-Temp-Data", entries["temp"]["description"])
+        with patch.dict(os.environ, {}, clear=True):
+            entries = env_service.environment_entries()
+        self.assertEqual(entries["temp"]["data_dir"], str(temp_data))
+        self.assertEqual(entries["formal"]["data_dir"], str(ROOT.parent / "data"))
 
     def test_launch_rejects_non_whitelisted_key(self):
         with self.assertRaises(ValueError):
@@ -134,11 +149,13 @@ class EnvironmentEntryUnitTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"HMS_DATA_DIR": "/leaked", "HMS_ENVIRONMENT": "temp"}), \
                 patch.object(env_service, "_probe_target", return_value=None), \
+                patch.object(env_service, "_wait_for_target", return_value={"status": "ok"}) as wait, \
                 patch("backend.app.services.environment.subprocess.Popen", side_effect=fake_popen) as popen:
             result = env_service.launch_environment("temp", "formal")
         self.assertTrue(result["launched"])
         self.assertEqual(result["reason"], "started")
         popen.assert_called_once()
+        wait.assert_called_once()
         self.assertEqual(captured["argv"][0], "cmd.exe")
         self.assertEqual(Path(captured["argv"][2]).name, "start_temp.bat")
         self.assertNotIn("HMS_DATA_DIR", captured["env"])
@@ -200,6 +217,7 @@ class EnvironmentEntryHttpTests(unittest.TestCase):
     def test_launch_valid_entry_spawns_fixed_script(self):
         with patch.dict(os.environ, {"HMS_ENVIRONMENT": "formal", "HMS_DATA_DIR": "/leaked"}), \
                 patch.object(env_service, "_probe_target", return_value=None), \
+                patch.object(env_service, "_wait_for_target", return_value={"status": "ok"}), \
                 patch("backend.app.services.environment.subprocess.Popen") as popen:
             resp = self.client.post("/api/environment/launch", json={"entry": "temp"})
         self.assertEqual(resp.status_code, 200, resp.text)
@@ -227,6 +245,18 @@ class EnvironmentEntryHttpTests(unittest.TestCase):
             resp = self.client.post("/api/environment/launch", json={"entry": "temp"})
         self.assertEqual(resp.status_code, 409, resp.text)
         popen.assert_not_called()
+
+    def test_cross_origin_only_allows_readonly_health(self):
+        other = {"Origin": "http://127.0.0.1:18094"}
+        health = self.client.get("/api/health", headers=other)
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.headers.get("Access-Control-Allow-Origin"), other["Origin"])
+        self.assertEqual(self.client.get("/api/entities", headers=other).status_code, 403)
+        self.assertEqual(self.client.post("/api/environment/launch", json={"entry": "temp"},
+                                          headers=other).status_code, 403)
+        preflight = self.client.options("/api/health", headers=other)
+        self.assertEqual(preflight.status_code, 204)
+        self.assertEqual(preflight.headers.get("Access-Control-Allow-Methods"), "GET, OPTIONS")
 
 
 def _free_port():
@@ -298,6 +328,7 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
         port = _pick_confirmed_free_port()
         self.assertIsNone(env_service._probe_target(f"http://127.0.0.1:{port}", "temp"))
         with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port)}), \
+                patch.object(env_service, "_wait_for_target", return_value={"status": "ok"}), \
                 patch("backend.app.services.environment.subprocess.Popen") as popen:
             result = env_service.launch_environment("temp", "formal")
         self.assertTrue(result["launched"])
@@ -305,9 +336,11 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
         popen.assert_called_once()
 
     def test_correct_identity_is_already_running(self):
-        server, port, thread = _start_canned_server({"version": VERSION, "mode": "temp", "data_mode": "custom"})
+        expected = str(ROOT.parent / "Runtime" / "DevData" / "CodeBuddy")
+        server, port, thread = _start_canned_server(
+            {"version": VERSION, "mode": "temp", "data_mode": "custom", "data_dir": expected})
         try:
-            probe = env_service._probe_target(f"http://127.0.0.1:{port}", "temp")
+            probe = env_service._probe_target(f"http://127.0.0.1:{port}", "temp", expected)
             self.assertEqual(probe["status"], "ok")
             with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port)}), \
                     patch("backend.app.services.environment.subprocess.Popen") as popen:
@@ -317,6 +350,49 @@ class EnvironmentProbeIdentityTests(unittest.TestCase):
             popen.assert_not_called()
         finally:
             _stop_canned_server(server, thread)
+
+    def test_wrong_database_path_conflicts(self):
+        expected = str(ROOT.parent / "Runtime" / "DevData" / "CodeBuddy")
+        server, port, thread = _start_canned_server(
+            {"version": VERSION, "mode": "temp", "data_mode": "custom",
+             "data_dir": str(ROOT.parent / "Runtime" / "DevData" / "Integration")})
+        try:
+            with self.assertRaises(EnvironmentConflict):
+                env_service._probe_target(f"http://127.0.0.1:{port}", "temp", expected)
+            with patch.dict(os.environ, {"HMS_TEMP_PORT": str(port),
+                                         "HMS_TEMP_DATA_DIR": expected}), \
+                    patch("backend.app.services.environment.subprocess.Popen") as popen:
+                with self.assertRaises(EnvironmentConflict):
+                    env_service.launch_environment("temp", "formal")
+            popen.assert_not_called()
+        finally:
+            _stop_canned_server(server, thread)
+
+    def test_missing_database_path_conflicts(self):
+        server, port, thread = _start_canned_server(
+            {"version": VERSION, "mode": "temp", "data_mode": "custom"})
+        try:
+            with self.assertRaises(EnvironmentConflict):
+                env_service._probe_target(
+                    f"http://127.0.0.1:{port}", "temp",
+                    str(ROOT.parent / "Runtime" / "DevData" / "CodeBuddy"))
+        finally:
+            _stop_canned_server(server, thread)
+
+    def test_wait_for_target_detects_startup_failure_and_timeout(self):
+        target = env_service.environment_entries()["temp"]
+        dead = type("DeadProc", (), {"returncode": 3, "poll": lambda self: 3})()
+        with self.assertRaises(RuntimeError) as ctx:
+            env_service._wait_for_target(target, dead, timeout=1)
+        self.assertIn("启动失败", str(ctx.exception))
+        alive = type("AliveProc", (), {"returncode": None, "poll": lambda self: None})()
+        with patch.object(env_service, "_probe_target", return_value=None), \
+                patch.object(env_service.time, "sleep"):
+            with self.assertRaises(RuntimeError) as ctx:
+                env_service._wait_for_target(target, alive, timeout=0.01)
+        self.assertIn("启动超时", str(ctx.exception))
+        with patch.object(env_service, "_probe_target", return_value={"status": "ok"}):
+            self.assertEqual(env_service._wait_for_target(target, alive, timeout=1)["status"], "ok")
 
     def test_wrong_environment_on_target_port_conflicts(self):
         server, port, thread = _start_canned_server({"version": VERSION, "mode": "formal", "data_mode": "shared"})

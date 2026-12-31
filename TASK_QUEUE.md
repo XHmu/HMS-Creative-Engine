@@ -24,5 +24,8 @@
 ## HMS-FILESYSTEM-002 迁移与环境切换收尾（已完成）
 完成 Source/Codex/TRAE 工作区规范化、路径配置迁移、Git common-dir 解耦、数据库生命周期分层和定向验证。正式库未写入。待处理事项包括 Orca 重新关联 Source、确认旧回滚目录停用时间，以及补齐可用 Playwright 浏览器后重跑真实浏览器切换验收。
 
+## HMS-FILESYSTEM-003 CodeBuddy 工作区初始化及迁移最终收尾（已完成）
+完成：基于 Source 最新本地基线建立 `Development-CodeBuddy` 独立仓库与 `dev/codebuddy-development`；复用已有缓存配置独立 Python/Node 环境与 `Runtime\DevData\CodeBuddy`。环境切换增加 `data_dir` 身份核对、冷启动就绪确认，跨源仅放行只读 `/api/health`，修正正式环境 e2e 构造与过时数据库目录文案，重建构建产物；恢复真实 Chromium 浏览器测试（37 项定向测试通过）。增量修复审阅包脚本排除 `.git` 等无关文件并附提交清单、差异、测试结果与校验清单。正式库未写入；未执行范围外业务开发。
+
 ## JSON 精度缺陷（全书批量入库前必修，待设计）
 已记录外部复现的 `9007199254740993.0`、`9.007199254740993e15`、`1e-400` 和 `__proto__` 字段问题。本轮不重写解析器，不启动 WORK-005，不进行全书导入。

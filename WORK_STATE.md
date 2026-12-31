@@ -12,3 +12,8 @@
 - 正式库 `data\hms.db` 未写入。Pilot 批次移至 `Staging\batches\pilot-001-100`，开发验收库移至 `Runtime\DevData\Codex\acceptance-data`。
 - 环境切换增加本机跨端口健康响应读取，并校验 `version`、`mode`、`data_mode`。真实浏览器验证受 Playwright 浏览器可执行文件不可用阻塞，后端定向验证通过。
 - Source 完整回归使用 TRAE 现有验证解释器执行 461 项，非浏览器逻辑通过，浏览器相关 37 项因浏览器可执行文件缺失失败。WORK-005 仍暂停。
+
+## HMS-FILESYSTEM-003 CodeBuddy 工作区初始化与收尾（2027-01-01）
+- 建立 `Development-CodeBuddy` 独立 Git 仓库（继承 Source 本地 `5d8c18e` 基线，分支 `dev/codebuddy-development`，origin 指向 GitHub），独立 `.venv`、`frontend/node_modules`、`Runtime\DevData\CodeBuddy`、测试端口 18110/18111。
+- 环境切换补齐 `data_dir` 身份校验与冷启动就绪确认，跨源仅放行只读 `/api/health`，修正正式环境 e2e 构造（隔离 shared 沙箱库）与过时数据库目录文案；重建 dist（`index-CRflO7Sz.js`）。
+- 审阅包脚本排除 `.git`/WAL/SHM/凭据/历史报告等，附提交清单、差异、测试结果与完整性校验。37 项定向测试（含真实 Chromium 5 项）通过；正式库 `data\hms.db` 只读未变。

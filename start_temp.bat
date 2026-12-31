@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 title HMS Creative Engine 0.7.0 临时环境
 set "HMS_ENVIRONMENT=temp"
-set "HMS_DATA_DIR=%~dp0..\Runtime\DevData\Integration"
+set "HMS_DATA_DIR=%~dp0..\Runtime\DevData\CodeBuddy"
 if not exist "%HMS_DATA_DIR%" mkdir "%HMS_DATA_DIR%"
 if not exist ".venv\Scripts\python.exe" (
   py -3.12 -m venv .venv || python -m venv .venv

@@ -1,13 +1,15 @@
 """Real-browser e2e for HMS-WORK-002: environment detection and switching.
 
-Runs two servers on independent ports (18094 / 18095) so a real temp server on
-18082 is never disturbed, each with its own throwaway HMS_DATA_DIR. Both servers
-advertise the e2e ports via HMS_FORMAL_PORT / HMS_TEMP_PORT so the switch UI
-navigates between them instead of the production fixed ports. The formal/temp
-production databases are never touched.
+Runs two servers on independent ports (18110 / 18111) so real servers on 8000
+and 18082 are never disturbed, each with its own throwaway HMS_DATA_DIR / test
+shared data dir. Both servers advertise the e2e ports and expected database
+paths via HMS_FORMAL_PORT / HMS_TEMP_PORT / HMS_FORMAL_DATA_DIR /
+HMS_TEMP_DATA_DIR so the switch UI navigates between them instead of the
+production fixed ports. The formal/temp production databases are never touched.
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,12 +23,12 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMP_PORT = int(os.environ.get("HMS_E2E_ENV_TEMP_PORT", "18094"))
-FORMAL_PORT = int(os.environ.get("HMS_E2E_ENV_FORMAL_PORT", "18095"))
+TEMP_PORT = int(os.environ.get("HMS_E2E_ENV_TEMP_PORT", "18110"))
+FORMAL_PORT = int(os.environ.get("HMS_E2E_ENV_FORMAL_PORT", "18111"))
 CHROMIUM = os.environ.get("CHROMIUM_PATH")
 SHOTS = Path(os.environ.get(
     "HMS_E2E_SHOT_DIR",
-    str(Path.home() / "orca" / "runtime" / "hms-trae-env" / "e2e-screenshots")))
+    str(ROOT.parent / "Runtime" / "TestTemp" / "CodeBuddy-env-e2e" / "e2e-screenshots")))
 
 SERVERS = {}
 TMP_DIRS = []
@@ -37,16 +39,32 @@ def _port_free(port):
         return s.connect_ex(("127.0.0.1", port)) != 0
 
 
-def _start_server(data_dir, port, mode):
+def _prepare_shared_db(data_dir):
+    """Copy the pilot batch DB into a throwaway shared-mode directory.
+
+    Never reads or writes the protected data/hms.db or the pilot source itself.
+    """
+    source = ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data" / "hms.db"
+    shutil.copyfile(source, Path(data_dir) / "hms.db")
+
+
+def _start_server(data_dir, port, mode, temp_data_dir, formal_data_dir):
     for p in (TEMP_PORT, FORMAL_PORT):
         if p == port and not _port_free(p):
             raise RuntimeError(f"端口 {p} 被占用，请先释放")
     env = {**os.environ,
-           "HMS_DATA_DIR": str(data_dir), "HMS_ENVIRONMENT": mode,
+           "HMS_ENVIRONMENT": mode,
            "HMS_UI_PORT": str(port),
            "HMS_TEMP_PORT": str(TEMP_PORT), "HMS_FORMAL_PORT": str(FORMAL_PORT),
+           "HMS_TEMP_DATA_DIR": str(temp_data_dir),
+           "HMS_FORMAL_DATA_DIR": str(formal_data_dir),
            "PYTHONUTF8": "1",
            "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")}
+    if mode == "formal":
+        _prepare_shared_db(data_dir)
+        env["HMS_E2E_SHARED_DATA_DIR"] = str(data_dir)
+    else:
+        env["HMS_DATA_DIR"] = str(data_dir)
     proc = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "tests._schema9_catalog_server:app",
                              "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env)
     base = f"http://127.0.0.1:{port}"
@@ -59,8 +77,9 @@ def _start_server(data_dir, port, mode):
         except OSError:
             time.sleep(.1)
             continue
-        assert health["data_mode"] == "custom"
+        assert health["data_mode"] == ("shared" if mode == "formal" else "custom")
         assert health["mode"] == mode
+        assert Path(health["data_dir"]).resolve() == Path(data_dir).resolve()
         break
     else:
         raise RuntimeError(f"{mode} 服务未就绪")
@@ -90,8 +109,10 @@ class EnvironmentSwitchE2ETests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory()
         cls.formal_dir = tempfile.TemporaryDirectory()
         TMP_DIRS.extend([cls.temp_dir, cls.formal_dir])
-        cls.temp_proc, cls.temp_base = _start_server(cls.temp_dir.name, TEMP_PORT, "temp")
-        cls.formal_proc, cls.formal_base = _start_server(cls.formal_dir.name, FORMAL_PORT, "formal")
+        cls.temp_proc, cls.temp_base = _start_server(
+            cls.temp_dir.name, TEMP_PORT, "temp", cls.temp_dir.name, cls.formal_dir.name)
+        cls.formal_proc, cls.formal_base = _start_server(
+            cls.formal_dir.name, FORMAL_PORT, "formal", cls.temp_dir.name, cls.formal_dir.name)
         SERVERS[TEMP_PORT] = cls.temp_proc
         SERVERS[FORMAL_PORT] = cls.formal_proc
 
@@ -137,6 +158,22 @@ class EnvironmentSwitchE2ETests(unittest.TestCase):
         self.assertEqual(by_key["formal"]["url"], f"http://127.0.0.1:{FORMAL_PORT}")
         status, body = _http_json(self.formal_base, "/api/environment/entries")
         self.assertEqual(body["current"], "formal")
+        self.assertEqual(Path(by_key["temp"]["data_dir"]).resolve(),
+                         Path(self.temp_dir.name).resolve())
+        self.assertEqual(Path(by_key["formal"]["data_dir"]).resolve(),
+                         Path(self.formal_dir.name).resolve())
+
+    def test_cross_origin_business_api_rejected(self):
+        req = Request(self.formal_base + "/api/health",
+                      headers={"Origin": self.temp_base})
+        with urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.headers.get("Access-Control-Allow-Origin"), self.temp_base)
+        for path in ("/api/entities", "/api/environment/entries"):
+            req = Request(self.formal_base + path, headers={"Origin": self.temp_base})
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 403)
 
     def test_launch_rejects_arbitrary_entry(self):
         status, body = _http_json(self.temp_base, "/api/environment/launch", {"entry": "calc.exe"})

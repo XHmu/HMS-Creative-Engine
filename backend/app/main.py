@@ -239,18 +239,29 @@ def request_validation_error(request,exc):
     if request.url.path.startswith("/api/v2/"):
         return JSONResponse({"code":422,"message":"Schema 9 request validation failed","details":{"errors":exc.errors()}},422)
     return JSONResponse({"detail":jsonable_encoder(exc.errors())},422)
+CROSS_ORIGIN_ALLOWED = {("GET", "/api/health"), ("OPTIONS", "/api/health")}
 @app.middleware("http")
 async def local_only(request:Request,call_next):
     if request.headers.get("host","").split(":")[0] not in ("127.0.0.1","localhost","testserver"):
         return JSONResponse({"detail":"仅允许本机访问"},403)
     origin=request.headers.get("origin")
     port = getattr(request.app.state, "listen_port", 8000)
+    cross_origin = False
     if origin:
         parsed_origin = urlparse(origin)
         if parsed_origin.scheme != "http" or parsed_origin.hostname not in ("127.0.0.1", "localhost"):
             return JSONResponse({"detail":"拒绝跨站请求"},403)
+        cross_origin = parsed_origin.port != port
+        if cross_origin and (request.method, request.url.path) not in CROSS_ORIGIN_ALLOWED:
+            return JSONResponse({"detail":"拒绝跨环境业务请求"},403)
+    if cross_origin and request.method == "OPTIONS":
+        return Response(status_code=204, headers={
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Vary": "Origin",
+        })
     response = await call_next(request)
-    if origin:
+    if cross_origin:
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
     return response
