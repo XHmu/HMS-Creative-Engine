@@ -14,7 +14,7 @@ from backend.app.core.config import shared_data_dir
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "backend" / "schema.sql"
 CONTRACT = ROOT / "HMS-Temp-Data" / "schema002-review" / "HMS-SCHEMA-002"
-CONTRACT_ZIP = ROOT.parent / "Assets" / "閲嶈璧勬簮" / "HMS-SCHEMA-002.zip"
+CONTRACT_ZIP = next((p for p in (ROOT.parent / "Assets").rglob("HMS-SCHEMA-002.zip")), ROOT.parent / "Assets" / "HMS-SCHEMA-002.zip")
 
 def contract_sql(name: str) -> str:
     local = CONTRACT / name
