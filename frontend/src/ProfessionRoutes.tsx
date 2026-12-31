@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type DragEvent, type PointerEvent} from 'react';
+import {Upload} from 'lucide-react';
 import './profession-routes.css';
 import {parseLossless,stringifyLossless} from './losslessJson';
 
@@ -204,7 +205,7 @@ export default function ProfessionRoutes({professionId,api,sources,readOnly=fals
         setGraph(redo[redo.length-1]);setRedo(redo.slice(0,-1));setUndo([...undo,data]);
       }}>重做</button>
       <button className="light" onClick={exportGraph}>导出路线 JSON</button>
-      <label>导入路线 JSON <input type="file" accept=".json,application/json" disabled={locked} onChange={e=>{
+      <label className="upload"><Upload size={16}/>导入路线 JSON<input aria-label="导入路线 JSON" type="file" accept=".json,application/json" disabled={locked} onChange={e=>{
         const file=e.target.files?.[0];e.target.value='';
         if(!file)return;
         void execute(async()=>{

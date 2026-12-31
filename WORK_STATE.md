@@ -18,3 +18,8 @@
 - 环境切换补齐 `data_dir` 身份校验与冷启动就绪确认，跨源仅放行只读 `/api/health`，修正正式环境 e2e 构造（隔离 shared 沙箱库）与过时数据库目录文案；重建 dist（`index-CRflO7Sz.js`）。
 - 审阅包脚本排除 `.git`/WAL/SHM/凭据/历史报告等，附提交清单、差异、测试结果与完整性校验。37 项定向测试（含真实 Chromium 5 项）通过；正式库 `data\hms.db` 只读未变。
 - 集成修复：`config.workspace_dev_data_dir()` 统一 `start_temp.bat`/`preview.bat` 与 `environment.py` 的隔离目录规则，移除公共 BAT 中的 `CodeBuddy` 硬编码；`preview.bat` 统一走 `start_temp.bat`（temp + custom 一致）。新增工作区路径隔离回归与真实 BAT 冷启动验证；正式库未启动未修改。
+
+## HMS-NIGHT-004 任务 A 前端视觉样式统一（2027-01-01）
+- 能力导入、副职业、原著资料导入表单统一到现有 `.form`/`.upload` 视觉体系；新增领域 `fieldset` 重置、堆叠表单与操作区、文件名、焦点与禁用状态样式；能力/副职业/原著候选文件选择统一为按钮式上传控件。
+- A4 有限修复：职业路线导入文件按钮与检查器表单控件样式；原著审计历史恢复文件按钮样式。
+- 重建 dist（`index-BHS4bxgs.js`/`index-Da2KAstH.css`）；真实 Chromium 验证三页面样式与交互通过，截图位于 `Runtime\TestTemp\CodeBuddy-night-004\A-styles`；既有副职业、人物+原著、职业路线 UI 脚本功能断言 PASS（Windows 临时目录 `.hms.lock` 清理退出码非 0 为测试环境清理问题）。

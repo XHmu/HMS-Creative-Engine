@@ -25,3 +25,12 @@
 .route-node .route-port{position:absolute;right:-10px;top:22px;width:22px;height:24px;padding:0;cursor:crosshair;touch-action:none}
 @media(max-width:1100px){.routes-workspace{grid-template-columns:minmax(0,1fr) minmax(165px,215px)}.routes-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center}.routes-tools p{width:100%}}
 @media(max-width:740px){.routes-workspace{grid-template-columns:minmax(0,1fr)}.routes-tools,.routes-inspector{grid-column:auto}}
+.routes-toolbar label:not(.upload){display:inline-flex;align-items:center;gap:.4rem;font-size:12px;color:#536779}
+.routes-toolbar .upload{padding:8px 12px}
+.routes-inspector label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#536779}
+.routes-inspector label:has(>input[type=checkbox]){flex-direction:row;align-items:center;gap:6px}
+.routes-inspector input:not([type=checkbox]):not([type=range]),.routes-inspector select,.routes-inspector textarea,.routes-tools select{width:100%;min-width:0;background:#f9fbfc;border:1px solid #d8e1e9;border-radius:7px;padding:10px;color:#24384b;font:inherit;font-size:12px}
+.routes-inspector textarea{min-height:72px;resize:vertical}
+.routes-inspector input:not([type=checkbox]):disabled,.routes-inspector select:disabled,.routes-inspector textarea:disabled,.routes-tools select:disabled{background:#eef2f6;color:#7c8b99;cursor:not-allowed;opacity:.8}
+.routes-inspector input[type=checkbox],.routes-toolbar input[type=range]{accent-color:#285a7b}
+.routes-inspector input[type=checkbox]{width:auto}

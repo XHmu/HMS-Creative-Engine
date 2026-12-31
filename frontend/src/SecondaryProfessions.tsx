@@ -1,4 +1,5 @@
 import {useState, type FormEvent} from 'react';
+import {Upload} from 'lucide-react';
 import {parseLossless,stringifyLossless} from './losslessJson';
 
 type Api = (path:string, method?:string, body?:unknown)=>Promise<any>;
@@ -73,7 +74,7 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
   }
 
   return <>
-    <section className="box">
+    <section className="box form">
       <h2>副职业编辑</h2>
       <label>编辑已有职业<select disabled={busy} value={existing} onChange={e=>{
         const id=e.target.value;
@@ -83,7 +84,7 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
       {notice&&<p role="status">{notice}</p>}
       {!editable&&<p>该职业资料只读或已配置主职业路线。</p>}
       <form className="form" onSubmit={submit}>
-        <fieldset disabled={busy||!editable}>
+        <fieldset className="form-stack" disabled={busy||!editable}>
           <div className="twocol">
             <label>副职业 ID<input required value={data.id} disabled={Boolean(existing)} pattern="[a-zA-Z0-9_-]{2,64}"
               onChange={e=>setData({...data,id:e.target.value})}/></label>
@@ -100,10 +101,10 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
             <label>证据等级<select value={data.profile.evidence_grade} onChange={e=>field('evidence_grade',e.target.value)}>
               {['A','B','C','D','E'].map(grade=><option key={grade}>{grade}</option>)}
             </select></label>
-            <label>解锁条件<textarea value={data.profile.requirements} onChange={e=>field('requirements',e.target.value)}/></label>
-            <label>职业效果<textarea value={data.profile.effects} onChange={e=>field('effects',e.target.value)}/></label>
+            <label>解锁条件<textarea rows={3} value={data.profile.requirements} onChange={e=>field('requirements',e.target.value)}/></label>
+            <label>职业效果<textarea rows={3} value={data.profile.effects} onChange={e=>field('effects',e.target.value)}/></label>
           </div>
-          {data.profile.stages.map((stage,index)=><div className="inlineform" key={index}>
+          {data.profile.stages.map((stage,index)=><div className="inlineform stage-row" key={index}>
             <label>成长阶段名称<input required value={stage.name} onChange={e=>field('stages',data.profile.stages.map((item,i)=>i===index?{...item,name:e.target.value}:item))}/></label>
             <label>阶段等级上限<input type="number" min={1} max={10000} value={stage.max_level??''} onChange={e=>{
               const cap=e.target.value===''?null:e.target.valueAsNumber;
@@ -111,27 +112,28 @@ export default function SecondaryProfessions({api,items,sources,onSaved}:{
             }}/></label>
             <button type="button" className="light" onClick={()=>field('stages',data.profile.stages.filter((_,i)=>i!==index))}>移除成长阶段</button>
           </div>)}
-          <button type="button" className="light" disabled={data.profile.stages.length>=30}
-            onClick={()=>field('stages',[...data.profile.stages,{name:'',max_level:null}])}>添加成长阶段</button>
-          <button type="submit">保存副职业</button>
+          <div className="form-actions">
+            <button type="button" className="light" disabled={data.profile.stages.length>=30}
+              onClick={()=>field('stages',[...data.profile.stages,{name:'',max_level:null}])}>添加成长阶段</button>
+            <button type="submit">保存副职业</button>
+          </div>
         </fieldset>
       </form>
-      {existing&&<button className="light" disabled={busy||!editable} onClick={download}>导出当前表单 JSON</button>}
+      {existing&&<div className="form-actions"><button className="light" disabled={busy||!editable} onClick={download}>导出当前表单 JSON</button></div>}
     </section>
     <section className="box">
       <h2>副职业批量导入</h2>
-      <label>副职业文件 <input type="file" accept=".json,.csv,application/json,text/csv" disabled={busy} onChange={e=>{
+      <div className="file-picker"><label className="upload"><Upload size={16}/>副职业文件<input aria-label="副职业文件" type="file" accept=".json,.csv,application/json,text/csv" disabled={busy} onChange={e=>{
         const uploaded=e.target.files?.[0];
         setFile(undefined);setReport(undefined);setError('');
         if(uploaded) void run(async()=>setFile({name:uploaded.name,
           format:uploaded.name.toLowerCase().endsWith('.csv')?'csv':'json',content:await uploaded.text()}));
-      }}/></label>
-      <p>{file?.name}</p>
-      <button disabled={busy||!file} onClick={()=>void batch(false)}>预览副职业导入</button>
+      }}/></label><p className={'file-name'+(file?'':' empty')}>{file?.name||'尚未选择文件'}</p></div>
+      <div className="form-actions"><button disabled={busy||!file} onClick={()=>void batch(false)}>预览副职业导入</button></div>
       {report&&<>
         <p role="status">{report.committed?'批次已写入':'批次预览'} · {Object.entries(report.counts).map(([key,count])=>labels[key]+' '+count).join(' · ')}</p>
         {!report.committed&&!report.counts.invalid&&!report.counts.conflict&&report.counts.new+report.counts.update>0&&
-          <button disabled={busy} onClick={()=>{if(confirm('确认写入此副职业批次？'))void batch(true)}}>确认写入副职业批次</button>}
+          <div className="form-actions"><button disabled={busy} onClick={()=>{if(confirm('确认写入此副职业批次？'))void batch(true)}}>确认写入副职业批次</button></div>}
         <ul>{report.records.map(row=><li key={row.index}>
           第 {row.index} 条 · {labels[row.status]} {row.name||row.id} {row.message}
           {row.profile&&<details><summary>配置预览</summary><pre>{stringifyLossless(row.profile,null,2)}</pre></details>}
