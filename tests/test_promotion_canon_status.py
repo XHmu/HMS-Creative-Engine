@@ -141,6 +141,42 @@ class CanonStatusAuthoritativeGraphTests(unittest.TestCase):
             self.assertIsNone(pcs.canon_status_transition_error(current, None))
 
 
+class CanonStatusApprovalLinkageDraftTests(unittest.TestCase):
+    """Phase-15 draft role/approval_reference linkage matrix (contract-only).
+
+    The draft matrix is documented in
+    docs/review/HMS-PARALLEL-015/canon_status-证据与审批联动矩阵.md §4.1 and
+    anchored in code as CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT. It is
+    DRAFT / NOT ENFORCED pending owner confirmation: the enforcement placeholder
+    CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL must stay empty so existing
+    dry-run / sandbox behavior is unchanged.
+    """
+
+    def test_enforcement_placeholder_is_empty(self):
+        # Not enforced: no transition may block on approval until confirmed.
+        self.assertEqual(pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL, frozenset())
+
+    def test_draft_matrix_is_populated(self):
+        self.assertTrue(pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT)
+
+    def test_draft_edges_are_all_legal_transitions(self):
+        # Sanity: the draft only references edges that are legal in the
+        # authoritative graph (it must not propose approving an illegal edge).
+        for current, proposed in pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT:
+            self.assertTrue(
+                pcs.is_legal_canon_status_transition(current, proposed),
+                f"draft edge {current!r} -> {proposed!r} must be a legal transition")
+            allowed = pcs.CANON_STATUS_TRANSITIONS.get(current, set())
+            self.assertIn(proposed, allowed)
+
+    def test_draft_matrix_does_not_affect_legality_check(self):
+        # is_legal_canon_status_transition must ignore the draft matrix entirely:
+        # a draft-requiring edge is legal purely on the value graph.
+        for current, proposed in pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT:
+            self.assertTrue(pcs.is_legal_canon_status_transition(current, proposed))
+            self.assertIsNone(pcs.canon_status_transition_error(current, proposed))
+
+
 class CanonStatusSimulationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -256,6 +292,42 @@ class CanonStatusSimulationTests(unittest.TestCase):
                         "missing source evidence must block a status-change candidate")
         # 不写入、不自动推进：canon_status 保持不变
         self.assertEqual(self._canon_status(sandbox), before)
+
+    def test_draft_approval_requiring_transition_applies_without_enforcement(self):
+        # Phase-15 invariant: the draft role/approval_reference linkage matrix is
+        # NOT enforced. A transition that the draft proposes to require an
+        # approved approval_reference (e.g. disputed->verified, verified->
+        # deprecated) must still apply in the sandbox when evidence is sufficient,
+        # because enforcement is disabled (CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL
+        # is empty). This locks that dry-run / sandbox pass behavior is unchanged.
+        draft = pcs.CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT
+        target = next((p for c, p in draft if c == self.current_status), None)
+        if target is None:
+            self.skipTest(f"no draft approval-requiring edge from current={self.current_status}")
+        staging = self._staging_copy("cs_draft_staging.db")
+        with closing(sqlite3.connect(staging)) as db:
+            _insert_asset(db, "a" * 64, "char-cs-draft", "cd", {"name": "壬"},
+                          [{"source_id": self.source_id}])
+            _insert_rev(db, "char-cs-draft", 1, {"name": "壬", "canon_status": target},
+                        "accepted", "ok")
+            db.execute(
+                "INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,"
+                "original_label,target_entity_id,status,reason) VALUES(?,?,?,?,?,?,?,?)",
+                ("char-cs-draft", 1, "primary", 0, "壬", self.entity_id, "confirmed", "match"))
+            db.commit()
+        sandbox = self._fresh_sandbox("cs_draft_sandbox.db")
+        r, code = psf.run_simulation(staging_db=staging, sandbox_db=sandbox,
+                                     selection_spec="asset_id=char-cs-draft", manifest_path=None,
+                                     expected_revisions=None, environment="sandbox",
+                                     operator="dsh", reason="r", require_schema9=True, **AUTH)
+        self.assertEqual(code, psf.EXIT_OK)
+        cand = r["candidates"][0]
+        # No approval enforcement: legal + sufficient evidence -> ready/applied.
+        self.assertEqual(cand["decision"], "ready")
+        self.assertEqual(cand["result"], "applied")
+        # Writes the candidate-requested value (no auto-advance), proving the
+        # draft matrix did not block it.
+        self.assertEqual(self._canon_status(sandbox), target)
 
 
 if __name__ == "__main__":

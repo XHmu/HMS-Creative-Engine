@@ -82,11 +82,26 @@ def canon_status_transition_error(current: str | None, proposed: str | None) -> 
             f"流转图见 docs/review/HMS-PARALLEL-013/canon-status-状态机合同.md）")
 
 
-# Transitions that require an approval + a specific role are NOT enforced in
-# this phase. The U-11 role matrix is defined in the phase-13 contract but role
-# enablement still requires the authentication system to be approved and
-# isolated-tested (decision #2/#5); approval_reference external queries are not
-# enabled (decision #5). Reserved for future use once those approvals land:
-CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL: frozenset[tuple[str, str]] = frozenset({
-    # e.g. ("disputed", "verified") — to be wired when role/approval is enabled.
+# Enforcement placeholder: transitions that require an approved approval_reference
+# (+ a specific role) at write-execution time. MUST remain empty until the phase-15
+# draft matrix below is confirmed by ChatGPT/owner AND the auth + approval-query
+# enablement preconditions are met (see docs/review/HMS-PARALLEL-015/). Keeping
+# this empty guarantees existing dry-run / sandbox behavior is unchanged: no
+# role/approval linkage is enforced, and a legal, evidence-sufficient transition
+# still applies even without an approved approval_reference. Nothing in this
+# module reads this constant today.
+CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL: frozenset[tuple[str, str]] = frozenset()
+
+# Phase-15 DRAFT linkage matrix — anchored in code so the contract doc and code
+# stay in sync. See docs/review/HMS-PARALLEL-015/canon_status-证据与审批联动矩阵.md
+# §4.1. DRAFT / NOT ENFORCED / PENDING OWNER CONFIRMATION: must NOT be read by any
+# validation path until confirmed and enablement preconditions are met. Every edge
+# here is a legal transition in CANON_STATUS_TRANSITIONS (locked by test).
+CANON_STATUS_TRANSITIONS_REQUIRING_APPROVAL_DRAFT: frozenset[tuple[str, str]] = frozenset({
+    ("proposed", "verified"),
+    ("inferred", "verified"),
+    ("verified", "disputed"),
+    ("verified", "deprecated"),
+    ("disputed", "verified"),
+    ("disputed", "deprecated"),
 })
