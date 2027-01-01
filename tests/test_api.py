@@ -39,7 +39,7 @@ class FoundationTests(unittest.TestCase):
 
     def test_health_reports_data_counts(self):
         payload = self.client.get("/api/health").json()
-        self.assertEqual(payload["version"], "0.7.0-dev")
+        self.assertEqual(payload["version"], "0.8.0-dev")
         self.assertEqual(payload["schema_version"], 8)
         self.assertTrue({
             "entities", "source_references", "character_snapshots",
@@ -148,7 +148,7 @@ class FoundationTests(unittest.TestCase):
                 v=c.get(entity_url).json();path += "?expected_version="+str(v["current_version"])+"&expected_revision="+v["revision_token"]
             r=c.request(method,path,json=body) if body is not None else c.request(method,path)
             self.assertLess(r.status_code,300,r.text);return r.json()
-        self.assertEqual(call("GET","/api/health")["version"],"0.7.0-dev")
+        self.assertEqual(call("GET","/api/health")["version"],"0.8.0-dev")
         self.assertEqual(call("GET","/api/entities/old_character")["name"],"旧版资料")
         self.assertTrue(any("pre-upgrade" in b["name"] for b in call("GET","/api/backups")))
         self.assertTrue(any("auto" in b["name"] for b in call("GET","/api/backups")))

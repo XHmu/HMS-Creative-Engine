@@ -132,7 +132,7 @@ def main(workflow=browser_workflow):
                     continue
                 assert health["data_mode"] == "custom"
                 assert Path(health["data_dir"]).resolve() == Path(temp).resolve()
-                assert health["version"] == "0.7.0-dev"
+                assert health["version"] == "0.8.0-dev"
                 break
             else:
                 raise RuntimeError("测试服务未就绪")
