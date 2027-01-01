@@ -25,9 +25,10 @@ def _float(token: str) -> float:
         raise ValueError(f"non-finite JSON number: {token}")
     if exact != 0 and value == 0:
         raise ValueError(f"JSON number underflows without lossless representation: {token}")
-    # Decimal(str(value)) catches rounded decimal literals while allowing the
-    # ordinary short literals used by existing payloads.
-    if Decimal(str(value)) != exact and abs(exact) >= Decimal("1e15"):
+    # Reject every decimal whose original token cannot be represented by the
+    # resulting Python float.  This catches both large and ordinary-looking
+    # literals such as 0.1234567890123456789 without silently changing data.
+    if Decimal(str(value)) != exact:
         raise ValueError(f"JSON number loses precision: {token}")
     return value
 

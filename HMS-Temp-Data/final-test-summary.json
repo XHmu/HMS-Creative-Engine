@@ -1,0 +1,4 @@
+﻿HMS-DATA-ENGINE-002 final regression
+Command: venv python -m unittest discover -s tests with HMS_DATA_DIR=Runtime/DevData/Codex/final-regression
+Ran 343 tests, failures=2, errors=55, skipped=2.
+Failures/errors are environment and fixture availability issues in this detached workspace. Protected Staging fixture is absent under workspace-relative paths and environment tests require the HMS-Creative-Engine workspace root. D-G targeted tests passed earlier. Frontend npm run build passed after npm install.
