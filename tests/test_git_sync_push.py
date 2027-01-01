@@ -82,6 +82,22 @@ class GitSyncPushTests(unittest.TestCase):
         remote_after = git(self.remote, 'rev-parse', '--verify', '--quiet', 'refs/heads/feat', check=False)
         self.assertNotEqual(remote_after.returncode, 0, 'forbidden commit must not reach remote')
 
+    def test_forbidden_path_committed_then_deleted_is_rejected(self):
+        self._feature()
+        (self.repo / 'data').mkdir()
+        (self.repo / 'data' / 'leak.txt').write_text('secret\n', encoding='utf-8')
+        git(self.repo, 'add', 'data/leak.txt')
+        git(self.repo, 'commit', '-q', '-m', 'add forbidden')
+        git(self.repo, 'rm', '-q', 'data/leak.txt')
+        git(self.repo, 'commit', '-q', '-m', 'remove forbidden')
+        remote_has = git(self.remote, 'rev-parse', '--verify', '--quiet', 'refs/heads/feat', check=False)
+        self.assertNotEqual(remote_has.returncode, 0)
+        r = run_ps(self.repo, 'push')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('禁止路径', r.stdout)
+        remote_after = git(self.remote, 'rev-parse', '--verify', '--quiet', 'refs/heads/feat', check=False)
+        self.assertNotEqual(remote_after.returncode, 0, 'forbidden history must not reach remote')
+
     def test_push_other_branch_rejected_fail_closed(self):
         self._feature('feat-a')
         git(self.repo, 'checkout', '-q', '-b', 'feat-b')

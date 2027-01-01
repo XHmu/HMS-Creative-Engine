@@ -43,9 +43,16 @@ function RequireSafePush([string]$Target){
   try { $targetSha=(git rev-parse --verify --quiet $Target 2>$null).Trim() } catch {}
   if(-not $targetSha){ Write-Host "STOP: 无法解析待推送分支 $Target 的提交对象。"; exit 5 }
   $base=PushBase $Target
+  # 扫描 base..Target 全历史改动路径（含先提交后删除），仅看最终差异会漏掉已删除的敏感文件。
   $bad=@()
-  try { $bad=@(git diff --name-only "$base..$Target" 2>$null | Where-Object { $_ -match $script:ForbiddenPath }) } catch {}
-  if($bad.Count -gt 0){ Write-Host 'STOP: 待推送提交包含禁止路径：'; $bad; exit 4 }
+  $logExit=0
+  try {
+    $paths=git log --name-only --pretty=format: "$base..$Target" 2>$null
+    $logExit=$LASTEXITCODE
+    $bad=@($paths | Where-Object { $_ -and ($_.Trim() -match $script:ForbiddenPath) } | Sort-Object -Unique)
+  } catch { $logExit=1 }
+  if($logExit -ne 0){ Write-Host 'STOP: 无法扫描待推送提交历史，fail-closed 拒绝推送。'; exit 5 }
+  if($bad.Count -gt 0){ Write-Host 'STOP: 待推送提交历史包含禁止路径：'; $bad; exit 4 }
 }
 
 switch($Action){
