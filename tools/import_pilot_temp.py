@@ -1,5 +1,5 @@
 """Import the supplied PILOT JSONL package into an isolated HMS data directory."""
-import json, os, sqlite3, sys
+import json, os, shutil, sqlite3, sys
 from contextlib import closing
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,6 +8,22 @@ from backend.app.services.lossless_json import loads as strict_json_loads
 PACKAGE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "HMS-PILOT-001-100-完整数据交付包"
 DATA = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "Staging" / "batches" / "pilot-001-100" / "data"
 
+FORMAL_DB = Path(r"D:\Documents\HMS-Creative-Engine\data\hms.db").resolve()
+
+def validate_target(data: Path) -> Path:
+    data = data.resolve()
+    if data == ROOT.resolve() or data == ROOT.parent.resolve():
+        raise ValueError("refusing project root as import target")
+    if data.name.lower() != "data" or data.parent.name.lower() not in {"pilot-001-100", "staging", "runtime", "devdata"}:
+        raise ValueError(f"import target must be an isolated data directory: {data}")
+    db = (data / "hms.db").resolve()
+    if db == FORMAL_DB or (db.parent.name.lower() == "data" and db.parent.parent.name.lower() == "hms-creative-engine"):
+        raise ValueError("formal database path is protected")
+    for suffix in ("", "-wal", "-shm"):
+        if Path(str(db) + suffix).exists() and suffix in ("-wal", "-shm"):
+            raise ValueError("active target database WAL/SHM files require a quiescent database")
+    return db
+
 def read(path):
     return [strict_json_loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -15,9 +31,11 @@ def integer_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 def main():
+    db = validate_target(DATA)
     DATA.mkdir(parents=True, exist_ok=True)
-    db = DATA / "hms.db"
     candidate = DATA / "hms.db.importing"
+    if any(Path(str(candidate) + suffix).exists() for suffix in ("-wal", "-shm")):
+        raise ValueError("stale candidate WAL/SHM files require manual cleanup")
     candidate.unlink(missing_ok=True)
     db = candidate
     c = sqlite3.connect(db)
@@ -104,12 +122,25 @@ def main():
         c.close(); candidate.unlink(missing_ok=True); raise RuntimeError("pilot import validation failed")
     c.close()
     conflict_output.write_text(json.dumps(conflicts,ensure_ascii=False,indent=2),encoding="utf-8")
-    if (DATA / "hms.db").exists():
+    old_copy = DATA / "hms.db.before-pilot-import"
+    if db.exists():
         from backend.app.services.storage import make_backup
-        make_backup(DATA / "hms.db", DATA / "backups", "pilot-pre-import")
-    os.replace(candidate, DATA / "hms.db")
-    os.replace(raw_output, DATA / "pilot_raw_records.jsonl")
-    os.replace(conflict_output, DATA / "pilot_conflicts.json")
-    print(json.dumps({"database":str(DATA / "hms.db"),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(DATA / "pilot_raw_records.jsonl"),"conflicts":len(conflicts)},ensure_ascii=False))
+        make_backup(db, DATA / "backups", "pilot-pre-import")
+        shutil.copy2(db, old_copy)
+    try:
+        os.replace(candidate, db)
+        os.replace(raw_output, DATA / "pilot_raw_records.jsonl")
+        os.replace(conflict_output, DATA / "pilot_conflicts.json")
+    except Exception:
+        if old_copy.exists():
+            os.replace(old_copy, db)
+        else:
+            db.unlink(missing_ok=True)
+        candidate.unlink(missing_ok=True)
+        raw_output.unlink(missing_ok=True); conflict_output.unlink(missing_ok=True)
+        raise
+    finally:
+        old_copy.unlink(missing_ok=True)
+    print(json.dumps({"database":str(db),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(DATA / "pilot_raw_records.jsonl"),"conflicts":len(conflicts)},ensure_ascii=False))
 if __name__ == "__main__": main()
 

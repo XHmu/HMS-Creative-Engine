@@ -1,0 +1,4 @@
+﻿HMS-DATA-ENGINE-002 Codex review bundle
+A-G engineering work is complete on dev/codex-data-engine-fix. Commits include 42c1fa0, d2a5000, 6984b04, 8243d7c, 38bce07.
+Pilot isolated import completed with integrity_check ok and zero foreign key violations. Formal database read-only checks before and after regression were identical with SHA256 A68970C4C0C2B4080E35231A7D4D67C979B0E448DBD1F9D3D769874B2BB2985D, size 303104, user_version 8, table count 28, integrity ok.
+Full unittest recorded 343 tests, 2 failures, 55 errors, 2 skipped due detached workspace root and missing workspace-relative Staging fixture. Token statistics and exact quota usage are unavailable from accessible logs. Remaining external decisions are stage_key display semantics, staging-to-formal promotion, and Schema 9 formal migration approval.
