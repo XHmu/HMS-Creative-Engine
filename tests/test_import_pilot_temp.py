@@ -4,10 +4,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "import_pilot_temp.py"
+from tools.import_pilot_temp import publish_files
 
 class PilotImportPublicationTests(unittest.TestCase):
     def package(self, root, complete=True):
@@ -54,3 +56,31 @@ class PilotImportPublicationTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(db.read_bytes(), before)
             self.assertFalse((data / "hms.db.importing").exists())
+
+    def test_publish_failure_restores_database_and_both_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for existing in ("hms.db", "pilot_raw_records.jsonl", "pilot_conflicts.json"):
+                (root / existing).write_text("old-" + existing, encoding="utf-8")
+            candidate = root / "hms.db.importing"; raw = root / "pilot_raw_records.jsonl.importing"; conflicts = root / "pilot_conflicts.json.importing"
+            candidate.write_text("new-db", encoding="utf-8"); raw.write_text("new-raw", encoding="utf-8"); conflicts.write_text("new-conflicts", encoding="utf-8")
+            original_replace = __import__("tools.import_pilot_temp", fromlist=["os"]).os.replace
+            failed = {"value": False}
+            def replace(source, target):
+                if str(target).endswith("pilot_conflicts.json") and not failed["value"]:
+                    failed["value"] = True
+                    raise OSError("injected publication failure")
+                return original_replace(source, target)
+            with patch("tools.import_pilot_temp.os.replace", side_effect=replace):
+                with self.assertRaises(OSError):
+                    publish_files(candidate, root / "hms.db", raw, root / "pilot_raw_records.jsonl", conflicts, root / "pilot_conflicts.json")
+            for name in ("hms.db", "pilot_raw_records.jsonl", "pilot_conflicts.json"):
+                self.assertEqual((root / name).read_text(encoding="utf-8"), "old-" + name)
+
+    def test_rejected_target_does_not_delete_preexisting_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); data = root / "unsafe" / "not-data"; data.mkdir(parents=True)
+            candidate = data / "hms.db.importing"; candidate.write_text("keep", encoding="utf-8")
+            result = self.run_import(root / "missing-package", data)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(candidate.read_text(encoding="utf-8"), "keep")
