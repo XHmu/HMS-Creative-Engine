@@ -1,17 +1,31 @@
 # HMS Creative Engine 开发工具链
 
-- 涉及 GitHub 远端查询、分支信息和 PR 审查时，优先使用已配置的 GitHub MCP。
-- 本地 Git 提交和标准推送继续使用 Git，不使用 MCP 文件上传替代 Git 历史同步。
-- 涉及前端功能验证时，优先使用 Playwright MCP 或项目已有的浏览器自动化能力。
-- 涉及 React、TypeScript、Vite、FastAPI、Python、Playwright 等第三方库接口时，优先使用 Context7 查询对应版本文档。
-- MCP 不可用时使用安全替代方法，并在交接记录中说明限制。
-- MCP 不得绕过正式数据库保护、临时环境隔离或 Git 安全规则。
-- 单个 MCP 不可用时继续推进其他不受影响的开发工作。
+## MCP 使用
+- GitHub 远端查询/分支/PR 审查优先用已配置的 GitHub MCP；本地 Git 提交与标准推送仍用 Git，不用 MCP 替代历史同步。
+- 前端功能验证优先用 Playwright MCP 或项目已有浏览器自动化。
+- React/TS/Vite/FastAPI/Python/Playwright 等第三方接口优先用 Context7 查版本文档。
+- MCP 不可用时用安全替代并在交接说明限制；单个 MCP 不可用继续推进其他不受影响的工作。
+- MCP 不得绕过正式库保护、临时环境隔离或 Git 安全规则。
 
-## 低消耗开发工作流（HMS-WORKFLOW-002）
-- 每轮开工只读：本文件、`WORK_STATE.md`、`TASK_QUEUE.md`、`DECISIONS.md`、对应任务与必要源码；不读完整群聊历史、历史审阅包、全书数据包和无关源码。
-- 只做当前任务队列中的任务；完成后更新 `WORK_STATE.md`（≤1000 字）与对应任务条目。
-- 长输出/完整 diff/测试日志写本地文件，不整段贴入对话；定向测试优先，模块回归次之，全量测试仅集成/高风险时做；禁止删减或跳过失败测试。
-- 不重复生成高度重复的进度报告、合同、检查清单、审阅包；交接只写：提交、修改成果、测试结果、阻塞、下一任务。
-- 常规任务上下文目标 3～5 万 tokens；接近预算时保存进度并结束会话；每轮保留明确 Git 提交并普通推送开发分支。
-- 安全红线：正式库 `D:\Documents\HMS-Creative-Engine\data\hms.db` 只读，未经 owner 书面批准不得迁移/正式入库/改数据架构；不启用真实认证/外部查询/在线升级/自动推进。
+## 低消耗工作流（HMS-WORKFLOW-002）
+- 每轮只读：本文件、`WORK_STATE.md`、`TASK_QUEUE.md`、`DECISIONS.md`、对应任务与必要源码；不读群聊历史、历史审阅包、全书数据包、无关源码。
+- 只做队列中当前任务；完成后更新 `WORK_STATE.md`（≤1000 字）与对应任务条目。
+- 长输出/完整 diff/测试日志写本地文件，不整段贴对话；定向测试优先，模块回归次之，全量仅集成/高风险时做；禁止删减或跳过失败测试。
+- 不重复生成进度报告/合同/检查清单/审阅包；交接只写：提交、修改成果、测试结果、阻塞、下一任务。
+- 常规任务上下文目标 3～5 万 tokens；接近预算保存进度并结束会话；每轮保留明确 Git 提交并普通推送开发分支。
+
+## 安全红线（长期规则）
+- 正式库 `data\hms.db`、recovery-backups、RAW/原著/Pilot 数据、有效合同、Git 元数据只读，不得改动或删除；禁止 `git clean/reset/prune` 与 force push。
+- 未经 owner 书面批准不得迁移/正式入库/改数据架构；不启用真实认证/外部查询/在线升级/自动推进。
+
+## 工具复用优先（一个能力只维护一份权威实现）
+- `scripts/`：环境检查与测试入口（check-env / check-network / setup-dev / restore-dev / run-tests）。详见 `scripts/README.md`。
+- `tools/`：工程与审阅工具（git-sync、package_codex_review_bundle、只读审计、PILOT/canon/schema 隔离工具）。参数/依赖/限制见各脚本 `--help` 与 `tools/README.md`。
+- `Automation\usage-stat\usage.ps1`（仓库外，协调助理维护）：公共用量统计脚本，含 README，支持 `-NamePattern` 适配各 Bot 日志。
+- 详细参数、依赖、使用限制在上述 README/`--help` 按需读取，不在此重复。
+
+## 用量统计
+- Codex/CodeBuddy/各 Bot：由 `Automation\usage-stat\usage.ps1`（只读本地日志）覆盖；协调侧消耗由协调助理汇报。
+- TRAE：会话日志在 `~/.trae/cli`（只读统计），无积分换算字段，如实注明、不推算。
+
+> 本轮测试结果与临时状态写入 `WORK_STATE.md`，不留存本文件。
