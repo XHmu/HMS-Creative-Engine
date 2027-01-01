@@ -17,6 +17,7 @@ const VALUE_STATUS:Row={known:'已知',explicit_zero:'明确为零',unknown:'未
 const ASSERTION:Row={canon_explicit:'原著明确',inference:'推导',fanon_approved:'二创认可',simulation_assumption:'模拟假设',legacy_unknown:'遗留未知'};
 const OBS_REVIEW:Row={unreviewed:'未审核',verified:'已核实',disputed:'有争议',rejected:'已否决',superseded:'已取代'};
 const DISPOSITION:Row={unreviewed:'未审核',needs_review:'待人工审核',accepted:'已接受',duplicate:'重复',rejected:'已拒绝',unsupported:'不支持'};
+const BUSINESS_CATEGORY_LABELS:Row={character:'人物',profession:'职业',ability:'技能/能力',equipment:'装备',item:'物品',skill:'技能',growth:'成长/获得',observation:'观察资料',review:'审核问题',legacy:'遗留',entity_candidate:'候选实体',race:'种族',organization:'组织',faction:'势力',location:'地点',creature:'生物',technology:'科技',quest:'任务',mechanism:'机制',concept:'概念'};
 const EVIDENCE_ROLE:Row={supports:'支持',contradicts:'矛盾',context:'背景'};
 const VERIFICATION:Row={verified:'已核验',unverified:'未核验',transcribed:'已转录待核对',derived:'推导'};
 const DIRECTION:Row={directed:'单向',bidirectional:'双向'};
@@ -120,7 +121,7 @@ function ObsEvidenceBlock({loading,error,sources,sourceDetail,sourceDetailError,
 }
 function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onClear,onClearObs}:{
   facets:Row|null;loading:boolean;error:string;stagingEnabled:boolean;
-  active:{entityType:string;continuityId:string;identityStatus:string;disposition:string;kind:string;obsReview:string};
+  active:{entityType:string;continuityId:string;identityStatus:string;disposition:string;kind:string;businessCategory:string;obsReview:string};
   onPick:(section:string,key:string)=>void;onClear:()=>void;onClearObs:()=>void;
 }){
   const tlabel=Object.fromEntries(ENTITY_TYPES.map(t=>[t.key,t.label]));
@@ -135,6 +136,7 @@ function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onCl
       <div>身份状态：{(facets.entities?.by_identity??[]).map((x:Row)=><Chip key={x.key} label={labelOf(IDENTITY,x.key)} count={x.count} active={active.identityStatus===x.key} onClick={()=>onPick('identity',x.key)} title={x.key}/>)}</div>
     </div>
     {stagingEnabled&&<div className="inset"><b>审核资产</b> · 共 {facets.staging?.total??0}
+      <div>业务分类：{(facets.staging?.by_business_category??[]).map((x:Row)=><Chip key={x.key} label={labelOf(BUSINESS_CATEGORY_LABELS,x.key)} count={x.count} active={active.businessCategory===x.key} onClick={()=>onPick('business_category',x.key)} title={x.key}/>)}</div>
       <div>审核状态：{(facets.staging?.by_disposition??[]).map((x:Row)=><Chip key={x.key} label={labelOf(DISPOSITION,x.key)} count={x.count} active={active.disposition===x.key} onClick={()=>onPick('disposition',x.key)} title={x.key}/>)}</div>
       <div>类型：{(facets.staging?.by_kind??[]).map((x:Row)=><Chip key={x.key} label={x.key} count={x.count} active={active.kind===x.key} onClick={()=>onPick('kind',x.key)}/>)}</div>
     </div>}
@@ -182,7 +184,7 @@ export default function Schema9Catalog({api}:{api:Api}){
 
   const [staging,setStaging]=useState<Row[]>([]),[stagingTotal,setStagingTotal]=useState(0);
   const [stagingOffset,setStagingOffset]=useState(0);
-  const [sf,setSf]=useState({kind:'',unit:'',disposition:'',q:''});
+  const [sf,setSf]=useState({kind:'',unit:'',disposition:'',q:'',chapter:'',business_category:''});
   const [stagingLoading,setStagingLoading]=useState(false),[stagingError,setStagingError]=useState('');
   const [selectedAsset,setSelectedAsset]=useState<Row|null>(null);
   const [revisions,setRevisions]=useState<Row[]>([]),[revisionsLoading,setRevisionsLoading]=useState(false),[revisionsError,setRevisionsError]=useState('');
@@ -242,7 +244,7 @@ export default function Schema9Catalog({api}:{api:Api}){
     setStagingLoading(true);setStagingError('');
     try{
       const p=new URLSearchParams();
-      if(sf.kind)p.set('kind',sf.kind);if(sf.unit)p.set('unit',sf.unit);if(sf.disposition)p.set('disposition',sf.disposition);if(sf.q)p.set('q',sf.q);
+      if(sf.kind)p.set('kind',sf.kind);if(sf.unit)p.set('unit',sf.unit);if(sf.disposition)p.set('disposition',sf.disposition);if(sf.q)p.set('q',sf.q);if(sf.chapter)p.set('chapter',sf.chapter);if(sf.business_category)p.set('business_category',sf.business_category);
       p.set('limit',String(SLIMIT));p.set('offset',String(stagingOffset));
       const r=await api('/v2/staging/assets?'+p.toString());
       if(reqId!==stagingReqId.current)return;
@@ -415,11 +417,12 @@ export default function Schema9Catalog({api}:{api:Api}){
     else if(section==='identity'){setIdentityStatus(key);setOffset(0);entityListRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}
     else if(section==='disposition'){setSf(s=>({...s,disposition:key}))}
     else if(section==='kind'){setSf(s=>({...s,kind:key}))}
+    else if(section==='business_category'){setSf(s=>({...s,business_category:s.business_category===key?'':key}))}
     else if(section==='observation'){setObsListFilter(key);setObsListOffset(0)}
   },[]);
   const clearEntityFilters=useCallback(()=>{setQ('');setEntityType('');setContinuityId('');setIdentityStatus('');setOffset(0)},[]);
   const clearObsFilter=useCallback(()=>{setObsListFilter('');setObsList([]);setExpandedObs(null);setObsSources([]);setSourcesError('');setSourceDetail(null);setSourceDetailError('');sourceDetailReqId.current++},[]);
-  const facetActive={entityType,continuityId,identityStatus,disposition:sf.disposition,kind:sf.kind,obsReview:obsListFilter};
+  const facetActive={entityType,continuityId,identityStatus,disposition:sf.disposition,kind:sf.kind,businessCategory:sf.business_category,obsReview:obsListFilter};
 
   return <section className="box">
     <div className="heading"><div><h2>Schema 9 资料目录</h2><p>查询连续性、统一实体、观察记录与临时审核资产。</p></div><button className="light" onClick={()=>void loadSchema()}>刷新</button></div>
@@ -474,17 +477,19 @@ export default function Schema9Catalog({api}:{api:Api}){
       {schema.staging_enabled&&<>
         <details className="inset" open><summary>临时审核资产 {stagingTotal}</summary>
           <div className="row">
-            <label>类型 <input value={sf.kind} onChange={e=>setSf(s=>({...s,kind:e.target.value}))} placeholder="如 candidate"/></label>
-            <label>单元 <input value={sf.unit} onChange={e=>setSf(s=>({...s,unit:e.target.value}))} placeholder="unit"/></label>
+            <label>业务分类 <select value={sf.business_category} onChange={e=>setSf(s=>({...s,business_category:e.target.value}))}><option value="">全部分类</option>{(facets?.staging?.by_business_category??[]).map((x:Row)=><option key={x.key} value={x.key}>{labelOf(BUSINESS_CATEGORY_LABELS,x.key)}（{x.count}）</option>)}</select></label>
+            <label>批次 <select value={sf.unit} onChange={e=>setSf(s=>({...s,unit:e.target.value}))}><option value="">全部批次</option>{(facets?.staging?.by_unit??[]).map((x:Row)=><option key={x.key} value={x.key}>{x.key}（{x.count}）</option>)}</select></label>
+            <label>章节 <input value={sf.chapter} onChange={e=>setSf(s=>({...s,chapter:e.target.value}))} placeholder="如 701"/></label>
+            <label>类型 <input value={sf.kind} onChange={e=>setSf(s=>({...s,kind:e.target.value}))} placeholder="如 entity_candidate"/></label>
             <label>状态 <select value={sf.disposition} onChange={e=>setSf(s=>({...s,disposition:e.target.value}))}><option value="">全部</option>{Object.entries(DISPOSITION).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
-            <label>搜索 <input value={sf.q} onChange={e=>setSf(s=>({...s,q:e.target.value}))} placeholder="资产 ID 或 local_id"/></label>
+            <label>搜索 <input value={sf.q} onChange={e=>setSf(s=>({...s,q:e.target.value}))} placeholder="中文名称/内容/ID/local_id"/></label>
           </div>
           {stagingError&&<p className="notice error">{stagingError}</p>}
           {assetError&&<p role="alert" className="notice error">审核资产加载失败：{assetError}</p>}
-          <div className="tablewrap"><table><thead><tr><th>资产</th><th>类型</th><th>单元</th><th>修订</th><th>状态</th><th>操作</th></tr></thead>
-            <tbody>{stagingLoading&&staging.length===0?<tr><td colSpan={6}>加载中…</td></tr>:
-              staging.length===0?<tr><td colSpan={6}>没有匹配的审核资产。</td></tr>:
-              staging.map(item=><tr key={item.asset_id}><td>{item.local_id}<small>{item.asset_id}</small></td><td>{item.kind}</td><td>{item.unit??'—'}</td><td>{item.revision??'—'}</td><td>{labelOf(DISPOSITION,item.disposition)}</td><td><button className="light" onClick={()=>{setAssetMsg(null);void openAsset(item.asset_id)}}>查看</button></td></tr>)}
+          <div className="tablewrap"><table><thead><tr><th>名称</th><th>资产</th><th>分类</th><th>单元</th><th>修订</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>{stagingLoading&&staging.length===0?<tr><td colSpan={7}>加载中…</td></tr>:
+              staging.length===0?<tr><td colSpan={7}>没有匹配的审核资产。</td></tr>:
+              staging.map(item=><tr key={item.asset_id}><td>{item.name||'—'}</td><td>{item.local_id}<small>{item.asset_id}</small></td><td>{labelOf(BUSINESS_CATEGORY_LABELS,item.business_category)}</td><td>{item.unit??'—'}</td><td>{item.revision??'—'}</td><td>{labelOf(DISPOSITION,item.disposition)}</td><td><button className="light" onClick={()=>{setAssetMsg(null);void openAsset(item.asset_id)}}>查看</button></td></tr>)}
             </tbody></table></div>
           <Pager offset={stagingOffset} limit={SLIMIT} total={stagingTotal} onChange={setStagingOffset} label="资产 · "/>
         </details>
