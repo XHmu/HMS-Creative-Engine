@@ -804,6 +804,31 @@ class Schema9CatalogUiTests(unittest.TestCase):
             assert not errors, errors
             browser.close()
 
+    def test_formal_schema8_shows_disabled_notice_without_schema9_requests(self):
+        # HMS-RELEASE-001 C1: formal Schema 8 must show the "not yet enabled"
+        # notice instead of hitting Schema 9 endpoints and surfacing 503 errors.
+        state = build_state(mode="formal")
+        state["schema"] = dict(state["schema"], schema_version=8, staging_enabled=False)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROMIUM)
+            page = new_page(browser); errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            requests = []
+            base_handler = make_handler(state)
+            def counting_handler(route, request):
+                requests.append(urlparse(request.url).path)
+                base_handler(route, request)
+            page.route("**/api/v2/**", counting_handler)
+            go_catalog(page)
+            page.get_by_text("新版资料目录尚未启用", exact=False).wait_for()
+            page.get_by_text("请使用临时环境查看全书候选资料", exact=False).wait_for()
+            schema9_calls = [r for r in requests
+                             if r.startswith("/api/v2/entities") or r.startswith("/api/v2/staging")
+                             or r == "/api/v2/continuities" or r == "/api/v2/catalog/facets"]
+            assert not schema9_calls, schema9_calls
+            assert not errors, errors
+            browser.close()
+
 
     def test_category_browser_facets_filter_entities_and_staging(self):
         state = build_state()

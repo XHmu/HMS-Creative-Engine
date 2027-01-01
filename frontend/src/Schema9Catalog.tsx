@@ -211,6 +211,7 @@ export default function Schema9Catalog({api,onOpenReview}:{api:Api;onOpenReview:
     setSchemaLoading(true);setSchemaError('');
     try{
       const s=await api('/v2/schema');setSchema(s);
+      if(s.schema_version!==9){setContinuities([]);setFacets(null);return}
       const cs=await api('/v2/continuities').catch(()=>[]as Row[]);
       setContinuities(Array.isArray(cs)?cs:[]);
       void loadFacets();
@@ -220,7 +221,7 @@ export default function Schema9Catalog({api,onOpenReview}:{api:Api;onOpenReview:
   useEffect(()=>{void loadSchema()},[loadSchema]);
 
   useEffect(()=>{
-    if(!schema)return;let active=true;
+    if(!schema||schema.schema_version!==9)return;let active=true;
     setEntitiesLoading(true);setEntitiesError('');
     const p=new URLSearchParams();
     if(qDeb)p.set('q',qDeb);if(entityType)p.set('entity_type',entityType);if(continuityId)p.set('continuity_id',continuityId);if(identityStatus)p.set('identity_status',identityStatus);
@@ -247,7 +248,7 @@ export default function Schema9Catalog({api,onOpenReview}:{api:Api;onOpenReview:
   useEffect(()=>{void loadStaging()},[loadStaging]);
 
   useEffect(()=>{
-    if(!schema||!obsListFilter)return;let active=true;
+    if(!schema||schema.schema_version!==9||!obsListFilter)return;let active=true;
     const reqId=++obsListReqId.current;
     setObsListLoading(true);setObsListError('');
     api('/v2/observations?review_status='+encodeURIComponent(obsListFilter)+'&limit='+LIMIT+'&offset='+obsListOffset)
@@ -348,7 +349,7 @@ export default function Schema9Catalog({api,onOpenReview}:{api:Api;onOpenReview:
     <div className="heading"><div><h2>Schema 9 资料目录</h2><p>查询连续性、统一实体、观察记录与临时审核资产。</p></div><button className="light" onClick={()=>void loadSchema()}>刷新</button></div>
     {schemaError&&<p className="notice error">{schemaError}</p>}
     {schemaLoading&&<p className="notice">正在加载 Schema 9 概览…</p>}
-    {schema&&<>
+    {schema&&schema.schema_version===9?<>
       <div className="inset"><b>{isTemp?'临时环境':'正式环境'}</b><span> · Schema {schema.schema_version} · 目录 {schema.catalog_tables} 表 · 临时审核 {schema.staging_enabled?'已启用':'未启用'}</span>{!isTemp&&<span> · 审核写入已禁用（仅临时环境可写）</span>}</div>
 
       <CategoryBrowser facets={facets} loading={facetsLoading} error={facetsError} stagingEnabled={!!schema.staging_enabled}
@@ -417,7 +418,7 @@ export default function Schema9Catalog({api,onOpenReview}:{api:Api;onOpenReview:
           revisions={revisions} revisionsLoading={revisionsLoading} revisionsError={revisionsError}
           onReload={()=>openAsset(selectedAsset.asset_id)} onClose={closeAsset}/>}
       </>}
-    </>}
+    </>:<p className="notice">新版资料目录尚未启用，请使用临时环境查看全书候选资料。（当前数据库为 Schema {schema?.schema_version}，正式库保持 Schema 8，不会自动升级）</p>}
   </section>;
 }
 
