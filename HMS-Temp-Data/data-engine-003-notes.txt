@@ -1,0 +1,6 @@
+HMS-DATA-ENGINE-003 D 收尾
+规范环境：scripts/restore-dev.ps1 完成，check-env 全项通过（Python 3.12.10、FastAPI 0.141.1、Uvicorn 0.52.1、Pydantic 2.13.4、Playwright 1.66.1、Chromium 1260）。
+定向：scripts/run-tests.ps1 -Pattern test_data_engine_003.py 2/2 OK；test_audit_schema002_staging.py 1/1 OK。
+集成：scripts/run-tests.ps1 共 Ran 345 tests，FAILED failures=2 errors=56 skipped=1。基线 DATA-ENGINE-002 的 343 项对应本轮新增 2 项，故 345。2 failures 均为 environment launch 测试，复现为工作区目录名不满足 workspace_root 规则导致 HTTP 400，非本专项代码回归。55 个历史 errors 可复现为缺失 Staging/batches/pilot-001-100 夹具、缺失规范化 HMS-Creative-Engine 目录或既有模块导入/初始化问题，另 1 个错误属于同一环境路径链路，未改预期、未删测试、未跳过失败。
+正式库只读校验：D:\Documents\HMS-Creative-Engine\data\hms.db，SHA-256 a68970c4c0c2b4080e35231a7d4d67c979b0e448dbd1f9d3d769874b2bb2985d，size 303104，mtime 1798294688.200706，user_version 8，tables 28，integrity ok。
+Token 消耗沿用 HMS-Temp-Data/final-tokens.json。工作区未跟踪 notes 已纳入本次提交，正式库与敏感目录未入包。
