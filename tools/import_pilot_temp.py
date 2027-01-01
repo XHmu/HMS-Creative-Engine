@@ -30,15 +30,17 @@ def read(path):
 def integer_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
-def main():
+def _main():
     db = validate_target(DATA)
     DATA.mkdir(parents=True, exist_ok=True)
     candidate = DATA / "hms.db.importing"
     if any(Path(str(candidate) + suffix).exists() for suffix in ("-wal", "-shm")):
         raise ValueError("stale candidate WAL/SHM files require manual cleanup")
     candidate.unlink(missing_ok=True)
-    db = candidate
-    c = sqlite3.connect(db)
+    # Keep the destination and disposable candidate distinct.  The destination
+    # is replaced only after the candidate and all companion records validate.
+    candidate_db = candidate
+    c = sqlite3.connect(candidate_db)
     c.row_factory = sqlite3.Row
     c.executescript((ROOT / "backend" / "schema.sql").read_text(encoding="utf-8"))
     raw_output = DATA / "pilot_raw_records.jsonl.importing"
@@ -56,6 +58,16 @@ def main():
             sid = f"pilot-source-{chapter:03d}"
             source_ids[chapter] = sid
             c.execute("INSERT INTO source_references(id,title,chapter_number,source_type,notes,created_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)", (sid, f"《超神机械师》第{chapter}章", chapter, "canon", f"PILOT {batch}"))
+    def safe_read(path):
+        try:
+            return read(path)
+        except Exception:
+            c.close()
+            candidate.unlink(missing_ok=True)
+            raw_output.unlink(missing_ok=True)
+            conflict_output.unlink(missing_ok=True)
+            raise
+
     def add_raw(batch, kind, rows, id_key):
         for index, row in enumerate(rows):
             rid = str(row.get(id_key) or row.get("record_id") or f"{kind}-{index+1}")
@@ -64,12 +76,12 @@ def main():
     profession_payloads = {}
     revisions = {}
     for batch, folder in batches.items():
-        main = read(folder / ("pilot_v2_001-050.jsonl" if batch == "001-050" else "pilot_051-100.jsonl"))
-        snaps = read(folder / ("character_snapshots.jsonl" if batch == "001-050" else "character_snapshots_051-100.jsonl"))
-        events = read(folder / ("growth_events.jsonl" if batch == "001-050" else "growth_events_051-100.jsonl"))
-        profs = read(folder / ("profession_paths.jsonl" if batch == "001-050" else "profession_paths_051-100.jsonl"))
-        skills = read(folder / ("skills.jsonl" if batch == "001-050" else "skills_051-100.jsonl"))
-        equipment = read(folder / ("equipment.jsonl" if batch == "001-050" else "equipment_051-100.jsonl"))
+        main = safe_read(folder / ("pilot_v2_001-050.jsonl" if batch == "001-050" else "pilot_051-100.jsonl"))
+        snaps = safe_read(folder / ("character_snapshots.jsonl" if batch == "001-050" else "character_snapshots_051-100.jsonl"))
+        events = safe_read(folder / ("growth_events.jsonl" if batch == "001-050" else "growth_events_051-100.jsonl"))
+        profs = safe_read(folder / ("profession_paths.jsonl" if batch == "001-050" else "profession_paths_051-100.jsonl"))
+        skills = safe_read(folder / ("skills.jsonl" if batch == "001-050" else "skills_051-100.jsonl"))
+        equipment = safe_read(folder / ("equipment.jsonl" if batch == "001-050" else "equipment_051-100.jsonl"))
         for kind, rows, key in [("main",main,"record_id"),("snapshot",snaps,"snapshot_id"),("growth",events,"event_id"),("profession",profs,"profession_id"),("skill",skills,"skill_id"),("equipment",equipment,"equipment_id")]: add_raw(batch, kind, rows, key)
         for s in snaps:
             cid = s["character_id"]
@@ -142,5 +154,19 @@ def main():
     finally:
         old_copy.unlink(missing_ok=True)
     print(json.dumps({"database":str(db),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(DATA / "pilot_raw_records.jsonl"),"conflicts":len(conflicts)},ensure_ascii=False))
+def main():
+    try:
+        return _main()
+    except Exception:
+        # Build failures happen before the candidate connection is normally
+        # closed.  Remove every importing artifact before surfacing the error.
+        candidate = DATA.resolve() / "hms.db.importing"
+        candidate.unlink(missing_ok=True)
+        Path(str(candidate) + "-wal").unlink(missing_ok=True)
+        Path(str(candidate) + "-shm").unlink(missing_ok=True)
+        Path(str(DATA.resolve()) + "/pilot_raw_records.jsonl.importing").unlink(missing_ok=True)
+        Path(str(DATA.resolve()) + "/pilot_conflicts.json.importing").unlink(missing_ok=True)
+        raise
+
 if __name__ == "__main__": main()
 

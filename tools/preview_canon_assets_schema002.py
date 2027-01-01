@@ -3,8 +3,11 @@ import argparse, hashlib, json, os, sqlite3, zipfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from backend.app.services.lossless_json import loads as strict_json_loads
 CONTRACT_ZIP = ROOT.parent / "Assets" / "重要资源" / "HMS-SCHEMA-002.zip"
 ALLOWED_KINDS = {'raw_record','fact_observation','source_evidence','entity_candidate','growth_event','ability_candidate','item_candidate','character_snapshot','profession_candidate','acquisition_candidate','ability_instance_candidate','item_instance_candidate','mechanism_observation','review_issue','conflict','processing_queue','legacy_ability_evidence','legacy_item_evidence','legacy_item_projection','legacy_skill_projection'}
 
@@ -23,7 +26,7 @@ def preview(asset_zip, output):
         for name in (n for n in archive.namelist() if n.endswith('.jsonl') and '/data/' in n):
             for line_no, line in enumerate(archive.read(name).decode('utf8').splitlines(), 1):
                 if not line.strip(): continue
-                payload = json.loads(line); raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
+                payload = strict_json_loads(line); raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
                 # CANON-ASSETS-001 already assigns the authoritative identity.
                 # Never derive a replacement asset id from the archive position.
                 asset_id = payload.get('asset_id')
