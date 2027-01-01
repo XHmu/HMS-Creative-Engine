@@ -12,3 +12,11 @@
 - 正式库 `data\hms.db` 未写入。Pilot 批次移至 `Staging\batches\pilot-001-100`，开发验收库移至 `Runtime\DevData\Codex\acceptance-data`。
 - 环境切换增加本机跨端口健康响应读取，并校验 `version`、`mode`、`data_mode`。真实浏览器验证受 Playwright 浏览器可执行文件不可用阻塞，后端定向验证通过。
 - Source 完整回归使用 TRAE 现有验证解释器执行 461 项，非浏览器逻辑通过，浏览器相关 37 项因浏览器可执行文件缺失失败。WORK-005 仍暂停。
+
+## HMS-TOOLCHAIN-001 现有工程工具整理与复用（2027-01-01）
+- 专项分支 `dev/trae-toolchain-001`（从 `dev/trae-review-workbench` HEAD `d674d42` 新建）。仅修改 `Development-TRAE`，未动 Source/Codex/CodeBuddy 与正式库。
+- 工具索引写入 `AGENTS.md`「工程工具索引」（复用现有文件，未新建规范）：覆盖 scripts/ 环境检查与测试入口、tools/ 工程与审阅工具、Token 用量统计入口（A–D）。
+- 修复直接阻碍复用的问题：`tools/git-sync.ps1` ① UTF-8 无 BOM + 中文致 PS5.1 解析失败 → 加 BOM；② `function Git` 遮蔽 `git.exe` 致无限递归 → 改名 `Invoke-Git` 并显式调 `git.exe`；③ 新分支无上游时 `status` 被探测命令污染退出码 → 补 `exit 0`。`tools/package_codex_review_bundle.py` 从 Source 同步完整版（旧版仅 manifest，缺提交记录/diff/测试摘要/交付说明/tokens），属复用现有成果非重写。
+- 验证：`check-env.ps1` 全 PASS exit0；`run-tests.ps1 -Pattern test_start_temp_entry.py` 1 项通过 exit0；`git-sync.ps1 status` exit0；`package_codex_review_bundle.py` manifest 232 文件、敏感路径 0 泄漏、正确捕获 Git 状态；`check-network.ps1` 代理+GitHub+PyPI+npm 探测正常 exit0；`token_report.py` 单日运行正常 exit0。
+- Token 统计：Codex/CodeBuddy 由 `~/.orca/bots/hms/skills/token-report/token_report.py` 与各 bot `usage-report`/`usage-stat` 覆盖（只读、口径见索引）；TRAE 无现有可复用脚本，会话日志在 `~/.trae/cli/sessions`，本任务 TRAE 消耗标记为未知/未覆盖，不推算。
+- 阻塞：无。下一任务：队列中 WORK-005（待设计决策）；本任务不自动进入下一轮。

@@ -24,5 +24,8 @@
 ## HMS-FILESYSTEM-002 迁移与环境切换收尾（已完成）
 完成 Source/Codex/TRAE 工作区规范化、路径配置迁移、Git common-dir 解耦、数据库生命周期分层和定向验证。正式库未写入。待处理事项包括 Orca 重新关联 Source、确认旧回滚目录停用时间，以及补齐可用 Playwright 浏览器后重跑真实浏览器切换验收。
 
+## HMS-TOOLCHAIN-001 现有工程工具整理与复用（已完成）
+目标：让已有工程脚本可直接复用，减少重复编写/检查/Token 消耗；优先复用现有成果，不重写、不新建框架。完成：① 在 `AGENTS.md` 建「工程工具索引」（scripts/ 环境检查与测试入口、tools/ 工程与审阅、Token 用量统计入口，含用途/调用/复用状态/限制）；② 修复 `tools/git-sync.ps1` 三项直接阻碍复用的缺陷（UTF-8 无 BOM 致 PS5.1 解析失败、`function Git` 递归遮蔽 `git.exe`、新分支无上游时 status 退出码污染）；③ `tools/package_codex_review_bundle.py` 从 Source 同步完整版（含提交/diff/测试摘要/交付/tokens，排除敏感产物），复用非重写；④ 明确 Codex/CodeBuddy/协调 Bot 已有用量脚本调用方式与统计口径，TRAE 无现成脚本标记未知不推算。验证：check-env/run-tests/git-sync/bundle/check-network/token_report 定向通过，正式库未触碰。专项分支 `dev/trae-toolchain-001`。
+
 ## JSON 精度缺陷（全书批量入库前必修，待设计）
 已记录外部复现的 `9007199254740993.0`、`9.007199254740993e15`、`1e-400` 和 `__proto__` 字段问题。本轮不重写解析器，不启动 WORK-005，不进行全书导入。

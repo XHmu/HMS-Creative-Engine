@@ -1,4 +1,4 @@
-param(
+﻿param(
   [ValidateSet('status','fetch','push','verify','doctor')][string]$Action='status',
   [string]$Branch=''
 )
@@ -7,7 +7,7 @@ $Repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Proxy='http://127.0.0.1:12450'
 Set-Location $Repo
 
-function Git([string[]]$Args) { & git @Args; if($LASTEXITCODE -ne 0){ throw "git failed: $($Args -join ' ')" } }
+function Invoke-Git([string[]]$Args) { & git.exe @Args; if($LASTEXITCODE -ne 0){ throw "git failed: $($Args -join ' ')" } }
 function CurrentBranch { return ((git branch --show-current).Trim()) }
 function CleanWorkspace { return [string]::IsNullOrWhiteSpace((git status --porcelain)) }
 function RequireSafePush {
@@ -21,7 +21,7 @@ function RequireSafePush {
 }
 
 switch($Action){
- 'status' { Write-Host "repo=$Repo"; Write-Host "branch=$(CurrentBranch)"; git status --short --branch; git log -1 --oneline; git rev-list --left-right --count "origin/$(CurrentBranch)...$(CurrentBranch)" 2>$null }
+ 'status' { Write-Host "repo=$Repo"; Write-Host "branch=$(CurrentBranch)"; git status --short --branch; git log -1 --oneline; $b=CurrentBranch; $up=git rev-parse --verify --quiet "origin/$b" 2>$null; if($LASTEXITCODE -eq 0 -and $up){ git rev-list --left-right --count "origin/$b...$b" 2>$null } else { Write-Host "upstream=(none)" }; exit 0 }
  'doctor' { Write-Host "proxy=$Proxy"; git config --get http.proxy; $p=Get-NetTCPConnection -LocalPort 12450 -State Listen -ErrorAction SilentlyContinue; if($p){'proxy_port=LISTENING'}else{'proxy_port=NOT_LISTENING'}; try{Invoke-WebRequest 'https://github.com' -Proxy $Proxy -Method Head -TimeoutSec 10 | Select-Object -ExpandProperty StatusCode}catch{Write-Host "github=FAILED: $($_.Exception.Message)";exit 1} }
  'fetch' { git -c http.proxy=$Proxy fetch origin }
  'push' { RequireSafePush; $b=if($Branch){$Branch}else{CurrentBranch}; if($b -eq 'main'){throw 'main push forbidden'}; git -c http.proxy=$Proxy push origin $b }
