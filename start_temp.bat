@@ -1,7 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title HMS Creative Engine 0.7.0 临时环境
+set /p HMS_WINDOW_VERSION=<VERSION
+title HMS Creative Engine %HMS_WINDOW_VERSION% 临时环境
 set "HMS_ENVIRONMENT=temp"
 if not exist ".venv\Scripts\python.exe" (
   py -3.12 -m venv .venv || python -m venv .venv
