@@ -61,6 +61,34 @@ def transaction():
         finally: c.close()
 def rows(c,sql,args=()): return [dict(r) for r in c.execute(sql,args)]
 def like_pattern(q): return "%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
+# Maps the technical staging kind (and the inner payload's entity_kind, when
+# present) to a business category so the catalog can offer 人物/职业/技能/装备…
+# filters and counts without re-parsing JSON in the application layer.
+BUSINESS_CATEGORY_EXPR = (
+    "CASE "
+    "WHEN a.kind='entity_candidate' THEN COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),'entity_candidate') "
+    "WHEN a.kind='profession_candidate' THEN 'profession' "
+    "WHEN a.kind IN ('ability_candidate','ability_instance_candidate') THEN 'ability' "
+    "WHEN a.kind IN ('item_candidate','item_instance_candidate') THEN COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),'item') "
+    "WHEN a.kind='character_snapshot' THEN 'character' "
+    "WHEN a.kind IN ('growth_event','acquisition_candidate') THEN 'growth' "
+    "WHEN a.kind IN ('fact_observation','raw_record','source_evidence','mechanism_observation') THEN 'observation' "
+    "WHEN a.kind IN ('review_issue','conflict') THEN 'review' "
+    "WHEN a.kind LIKE 'legacy_%' THEN 'legacy' "
+    "ELSE a.kind END"
+)
+def _asset_display_name(payload):
+    if not isinstance(payload, dict): return ""
+    inner = payload.get("payload")
+    candidates = ("canonical_name_candidate","canonical_name","profession_name","name","title","subject","chapter_title")
+    if isinstance(inner, dict):
+        for k in candidates:
+            v = inner.get(k)
+            if isinstance(v, str) and v.strip(): return v
+    for k in ("subject","record_id","local_id"):
+        v = payload.get(k)
+        if isinstance(v, str) and v.strip(): return v
+    return ""
 def one(c,sql,args=()):
     r=c.execute(sql,args).fetchone()
     return dict(r) if r else None
@@ -290,7 +318,8 @@ def health():
             "character_skill_instances": c.execute("SELECT count(*) FROM character_skill_instances").fetchone()[0],
             "character_equipment_instances": c.execute("SELECT count(*) FROM character_equipment_instances").fetchone()[0],
         })
-    return {"status":"ok","version":VERSION,"schema_version":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
+        actual_schema = storage.version(c)
+    return {"status":"ok","version":VERSION,"schema_version":actual_schema,"schema_supported":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
 
 @app.get("/api/environment/entries")
 def environment_entries_api():
@@ -1473,14 +1502,19 @@ def get_source_v2(source_id):
         chapters=rows(c,"SELECT number,title,start_offset,end_offset,index_version FROM document_chapters WHERE document_id=? ORDER BY number",(context["document_id"],)) if context and context.get("document_id") else []
         return {"source":source,"context":context,"chapters":chapters}
 
-def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", page=1, page_size=50, limit=0, offset=0):
-    page=int(page); page_size=int(page_size); limit=int(limit); offset=int(offset)
+def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", chapter="", business_category="", page=1, page_size=50, limit=0, offset=0):
+    page=int(page); page_size=int(page_size); limit=int(limit); offset=int(offset); chapter=str(chapter).strip()
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if kind: where.append("a.kind=?"); args.append(kind)
         if batch: where.append("a.unit=?"); args.append(batch)
         if unit: where.append("a.unit=?"); args.append(unit)
-        if q: where.append("(a.asset_id LIKE ? ESCAPE '\\' OR a.local_id LIKE ? ESCAPE '\\')"); args.extend([like_pattern(q)]*2)
+        if chapter: where.append("EXISTS (SELECT 1 FROM json_each(a.chapters_json) WHERE CAST(json_each.value AS TEXT)=?)"); args.append(chapter)
+        if business_category: where.append(BUSINESS_CATEGORY_EXPR+"=?"); args.append(business_category)
+        if q:
+            pat=like_pattern(q)
+            where.append("(a.asset_id LIKE ? ESCAPE '\\' OR a.local_id LIKE ? ESCAPE '\\' OR a.original_payload_json LIKE ? ESCAPE '\\' OR r.candidate_json LIKE ? ESCAPE '\\')")
+            args.extend([pat]*4)
         clause=" WHERE "+" AND ".join(where) if where else ""
         latest="FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)"
         if disposition: clause += (" AND " if clause else " WHERE ")+"r.disposition=?"; args.append(disposition)
@@ -1489,10 +1523,11 @@ def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", pag
             page_size=min(100,max(1,limit)); page=max(1,(max(0,offset)//page_size)+1)
         else:
             page=max(1,page); page_size=min(100,max(1,page_size))
-        items=rows(c,"SELECT a.*,r.revision,r.candidate_json,r.disposition,r.reason "+latest+clause+" ORDER BY a.kind,a.local_id LIMIT ? OFFSET ?",args+[page_size,(page-1)*page_size])
+        items=rows(c,"SELECT a.*,"+BUSINESS_CATEGORY_EXPR+" AS business_category,r.revision,r.candidate_json,r.disposition,r.reason "+latest+clause+" ORDER BY a.kind,a.local_id LIMIT ? OFFSET ?",args+[page_size,(page-1)*page_size])
         for item in items:
             for key in ("chapters_json","source_refs_json","reference_candidates_json","locator_json","original_payload_json","candidate_json"):
                 if item.get(key): item[key.removesuffix("_json")]=json.loads(item[key])
+            item["name"]=_asset_display_name(item.get("original_payload"))
         return {"items":items,"total":total,"page":page,"page_size":page_size}
 
 def get_staging_asset_v2(asset_id):
@@ -1795,6 +1830,10 @@ def catalog_facets_v2():
             out["staging"]["by_disposition"] = [{"key": r["key"], "count": r["count"]} for r in by_disp if r["count"]]
             by_kind = rows(c, "SELECT kind AS key, count(*) AS count FROM staging_assets GROUP BY kind ORDER BY count DESC, key ASC")
             out["staging"]["by_kind"] = [{"key": r["key"], "count": r["count"]} for r in by_kind if r["count"]]
+            by_biz = rows(c, f"SELECT {BUSINESS_CATEGORY_EXPR} AS key, count(*) AS count FROM staging_assets a GROUP BY key ORDER BY count DESC, key ASC")
+            out["staging"]["by_business_category"] = [{"key": r["key"], "count": r["count"]} for r in by_biz if r["count"]]
+            by_unit = rows(c, "SELECT unit AS key, count(*) AS count FROM staging_assets WHERE unit IS NOT NULL AND unit<>'' GROUP BY unit ORDER BY count DESC, key ASC LIMIT 200")
+            out["staging"]["by_unit"] = [{"key": r["key"], "count": r["count"]} for r in by_unit if r["count"]]
         else:
             out["staging"]["total"] = 0
             out["staging"]["by_disposition"] = []

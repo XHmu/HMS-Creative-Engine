@@ -10,6 +10,11 @@ if not exist ".venv\Scripts\python.exe" (
 for /f "usebackq delims=" %%D in (`".venv\Scripts\python.exe" launcher.py --dev-data-dir`) do set "HMS_DATA_DIR=%%D"
 if not defined HMS_DATA_DIR goto fail
 if not exist "%HMS_DATA_DIR%" mkdir "%HMS_DATA_DIR%"
+if not exist "%HMS_DATA_DIR%\hms.db" (
+  echo Preparing full-book Schema 9 library...
+  ".venv\Scripts\python.exe" tools\prepare_fullbook_temp.py --output "%HMS_DATA_DIR%\hms.db"
+  if errorlevel 1 goto fail
+)
 ".venv\Scripts\python.exe" -c "import sys; assert sys.version_info[:2] == (3,12)"
 if errorlevel 1 goto fail
 if not exist "frontend\dist\index.html" (
