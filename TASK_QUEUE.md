@@ -18,6 +18,10 @@
 目标：对照 `docs/review/HMS-PARALLEL-003/` 合同核对阶段三剩余功能落地情况，列出已实现/缺失/偏差并补齐缺口（不做企业级认证扩展）。产出：精简核对清单（可供 ChatGPT 审阅）。验收：缺口修复或明确记录；定向测试通过；提交推送；交接精简。
 完成：源码逐项对照模块1/2/3 合同 + 定向测试复跑，结论为合同功能均已落地（模块1 facets/global observations/identity_status 过滤与前端分类下钻；模块2 canon import formal 403 守卫与前端导入提示；模块3 health mode/port、launcher 固定端口 fail-fast、前端设置页只读展示）。补齐 1 项已批准范围内前端缺口：模块1 §2.4 分类点击应滚动实体列表到视口，原实现缺 scrollIntoView——新增 entityListRef 并在 pickCategory 对 type/continuity/identity 调用 scrollIntoView，补定向测试 test_category_chip_scrolls_entity_list_into_view（_open 增可选 init_script 注入拦截断言），重建 dist（index-yI1m_zAb.js）。产出 `docs/review/HMS-WORK-004/核对清单.md`，记录 1 项非阻塞测试覆盖缺口（模块2 §5.1 第3条前端 UI mock 断言，实现已落地、formal 写入在 HTTP 层已锁定，建议后续补）与 2 项待后续阶段/owner 批准的待决项（staging→formal 晋升流、正式库 Schema9 升级）。验证：后端定向 43 项 + catalog_ui 24 项（含新增）+ work003 真实浏览器 e2e 4 项全通过，npm build 通过；正式库 mtime 2026-12-26 未触碰；隔离端口 18101–18105。
 
+## HMS-WORK-007 资料审核工作台完善（CodeBuddy 专项，已完成）
+完成：新增独立 `frontend/src/StagingReviewWorkbench.tsx`（配套 `stagingReviewModel.ts`/`stagingReview.css`），并在 `App.tsx` 增加「资料审核」独立入口；覆盖结构化详情（业务字段/关联人物职业技能装备/章节/状态，内部 ID 与原始 JSON 默认折叠，未知不转 0）、原始与候选逐字段差异及历史修订查看、未保存修改提示、真实来源证据按需展开且未解析引用不计为证据、审核状态选择/原因必填/候选编辑/保存前确认/结果反馈、409 保留未保存修改且需再次确认不覆盖他人修订；正式环境只读。未改 `Schema9Catalog.tsx`、后端接口/状态枚举、环境切换及正式库。
+验证：`test_work007_review_workbench_ui` 6 项 + `test_work007_review_workbench_e2e` 2 项（真实 FastAPI+Chromium+隔离临时库，原始 payload 不变、真实 409、正式 403）共 8 项通过；`npm run build` 通过。
+
 ## HMS-WORK-005 人物成长模拟与可视化二设编辑器（待开始）
 前置：按已批准详细设计进入开发；设计未定部分先提交 ChatGPT 决策，不自行定架构。验收：按设计交付最小可用功能与测试、真实浏览器验证；提交推送；交接精简；设计决策清单交 DSH→ChatGPT。
 
@@ -49,5 +53,5 @@
 ## HMS-NIGHT-004 任务 F 核心链路联调与最终集成（已完成，2027-01-01）
 修复同页配置版本推进后路线保存 409 且无草稿的缺陷（版本冲突取最新 revision 重试一次）；核心创作链路端到端真实 Chromium PASS；Source 快进集成至 9845d7c 并推送，全量回归 484 项 OK，正式库未变；生成唯一精简审阅包。
 
-## HMS-INTEGRATION-001 ���ݹ��̳ɹ�ͳһ����׼��������ɣ�2027-01-01��
-�� Source `f76c756` Ϊ���߽��� `dev/hms-integration-001`������ Codex ���ݹ��̳ɹ������ Pilot ����ռ�ûع��޸����޸����ָ����滻Ŀ�꣬���ļ������ָ���ʧ��ʱ������Ҫ���ϲ�����·���������������ϻع���ԡ���ǰ HEAD `93f57ac20ef3981a467251c12faa33b32953cae3` �����͡����� Pilot/Data-Engine �ع� 7 ��ͨ������������ FastAPI��Playwright��ǰ�� node_modules �Ĳ����ڱ�����ȱ��������δα��ͨ����WORK-005����ʽ��Ǩ�ƺ���ǰ�˹��ܲ��ڱ�����Χ��
+## HMS-INTEGRATION-001 ���ݹ��̳ɹ�ͳһ����׼��������ɣ�2027-01-01��
+�� Source `f76c756` Ϊ���߽��� `dev/hms-integration-001`������ Codex ���ݹ��̳ɹ������ Pilot ����ռ�ûع��޸����޸����ָ����滻Ŀ�꣬���ļ������ָ���ʧ��ʱ������Ҫ���ϲ�����·���������������ϻع���ԡ���ǰ HEAD `93f57ac20ef3981a467251c12faa33b32953cae3` �����͡����� Pilot/Data-Engine �ع� 7 ��ͨ������������ FastAPI��Playwright��ǰ�� node_modules �Ĳ����ڱ�����ȱ��������δα��ͨ����WORK-005����ʽ��Ǩ�ƺ���ǰ�˹��ܲ��ڱ�����Χ��
