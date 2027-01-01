@@ -62,3 +62,28 @@ class BundleTests(unittest.TestCase):
     self.assertNotEqual(r.returncode,0)
    finally:
     link.unlink(missing_ok=True)
+ def test_bundle_rejects_git_history_with_forbidden_path(self):
+  with tempfile.TemporaryDirectory() as d:
+   d=Path(d); repo=d/'work'; repo.mkdir()
+   def g(*a):
+    r=subprocess.run(['git','-C',str(repo),*a],capture_output=True,text=True)
+    if r.returncode!=0: raise AssertionError(f'git {a}: {r.stderr}')
+    return r
+   g('init','-q'); g('config','user.email','t@t'); g('config','user.name','t')
+   (repo/'tools').mkdir(); shutil.copy2(TOOL, repo/'tools'/'package_codex_review_bundle.py')
+   (repo/'README.md').write_text('init\n',encoding='utf8')
+   g('add','README.md','tools/package_codex_review_bundle.py'); g('commit','-q','-m','init')
+   base=g('rev-parse','HEAD').stdout.strip()
+   g('checkout','-q','-b','feat')
+   (repo/'data').mkdir(); (repo/'data'/'leak.txt').write_text('secret\n',encoding='utf8')
+   g('add','data/leak.txt'); g('commit','-q','-m','add leak')
+   g('rm','-q','data/leak.txt'); g('commit','-q','-m','remove leak')
+   r=subprocess.run([sys.executable,str(repo/'tools'/'package_codex_review_bundle.py'),
+     '--manifest',str(d/'m.json'),'--base',base],capture_output=True,text=True)
+   self.assertNotEqual(r.returncode,0)
+   self.assertIn('forbidden',r.stderr)
+   m=d/'m.json'
+   if m.is_file():
+    txt=m.read_text(encoding='utf8')
+    self.assertNotIn('data/leak.txt',txt)
+    self.assertNotIn('secret',txt)
