@@ -25,17 +25,57 @@ EXCLUDE_REL_PREFIXES = ('docs/review/',)
 EXCLUDE_NAMES = {'HMS-GIT-NETWORK-DEV-001-report.md', 'HMS-SCHEMA-002-progress.md'}
 
 
+def _is_excluded(rel, name):
+    """True if a path (given by its rel parts + basename) hits sensitive rules."""
+    if any(part in EXCLUDE_PARTS for part in rel.parts):
+        return True
+    if rel.as_posix().startswith(EXCLUDE_REL_PREFIXES) or name in EXCLUDE_NAMES:
+        return True
+    low = name.lower()
+    if low.startswith('.env') and low not in ('.env.example', '.env.sample'):
+        return True
+    return Path(name).suffix.lower() in EXCLUDE_SUFFIXES
+
+
 def allowed(path):
     rel = path.relative_to(ROOT)
-    posix = rel.as_posix()
-    if any(part in EXCLUDE_PARTS for part in rel.parts):
-        return False
-    if posix.startswith(EXCLUDE_REL_PREFIXES) or path.name in EXCLUDE_NAMES:
-        return False
-    name = path.name.lower()
-    if name.startswith('.env') and name not in ('.env.example', '.env.sample'):
-        return False
-    return path.suffix.lower() not in EXCLUDE_SUFFIXES
+    return not _is_excluded(rel, path.name)
+
+
+# Suffixes explicitly permitted for --include artifacts (review logs/summaries).
+INCLUDE_ALLOWED_SUFFIXES = {'.json', '.txt', '.log', '.sha256', '.png'}
+# Directory parts that are never acceptable even for an explicit include.
+_INCLUDE_FORBIDDEN_PARTS = EXCLUDE_PARTS
+
+
+def resolve_include(item, temp_root):
+    """Resolve an explicit --include to a real path inside the allowed root.
+
+    Fails closed (non-zero exit + clear reason) when the file is missing,
+    resolves outside the allowed root (e.g. via symlink escape), lands in a
+    sensitive directory, or has a disallowed suffix. Never silently skips or
+    downgrades. Returns (resolved_path, relative_path_within_temp_root).
+    """
+    p = Path(item).resolve()
+    if not p.is_file():
+        raise SystemExit(f'include rejected: not an existing file: {item}')
+    try:
+        rel = p.relative_to(temp_root)
+    except ValueError:
+        raise SystemExit(
+            f'include rejected: resolves outside allowed root {temp_root}: {item}')
+    if any(part in _INCLUDE_FORBIDDEN_PARTS for part in rel.parts):
+        raise SystemExit(
+            f'include rejected: path contains a sensitive directory: {item}')
+    low = p.name.lower()
+    if (low.startswith('.env') and low not in ('.env.example', '.env.sample')) \
+            or p.name in EXCLUDE_NAMES:
+        raise SystemExit(
+            f'include rejected: hits sensitive exclusion rules: {item}')
+    if p.suffix.lower() not in INCLUDE_ALLOWED_SUFFIXES:
+        raise SystemExit(
+            f'include rejected: suffix not allowed {p.suffix!r} for: {item}')
+    return p, rel
 
 
 def files():
@@ -102,12 +142,10 @@ def main():
     temp_root = (ROOT.parent / 'HMS-Temp-Data').resolve()
     allowed_extra = []
     for item in a.include:
-        p = Path(item).resolve()
-        if not p.is_file() or temp_root not in p.parents or p.suffix.lower() not in ('.json', '.txt', '.log', '.sha256', '.png') or p.suffix.lower() in ('.db', '.sqlite', '.sqlite3'):
-            raise SystemExit('include must be one explicit JSON/log/SHA256 file under HMS-Temp-Data')
-        allowed_extra.append(p)
-    for p in allowed_extra:
-        data['files'].append({'path': 'HMS-Temp-Data/' + p.name,
+        p, rel = resolve_include(item, temp_root)
+        allowed_extra.append((p, rel))
+    for p, rel in allowed_extra:
+        data['files'].append({'path': 'HMS-Temp-Data/' + rel.as_posix(),
                               'sha256': hashlib.sha256(p.read_bytes()).hexdigest(),
                               'size': p.stat().st_size, 'explicit_temp_artifact': True})
     artifacts = git_artifacts(a.base)
@@ -131,7 +169,11 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         for item in data['files']:
-            src = ROOT / item['path'] if not item.get('explicit_temp_artifact') else temp_root / Path(item['path']).name
+            if item.get('explicit_temp_artifact'):
+                rel = item['path'][len('HMS-Temp-Data/'):]
+                src = temp_root / rel
+            else:
+                src = ROOT / item['path']
             z.write(src, 'HMS-review/' + item['path'])
         for path, content in artifacts.items():
             z.writestr('HMS-review/' + path, content)
