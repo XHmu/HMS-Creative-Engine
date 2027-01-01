@@ -1,5 +1,11 @@
 ﻿# TASK_QUEUE（按优先级；每任务 300～600 字）
 
+## HMS-RELEASE-001 v0.8.0 统一集成与可用版本交付（CodeBuddy，已完成集成待用户验收）
+完成：任务A `baseline_check.py` 权威基线核验修复（eca5aea，以实际 Source 权威记录为准，区分权威/当前/指定基线，未基于权威基线且非授权候选不通过、无法核实不假装通过，新增 4 项测试）；任务B 启动入口 title 改读 VERSION（9505ec9）+ dist 统一构建哈希一致；任务C1 正式 Schema 8 目录显示"尚未启用"提示而非 503（6834462，含定向 UI 测试）；任务C2 制备 `Runtime\DevData\Integration` 全书 Schema 9 临时库（42,606，原目录为空）；任务C3 三页面样式真实浏览器核对通过无需修改；任务D 九项成果与 ChatGPT 分页/空库保护等效覆盖核验通过；任务E ff-only 集成至 Source@`68814cd` 并形成 0.8.0-dev（80e205a+b9fbfef，BASELINE 权威基线指向 68814cd、候选状态清空、CHANGELOG 相对 0.6.0 汇总）。验收：Source 18082 实测 0.8.0-dev@b9fbfef temp/custom、42,606 资产、搜索韩萧 9,119、章节筛选、审核入口、三页面样式、正式库 `a68970c4…` 未变。交付 `HMS-Temp-Data\HMS-RELEASE-001-delivery.md`。待用户实际验收；未建 Tag/Release、未标已验收。
+
+## HMS-VERSION-001 全项目成果一致性核查与统一版本管理（CodeBuddy，已审查通过并集成）
+主体经外部 ChatGPT 审查通过（manifest 255 项哈希一致），候选分支连同 HMS-RELEASE-001 限定修复已于 2027-01-02 统一集成至 Source `dev/parallel-001-integration`@`68814cd`。本条目仅存档，后续以 HMS-RELEASE-001 交付与用户验收为准。
+
 ## HMS-VERSION-001 全项目成果一致性核查与统一版本管理（CodeBuddy，已完成实现待审查）
 
 完成：保全外部 ChatGPT 在 `HMS-Creative-Engine-0.6.0` 的 93 个未提交文件与 42,606 条全书临时库（`HMS-Temp-Data\HMS-VERSION-001-backups\chatgpt-0.6.0-20270102`，含 SHA256/MANIFEST）；核查 Source/CodeBuddy/TRAE/Codex/旧 Orca 工作区与历史副本，形成 `HMS-VERSION-001-REPORT.md` 与 `HMS-VERSION-001-RETENTION.md`。在 `dev/codebuddy-version-001` 新增 `VERSION`/`CHANGELOG.md`/`BASELINE.json`、源码标识 health、前端统一版本显示、`tools/baseline_check.py` + `scripts/check-env.ps1 -ExpectedBaseline`、AGENTS/README 规则与定向测试（`test_version_baseline` 8 项等全部通过）；重建 dist。未改业务/Schema/正式库，未升级版本/未建 Tag、未删除历史副本、未合并 Source。待外部 ChatGPT 审查与 owner 集成/清理授权。
