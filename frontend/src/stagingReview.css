@@ -1,0 +1,56 @@
+.layout aside{overflow-y:auto}
+.review-workbench details summary{font-size:13px;font-weight:600;margin-bottom:8px}
+.review-env{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;letter-spacing:.3px}
+.review-env.temp{background:#e7f5ec;color:#1f7a4d;border:1px solid #bfe6cd}
+.review-env.formal{background:#eef2f7;color:#56687a;border:1px solid #d7dee6}
+.review-row-active td{background:#f0f7fb}
+.review-detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.review-detail-head h3{margin:0 0 6px;font-size:18px;color:#203649;overflow-wrap:anywhere}
+.review-detail-head p{margin:0;color:#5a6f82;font-size:12px;line-height:1.7}
+.review-detail-head .row{margin:0}
+.review-dirty{color:#9a6a12;font-weight:700}
+.notice.review-dirty-banner{background:#fff6e3;color:#805912;border:1px solid #f0ddb4}
+.notice.review-notice-conflict{background:#fff0df;color:#8a4b10;border:1px solid #efcfae}
+.review-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 4px}
+.review-tabs button{padding:8px 12px}
+.review-panel{margin-top:12px}
+.review-panel h4{margin:18px 0 8px;font-size:14px;color:#294055}
+.review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px;margin:10px 0 16px}
+.review-grid>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.review-grid span{font-size:11px;color:#77899b}
+.review-grid b{font-size:13px;color:#263747;overflow-wrap:anywhere}
+.review-fields td{vertical-align:top;overflow-wrap:anywhere}
+.review-fields td:first-child{width:28%;color:#536779}
+.review-chip{display:inline-block;margin:2px 5px 2px 0;padding:2px 8px;border-radius:999px;background:#e9f2f8;color:#285a7b;font-size:11px}
+.review-unknown{color:#8a99a8}
+.review-status{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;vertical-align:middle;background:#eef2f7;color:#526477}
+.review-status.st-needs_review{background:#fff4e0;color:#9a6a12}
+.review-status.st-accepted{background:#e7f5ec;color:#1f7a4d}
+.review-status.st-duplicate{background:#eaf0f8;color:#42628a}
+.review-status.st-rejected{background:#fae5e5;color:#9a2222}
+.review-status.st-unsupported{background:#f0edf8;color:#5f4c8a}
+.review-subtabs{margin:4px 0 10px}
+.review-diff-table td{vertical-align:top}
+.review-diff-table code{font-size:11px;color:#294055;overflow-wrap:anywhere}
+.review-diff-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;white-space:nowrap}
+.review-diff-badge.diff-added{background:#e7f5ec;color:#1f7a4d}
+.review-diff-badge.diff-modified{background:#fff4e0;color:#9a6a12}
+.review-diff-badge.diff-removed{background:#fae5e5;color:#9a2222}
+.review-diff-value{margin:0;max-height:160px;white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7f9;padding:6px 8px;border-radius:6px;font-size:11px}
+.review-evidence{margin:8px 0;background:#f9fbfc;border:1px solid #e4ebf1;border-radius:8px;padding:12px 14px}
+.review-evidence p{margin:4px 0;line-height:1.6}
+.review-evidence blockquote{margin:8px 0;padding:8px 12px;border-left:3px solid #6ea8cf;background:#eef4f8;color:#33485b;line-height:1.7}
+.review-evidence pre{max-height:240px}
+.notice.review-unresolved{background:#fff4e0;color:#7b5310;border:1px solid #f0ddb4}
+.review-tech{margin-top:14px}
+.review-editor .inlineform{align-items:flex-start}
+.review-editor .inlineform input[aria-label="字段名"]{flex:0 1 190px}
+.review-editor .inlineform select[aria-label="字段类型"]{flex:0 1 100px;min-width:92px}
+.review-editor .inlineform input[aria-label="字段值"],.review-editor .inlineform textarea{flex:1 1 260px}
+.review-confirm{background:#f0f7fb;border:1px solid #cfe3ef}
+.review-confirm h4{margin-top:0}
+.review-confirm ul{margin:8px 0;padding-left:20px;line-height:1.8;color:#344b5f;font-size:12px}
+.review-conflict{background:#fff6e3;border:1px solid #f0ddb4;color:#6e4c12}
+.review-conflict p{line-height:1.7}
+.review-history-view{background:#f9fbfc}
+@media(max-width:800px){.review-grid{grid-template-columns:1fr}.review-detail-head{flex-direction:column}.review-editor .inlineform input[aria-label="字段名"]{flex:1 1 100%}}
