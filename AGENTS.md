@@ -34,7 +34,7 @@
 
 | 脚本 | 用途 | 调用 | 复用状态 / 限制 |
 |---|---|---|---|
-| `tools/git-sync.ps1` | Git 状态/拉取/安全推送/校验/代理诊断（`status fetch push verify doctor`） | `tools\git-sync.ps1 status` 等 | 已修复：UTF-8 无 BOM 致 PS5.1 解析失败（加 BOM）；`function Git` 递归遮蔽 `git.exe`（改名 `Invoke-Git`）；新分支无上游时 `status` 退出码污染（补 `exit 0`）。已验证 `status` exit 0。推送走 `RequireSafePush` 门禁（禁 main/未提交/分叉/禁路径）。 |
+| `tools/git-sync.ps1` | Git 状态/拉取/安全推送/校验/代理诊断（`status fetch push verify doctor`） | `tools\git-sync.ps1 status` 等 | 已修复：① UTF-8 无 BOM 致 PS5.1 解析失败（加 BOM）；② `function Git` 递归遮蔽 `git.exe`（改名 `Invoke-Git` 显式调 `git.exe`）；③ 新分支无上游时 `status` 退出码污染（补 `exit 0`）；④ `push` 的上游/禁路径探测在 `$ErrorActionPreference='Stop'` 下因 native stderr 抛错致新分支无法推送（try/catch 容错，禁路径扫描新分支回退 `git ls-files`）。已验证 `status` exit 0、`push` 门禁生效。推送走 `RequireSafePush`（禁 main/未提交/分叉/禁路径）。 |
 | `tools/package_codex_review_bundle.py` | 生成可复现审阅包：文件清单 + SHA256 + Git 提交/diff/状态 + 测试摘要 + 交付说明 + 可选 tokens | `python tools\package_codex_review_bundle.py --output <HMS-Temp-Data 下> --base <基线> --test-summary <文件> --notes <文件> --tokens <文件>`；无 `--output` 则打印 manifest JSON | 已从 `Source` 同步完整版（旧版仅 manifest，缺提交/测试/交付）。已验证排除 `.git/.venv/node_modules/data/HMS-Temp-Data/Raw/Assets/Archive/Staging/Runtime/Automation/*.db/*.log/*.zip/凭据`，`docs/review/` 排除；`--output` 仅限 `..\HMS-Temp-Data` 下。可直接复用。 |
 | `tools/audit_*.py` | 只读质量审计（ability/equipment 映射、canon CSV、人物成长、成长回放、导入审阅合同、provenance 完整度、schema002 staging） | 各自 `python tools\<name>.py --help` | 只读，可复用；具体参数见各脚本 `--help`。 |
 | `tools/run_quality_audits.py` | 批量跑适用只读审计并输出一份 JSON 汇总 | `python tools\run_quality_audits.py --help` | 可复用。 |

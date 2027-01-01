@@ -14,9 +14,13 @@ function RequireSafePush {
   if(-not (CleanWorkspace)){ Write-Host 'STOP: 工作区存在未提交改动。'; git status --short; exit 2 }
   $b=CurrentBranch
   if([string]::IsNullOrWhiteSpace($b) -or $b -eq 'main'){ Write-Host 'STOP: 禁止推送 main 或未命名分支。'; exit 2 }
-  $remote=(git rev-parse --abbrev-ref --symbolic-full-name "${b}@{upstream}" 2>$null)
-  if($LASTEXITCODE -eq 0){ $counts=(git rev-list --left-right --count "$remote...$b").Trim().Split(); if([int]$counts[0] -gt 0){Write-Host 'STOP: 本地与远端已分叉，请人工处理。'; exit 3} }
-  $bad=git diff --name-only origin/$b..$b 2>$null | Where-Object {$_ -match '(^|/)(data|HMS-Temp-Data|Raw|\.aws)(/|$)|(^|/)(hms\.db|.*\.sqlite)$'}
+  $remote=''
+  try { $remote=(git rev-parse --abbrev-ref --symbolic-full-name "${b}@{upstream}" 2>$null) } catch {}
+  if($LASTEXITCODE -eq 0 -and $remote){ $counts=(git rev-list --left-right --count "$remote...$b").Trim().Split(); if([int]$counts[0] -gt 0){Write-Host 'STOP: 本地与远端已分叉，请人工处理。'; exit 3} }
+  $forbidden='(^|/)(data|HMS-Temp-Data|Raw|\.aws)(/|$)|(^|/)(hms\.db|.*\.sqlite)$'
+  $bad=@()
+  try { $bad=@(git diff --name-only "origin/$b..$b" 2>$null | Where-Object {$_ -match $forbidden}) } catch {}
+  if($bad.Count -eq 0){ try { $bad=@(git ls-files | Where-Object {$_ -match $forbidden}) } catch {} }
   if($bad){Write-Host 'STOP: 待推送提交包含禁止路径：';$bad;exit 4}
 }
 
