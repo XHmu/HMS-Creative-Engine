@@ -108,6 +108,45 @@ def build_state(mode="temp"):
     }
 
 
+ENTITY_TYPE_CATEGORY = {
+    "character": "character", "profession": "profession", "skill": "skill", "ability": "ability",
+    "equipment": "equipment", "item": "item", "race": "race", "organization": "organization",
+    "faction": "faction", "location": "location", "creature": "creature", "technology": "technology",
+    "quest": "quest", "mechanism": "mechanism", "concept": "concept",
+    "civilization": "civilization", "blueprint": "blueprint",
+}
+
+
+def business_category(asset):
+    kind = asset.get("kind") or ""
+    payload = asset.get("original_payload") if isinstance(asset.get("original_payload"), dict) else {}
+    inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+    if kind in ("entity_candidate", "item_candidate", "item_instance_candidate"):
+        ek = inner.get("entity_kind")
+        if isinstance(ek, str) and ek.strip():
+            return ek.strip()
+        et = inner.get("entity_type")
+        et_norm = et.strip().lower() if isinstance(et, str) else ""
+        if kind == "entity_candidate":
+            return ENTITY_TYPE_CATEGORY.get(et_norm, "entity_candidate")
+        return ENTITY_TYPE_CATEGORY.get(et_norm, "item") if et_norm in ("equipment", "item") else "item"
+    if kind == "profession_candidate":
+        return "profession"
+    if kind in ("ability_candidate", "ability_instance_candidate"):
+        return "ability"
+    if kind == "character_snapshot":
+        return "character"
+    if kind in ("growth_event", "acquisition_candidate"):
+        return "growth"
+    if kind in ("fact_observation", "raw_record", "source_evidence", "mechanism_observation"):
+        return "observation"
+    if kind in ("review_issue", "conflict"):
+        return "review"
+    if kind.startswith("legacy_"):
+        return "legacy"
+    return kind
+
+
 def make_handler(state):
     def handler(route, request):
         url = urlparse(request.url)
@@ -126,16 +165,27 @@ def make_handler(state):
             if path == "/api/v2/schema":
                 payload = state["schema"]
             elif path == "/api/v2/catalog/facets":
-                by_disp, by_kind = {}, {}
+                by_disp, by_kind, by_biz, by_unit = {}, {}, {}, {}
                 for a in state["staging"]:
                     dk = a.get("disposition") or "unreviewed"
                     by_disp[dk] = by_disp.get(dk, 0) + 1
                     by_kind[a["kind"]] = by_kind.get(a["kind"], 0) + 1
+                    bk = business_category(a)
+                    by_biz[bk] = by_biz.get(bk, 0) + 1
+                    unit = a.get("unit")
+                    if unit:
+                        by_unit[unit] = by_unit.get(unit, 0) + 1
                 pairs = lambda d: sorted([{"key": k, "count": v} for k, v in d.items()], key=lambda x: (-x["count"], x["key"]))
                 payload = {"schema_version": 9,
                            "entities": {"total": 0, "by_type": [], "by_continuity": [], "by_identity": []},
-                           "staging": {"total": len(state["staging"]), "by_disposition": pairs(by_disp), "by_kind": pairs(by_kind)},
+                           "staging": {"total": len(state["staging"]), "by_disposition": pairs(by_disp),
+                                       "by_kind": pairs(by_kind), "by_business_category": pairs(by_biz),
+                                       "by_unit": pairs(by_unit)},
                            "observations": {"total": 0, "by_review_status": []}}
+            elif path == "/api/v2/continuities":
+                payload = []
+            elif path == "/api/v2/entities":
+                payload = {"items": [], "total": 0, "limit": 20, "offset": 0}
             elif path == "/api/v2/staging/assets" and method == "GET":
                 items = list(state["staging"])
                 if qs.get("kind"):
@@ -144,6 +194,11 @@ def make_handler(state):
                     items = [a for a in items if a["unit"] == qs["unit"][0]]
                 if qs.get("disposition"):
                     items = [a for a in items if a.get("disposition") == qs["disposition"][0]]
+                if qs.get("business_category"):
+                    items = [a for a in items if business_category(a) == qs["business_category"][0]]
+                if qs.get("chapter"):
+                    chapter = qs["chapter"][0]
+                    items = [a for a in items if any(str(c) == chapter for c in (a.get("chapters") or []))]
                 if qs.get("q"):
                     q = qs["q"][0].lower()
                     items = [a for a in items if q in (a["asset_id"] + a.get("local_id", "")).lower()]
@@ -287,6 +342,21 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             yield page, errors
             browser.close()
 
+    @contextmanager
+    def _open_catalog(self, state):
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROMIUM)
+            page = browser.new_page()
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api/v2/**", make_handler(state))
+            page.goto(BASE)
+            page.get_by_role("button", name="Schema 9 目录", exact=True).click()
+            page.get_by_role("heading", name="Schema 9 资料目录").wait_for()
+            yield page, errors
+            browser.close()
+
     def _open_asset(self, page, row_text):
         page.get_by_role("row").filter(has_text=row_text).get_by_role("button", name="审核 / 查看").click()
         page.locator(".review-detail").wait_for()
@@ -388,7 +458,7 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             # unsaved prompt in editor and diff
             self._tab(page, "审核编辑")
             row = self._editor_row(page, "description")
-            row.locator('input[aria-label="字段值"]').fill("已修改未保存")
+            row.locator('textarea[aria-label="字段值"]').fill("已修改未保存")
             page.locator(".review-detail-head").get_by_text("有未保存修改", exact=False).wait_for()
             page.get_by_role("tab", name="原始与修订").click()
             panel = page.locator('[role="tabpanel"][aria-label="原始与修订"]')
@@ -447,7 +517,7 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             # edit candidate fields; types/values preserved
             page.get_by_label("审核原因", exact=True).fill("已核对来源")
             self._editor_row(page, "level").locator('input[aria-label="字段值"]').fill("6")
-            self._editor_row(page, "description").locator('input[aria-label="字段值"]').fill("已编辑描述")
+            self._editor_row(page, "description").locator('textarea[aria-label="字段值"]').fill("已编辑描述")
             panel.get_by_role("button", name=re.compile("保存审核")).click()
             dialog = page.get_by_role("dialog", name="确认保存审核")
             dialog.wait_for()
@@ -457,7 +527,7 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             # cancel does not send PATCH and keeps edits
             dialog.get_by_role("button", name="取消").click()
             self.assertEqual(len(state["requests"]), 0)
-            self.assertEqual(self._editor_row(page, "description").locator('input[aria-label="字段值"]').input_value(), "已编辑描述")
+            self.assertEqual(self._editor_row(page, "description").locator('textarea[aria-label="字段值"]').input_value(), "已编辑描述")
             # confirm sends PATCH exactly once with expected_revision=2
             panel.get_by_role("button", name=re.compile("保存审核")).click()
             page.get_by_role("dialog", name="确认保存审核").get_by_role("button", name="确认提交").click()
@@ -496,7 +566,7 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             panel = page.locator('[role="tabpanel"][aria-label="审核编辑"]')
             page.get_by_label("审核状态", exact=True).select_option("accepted")
             page.get_by_label("审核原因", exact=True).fill("我的审核原因")
-            self._editor_row(page, "description").locator('input[aria-label="字段值"]').fill("我的修改")
+            self._editor_row(page, "description").locator('textarea[aria-label="字段值"]').fill("我的修改")
             panel.get_by_role("button", name=re.compile("保存审核")).click()
             page.get_by_role("dialog", name="确认保存审核").get_by_role("button", name="确认提交").click()
             page.get_by_text("版本冲突", exact=False).first.wait_for()
@@ -506,7 +576,7 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             conflict_box.get_by_text("v2", exact=False).first.wait_for()
             conflict_box.get_by_text("v3", exact=False).first.wait_for()
             # edits preserved, server latest shown in conflict diff, no silent overwrite
-            self.assertEqual(self._editor_row(page, "description").locator('input[aria-label="字段值"]').input_value(), "我的修改")
+            self.assertEqual(self._editor_row(page, "description").locator('textarea[aria-label="字段值"]').input_value(), "我的修改")
             conflict_box.get_by_text("我的修改", exact=False).first.wait_for()
             conflict_box.get_by_text("他人修订", exact=False).first.wait_for()
             self.assertEqual(page.locator(".review-dirty-banner").count() >= 1, True)
@@ -530,6 +600,164 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             self.assertEqual(page.locator(".review-conflict").count(), 0)
             assert not errors, errors
 
+    def test_business_category_and_chapter_filters(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            page.get_by_text("共 3 条审核资料", exact=False).wait_for()
+            page.get_by_label("业务分类").select_option("ability")
+            page.get_by_text("共 1 条审核资料", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="机械师进阶").wait_for()
+            self.assertEqual(page.get_by_role("row").filter(has_text="CAND-002").count(), 0)
+            page.get_by_label("业务分类").select_option("")
+            page.get_by_text("共 3 条审核资料", exact=False).wait_for()
+            page.get_by_label("章节").fill("705")
+            page.get_by_text("共 1 条审核资料", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="机械师进阶").wait_for()
+            page.get_by_label("章节").fill("701")
+            page.get_by_text("共 2 条审核资料", exact=False).wait_for()
+            page.get_by_label("章节").fill("")
+            page.get_by_text("共 3 条审核资料", exact=False).wait_for()
+            # existing filters remain present
+            self.assertEqual(page.get_by_label("资料分类").count(), 1)
+            self.assertEqual(page.get_by_label("列表审核状态").count(), 1)
+            self.assertEqual(page.get_by_label("批次单元").count(), 1)
+            assert not errors, errors
+
+    def test_catalog_entry_opens_same_asset_in_review_workbench(self):
+        state = build_state()
+        with self._open_catalog(state) as (page, errors):
+            page.get_by_text("临时审核资产 3", exact=False).wait_for()
+            page.get_by_role("row").filter(has_text="SKILL-001").get_by_role("button", name="查看").click()
+            page.get_by_role("button", name="进入资料审核").wait_for()
+            # catalog detail is read-only: no candidate editor or review buttons remain
+            self.assertEqual(page.get_by_role("button", name="接受", exact=True).count(), 0)
+            self.assertEqual(page.locator('input[aria-label="字段名"]').count(), 0)
+            page.get_by_role("button", name="进入资料审核").click()
+            page.locator("section.review-workbench").wait_for()
+            page.locator(".review-detail-head").get_by_text("机械师进阶", exact=False).wait_for()
+            panel = page.locator('[role="tabpanel"][aria-label="结构化资料"]')
+            panel.get_by_text("机械师进阶").first.wait_for()
+            self.assertEqual(len(state["requests"]), 0)
+            assert not errors, errors
+
+    def test_payload_business_fields_expand_nested_and_preserve_all_values(self):
+        state = build_state()
+        payload_candidate = {
+            "asset_id": "asset-payload", "unit": "u-payload", "kind": "entity_candidate",
+            "payload": {
+                "entity_id": "ENT-PAYLOAD", "entity_kind": "character", "raw_name": "原始名",
+                "description": "原始描述", "chapter_number": 701, "score": 0,
+                "unknown_value": None, "flags": True, "tags": ["a", "b"], "meta": {"x": 1},
+                "big_number": 9007199254740993,
+            },
+        }
+        payload_asset = _asset(
+            "asset-payload", "PAYLOAD-001", "entity_candidate",
+            copy.deepcopy(payload_candidate), copy.deepcopy(payload_candidate),
+            unit="u-payload", revision=1, disposition="unreviewed", chapters=[701],
+        )
+        state["staging"].append(payload_asset)
+        state["revisions"]["asset-payload"] = [{
+            "revision": 1, "candidate": copy.deepcopy(payload_candidate), "disposition": "unreviewed",
+            "reason": None, "edited_by": "fixture", "edited_at": "2026-12-31T00:00:00+00:00",
+        }]
+        with self._open(state) as (page, errors):
+            page.get_by_text("共 4 条审核资料", exact=False).wait_for()
+            self._open_asset(page, "原始名")
+            self._tab(page, "审核编辑")
+            panel = page.locator('[role="tabpanel"][aria-label="审核编辑"]')
+            # payload wrapper is expanded into its business fields, not a top-level payload row
+            business_names = [
+                page.locator(".review-editor > .inlineform input[aria-label=\"字段名\"]").nth(i).input_value()
+                for i in range(page.locator(".review-editor > .inlineform input[aria-label=\"字段名\"]").count())
+            ]
+            self.assertNotIn("payload", business_names)
+            for field in ("entity_kind", "raw_name", "description", "chapter_number", "score", "unknown_value", "flags", "tags", "meta", "big_number"):
+                row = self._editor_row(page, field)
+                self.assertTrue(row.count() > 0, field)
+            desc_row = self._editor_row(page, "description")
+            self.assertEqual(desc_row.locator("textarea").input_value(), "原始描述")
+            self.assertEqual(desc_row.locator('select[aria-label="字段类型"]').input_value(), "text")
+            self.assertEqual(self._editor_row(page, "chapter_number").locator('select[aria-label="字段类型"]').input_value(), "number")
+            self.assertEqual(self._editor_row(page, "chapter_number").locator('input[aria-label="字段值"]').input_value(), "701")
+            self.assertEqual(self._editor_row(page, "score").locator('select[aria-label="字段类型"]').input_value(), "number")
+            self.assertEqual(self._editor_row(page, "score").locator('input[aria-label="字段值"]').input_value(), "0")
+            self.assertEqual(self._editor_row(page, "big_number").locator('select[aria-label="字段类型"]').input_value(), "number")
+            self.assertEqual(self._editor_row(page, "big_number").locator('input[aria-label="字段值"]').input_value(), "9007199254740993")
+            self.assertEqual(self._editor_row(page, "unknown_value").locator('select[aria-label="字段类型"]').input_value(), "null")
+            self.assertEqual(self._editor_row(page, "unknown_value").locator('input[aria-label="字段值"]').input_value(), "null")
+            self.assertEqual(self._editor_row(page, "flags").locator('select[aria-label="字段类型"]').input_value(), "boolean")
+            self.assertEqual(self._editor_row(page, "flags").locator('input[aria-label="字段值"]').input_value(), "true")
+            self.assertEqual(self._editor_row(page, "tags").locator('select[aria-label="字段类型"]').input_value(), "json")
+            self.assertEqual(self._editor_row(page, "meta").locator('select[aria-label="字段类型"]').input_value(), "json")
+            # technical nested identifier is collapsed by default
+            tech = page.locator(".review-editor details.review-tech")
+            self.assertIsNone(tech.get_attribute("open"))
+            tech.get_by_text("内部标识与技术字段", exact=False).click()
+            self.assertEqual(self._editor_row(page, "entity_id").locator('input[aria-label="字段值"]').input_value(), "ENT-PAYLOAD")
+            # edit nested fields; types and precision preserved; unknown/null/bool/array/object untouched
+            desc_row.locator('textarea[aria-label="字段值"]').fill("更新描述")
+            self._editor_row(page, "chapter_number").locator('input[aria-label="字段值"]').fill("702")
+            self._editor_row(page, "big_number").locator('input[aria-label="字段值"]').fill("9007199254740995")
+            page.get_by_label("审核状态", exact=True).select_option("accepted")
+            page.get_by_label("审核原因", exact=True).fill("payload 字段编辑")
+            panel.get_by_role("button", name=re.compile("保存审核")).click()
+            dialog = page.get_by_role("dialog", name="确认保存审核")
+            dialog.wait_for()
+            dialog.get_by_role("button", name="确认提交").click()
+            page.get_by_text("审核已保存：修订 v2 · 状态 已接受", exact=False).wait_for()
+            self.assertEqual(len(state["requests"]), 1)
+            sent = state["requests"][0]["body"]["candidate"]
+            # wrapper structure preserved; payload fields stay nested and unmodified fields retained
+            self.assertEqual(sent["asset_id"], "asset-payload")
+            self.assertEqual(sent["unit"], "u-payload")
+            self.assertEqual(sent["kind"], "entity_candidate")
+            self.assertNotIn("description", sent)
+            self.assertNotIn("chapter_number", sent)
+            self.assertNotIn("big_number", sent)
+            payload = sent["payload"]
+            self.assertEqual(payload["entity_id"], "ENT-PAYLOAD")
+            self.assertEqual(payload["entity_kind"], "character")
+            self.assertEqual(payload["raw_name"], "原始名")
+            self.assertEqual(payload["description"], "更新描述")
+            self.assertEqual(payload["chapter_number"], 702)
+            self.assertEqual(payload["big_number"], 9007199254740995)
+            self.assertEqual(payload["score"], 0)
+            self.assertIsNone(payload["unknown_value"])
+            self.assertIs(payload["flags"], True)
+            self.assertEqual(payload["tags"], ["a", "b"])
+            self.assertEqual(payload["meta"], {"x": 1})
+            self.assertEqual(payload_asset["original_payload"], payload_candidate)
+            assert not errors, errors
+
+    def test_unsaved_review_edit_blocks_navigation_until_confirmed(self):
+        state = build_state()
+        with self._open(state) as (page, errors):
+            self._open_asset(page, "机械师进阶")
+            self._tab(page, "审核编辑")
+            desc = self._editor_row(page, "description").locator('textarea[aria-label="字段值"]')
+            desc.fill("未保存描述")
+            page.locator(".review-detail-head").get_by_text("有未保存修改", exact=False).wait_for()
+            # cancel navigation: stay on review page and keep edit
+            page.once("dialog", lambda d: d.dismiss())
+            page.get_by_role("button", name="总览", exact=True).click()
+            page.locator("section.review-workbench").wait_for()
+            self.assertEqual(self._editor_row(page, "description").locator('textarea[aria-label="字段值"]').input_value(), "未保存描述")
+            # confirm navigation: discard unsaved edit and switch page
+            page.once("dialog", lambda d: d.accept())
+            page.get_by_role("button", name="总览", exact=True).click()
+            page.get_by_text("创作资料工作台", exact=False).first.wait_for()
+            # clean review page switches without confirmation
+            unexpected = []
+            page.on("dialog", lambda d: (unexpected.append(d.message), d.accept()))
+            page.get_by_role("button", name="资料审核", exact=True).click()
+            page.locator("section.review-workbench").wait_for()
+            self._open_asset(page, "简单候选")
+            page.get_by_role("button", name="总览", exact=True).click()
+            page.get_by_text("创作资料工作台", exact=False).first.wait_for()
+            self.assertEqual(unexpected, [])
+            assert not errors, errors
+
     def test_formal_mode_is_read_only(self):
         state = build_state(mode="formal")
         with self._open(state) as (page, errors):
@@ -542,7 +770,7 @@ class Work007ReviewWorkbenchUiTests(unittest.TestCase):
             self.assertEqual(panel.get_by_role("button", name="确认提交").count(), 0)
             self.assertTrue(page.get_by_label("审核状态", exact=True).is_disabled())
             self.assertTrue(page.get_by_label("审核原因", exact=True).is_disabled())
-            self.assertTrue(self._editor_row(page, "description").locator('input[aria-label="字段值"]').is_disabled())
+            self.assertTrue(self._editor_row(page, "description").locator('textarea[aria-label="字段值"]').is_disabled())
             # read-only original/evidence still available
             self._tab(page, "来源与证据")
             page.get_by_role("button", name="展开来源与证据").click()

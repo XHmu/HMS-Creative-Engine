@@ -66,10 +66,26 @@ def like_pattern(q): return "%"+q.replace("\\","\\\\").replace("%","\\%").replac
 # filters and counts without re-parsing JSON in the application layer.
 BUSINESS_CATEGORY_EXPR = (
     "CASE "
-    "WHEN a.kind='entity_candidate' THEN COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),'entity_candidate') "
+    "WHEN a.kind='entity_candidate' THEN CASE "
+    "WHEN TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),''))<>'' "
+    "THEN TRIM(json_extract(a.original_payload_json,'$.payload.entity_kind')) "
+    "ELSE CASE LOWER(TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_type'),''))) "
+    "WHEN 'character' THEN 'character' WHEN 'profession' THEN 'profession' "
+    "WHEN 'skill' THEN 'skill' WHEN 'ability' THEN 'ability' "
+    "WHEN 'equipment' THEN 'equipment' WHEN 'item' THEN 'item' "
+    "WHEN 'race' THEN 'race' WHEN 'organization' THEN 'organization' "
+    "WHEN 'faction' THEN 'faction' WHEN 'location' THEN 'location' "
+    "WHEN 'creature' THEN 'creature' WHEN 'technology' THEN 'technology' "
+    "WHEN 'quest' THEN 'quest' WHEN 'mechanism' THEN 'mechanism' "
+    "WHEN 'concept' THEN 'concept' WHEN 'civilization' THEN 'civilization' "
+    "WHEN 'blueprint' THEN 'blueprint' ELSE 'entity_candidate' END END "
     "WHEN a.kind='profession_candidate' THEN 'profession' "
     "WHEN a.kind IN ('ability_candidate','ability_instance_candidate') THEN 'ability' "
-    "WHEN a.kind IN ('item_candidate','item_instance_candidate') THEN COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),'item') "
+    "WHEN a.kind IN ('item_candidate','item_instance_candidate') THEN CASE "
+    "WHEN TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),''))<>'' "
+    "THEN TRIM(json_extract(a.original_payload_json,'$.payload.entity_kind')) "
+    "ELSE CASE LOWER(TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_type'),''))) "
+    "WHEN 'equipment' THEN 'equipment' WHEN 'item' THEN 'item' ELSE 'item' END END "
     "WHEN a.kind='character_snapshot' THEN 'character' "
     "WHEN a.kind IN ('growth_event','acquisition_candidate') THEN 'growth' "
     "WHEN a.kind IN ('fact_observation','raw_record','source_evidence','mechanism_observation') THEN 'observation' "
@@ -77,17 +93,45 @@ BUSINESS_CATEGORY_EXPR = (
     "WHEN a.kind LIKE 'legacy_%' THEN 'legacy' "
     "ELSE a.kind END"
 )
-def _asset_display_name(payload):
+# Shared display-name priority (canonical -> ordinary -> raw), matching the
+# frontend `displayName` resolver in stagingReviewModel.ts.
+_CANONICAL_NAME_KEYS = ("canonical_name","canonical_name_candidate","normalized_name_candidate")
+_ORDINARY_NAME_KEYS = (
+    "name","profession_name","skill_name","ability_name","equipment_name","item_name",
+    "definition_name","character_name","mechanism_name","chapter_title","title",
+    "subject","holder","owner","target",
+)
+_RAW_NAME_KEYS = ("raw_name",)
+def _pick_name(scope):
+    if not isinstance(scope, dict): return ""
+    for group in (_CANONICAL_NAME_KEYS, _ORDINARY_NAME_KEYS, _RAW_NAME_KEYS):
+        for k in group:
+            v = scope.get(k)
+            if isinstance(v, str) and v.strip(): return v.strip()
+            if isinstance(v, (int, float)) and not isinstance(v, bool): return str(v)
+    return ""
+def _name_from_payload(payload):
     if not isinstance(payload, dict): return ""
     inner = payload.get("payload")
-    candidates = ("canonical_name_candidate","canonical_name","profession_name","name","title","subject","chapter_title")
     if isinstance(inner, dict):
-        for k in candidates:
-            v = inner.get(k)
-            if isinstance(v, str) and v.strip(): return v
-    for k in ("subject","record_id","local_id"):
-        v = payload.get(k)
-        if isinstance(v, str) and v.strip(): return v
+        name = _pick_name(inner)
+        if name: return name
+    return _pick_name({k: v for k, v in payload.items() if k != "payload"})
+def _fallback_name(payload):
+    if not isinstance(payload, dict): return ""
+    for scope in (payload.get("payload"), payload):
+        if isinstance(scope, dict):
+            for k in ("subject","record_id","local_id"):
+                v = scope.get(k)
+                if isinstance(v, str) and v.strip(): return v
+    return ""
+def _asset_display_name(payload, original=None):
+    for source in (payload, original):
+        name = _name_from_payload(source)
+        if name: return name
+    for source in (payload, original):
+        fallback = _fallback_name(source)
+        if fallback: return fallback
     return ""
 def one(c,sql,args=()):
     r=c.execute(sql,args).fetchone()
@@ -1527,7 +1571,7 @@ def list_staging_assets_v2(kind="", disposition="", q="", batch="", unit="", cha
         for item in items:
             for key in ("chapters_json","source_refs_json","reference_candidates_json","locator_json","original_payload_json","candidate_json"):
                 if item.get(key): item[key.removesuffix("_json")]=json.loads(item[key])
-            item["name"]=_asset_display_name(item.get("original_payload"))
+            item["name"]=_asset_display_name(item.get("candidate"), item.get("original_payload"))
         return {"items":items,"total":total,"page":page,"page_size":page_size}
 
 def get_staging_asset_v2(asset_id):

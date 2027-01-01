@@ -311,7 +311,7 @@ class Work007ReviewWorkbenchE2ETests(unittest.TestCase):
                 desc_row = rows.nth(i)
                 break
         self.assertIsNotNone(desc_row)
-        desc_row.locator('input[aria-label="字段值"]').fill("浏览器实际编辑")
+        desc_row.locator('textarea[aria-label="字段值"]').fill("浏览器实际编辑")
         page.locator(".review-detail-head").get_by_text("有未保存修改", exact=False).wait_for()
         r_panel.get_by_role("button", name="保存审核…").click()
         dialog = page.get_by_role("dialog", name="确认保存审核")
@@ -353,7 +353,7 @@ class Work007ReviewWorkbenchE2ETests(unittest.TestCase):
                 desc_row = rows.nth(i)
                 break
         self.assertIsNotNone(desc_row)
-        desc_row.locator('input[aria-label="字段值"]').fill("我的真实候选描述")
+        desc_row.locator('textarea[aria-label="字段值"]').fill("我的真实候选描述")
         r_panel.get_by_role("button", name="保存审核…").click()
         page.get_by_role("dialog", name="确认保存审核").wait_for()
 
@@ -374,7 +374,7 @@ class Work007ReviewWorkbenchE2ETests(unittest.TestCase):
         conflict.get_by_text("并发他人修订", exact=False).first.wait_for()
         conflict.get_by_text("我的真实候选描述", exact=False).first.wait_for()
         self.assertEqual(
-            desc_row.locator('input[aria-label="字段值"]').input_value(), "我的真实候选描述")
+            desc_row.locator('textarea[aria-label="字段值"]').input_value(), "我的真实候选描述")
         status, body = _http_json(self.temp_base, "/api/v2/staging/assets/asset-real-conflict")
         self.assertEqual(body["asset"]["revision"], 2)
         self.assertEqual(body["asset"]["candidate"]["name"], "并发他人修订")

@@ -1,7 +1,7 @@
 import {useEffect, useState, useMemo, useCallback, useRef} from 'react';
-import {stringifyLossless, parseLossless} from './losslessJson';
+import {stringifyLossless, parseLossless, LosslessNumber} from './losslessJson';
 import {
-  DISPOSITION, KIND_LABELS, businessEntries, businessMap, displayName, kindLabel,
+  DISPOSITION, BUSINESS_CATEGORY_LABELS, KIND_LABELS, businessEntries, businessMap, displayName, kindLabel,
   dispositionLabel, sourceTypeLabel, verificationLabel, formatDisplayValue, fieldLabel,
   collectChapters, formatChapters, deriveAssociations, collectSourceRefs, locatorSummary,
   stableCanonical, cloneLossless, diffValues, diffStatusLabel, isPlainObject, isTechnicalKey,
@@ -14,6 +14,13 @@ type Msg = {type: 'info' | 'success' | 'error' | 'conflict'; text: string};
 type DetailTab = 'overview' | 'evidence' | 'versions' | 'review';
 type VersionView = 'diff' | 'original' | 'candidate' | 'history';
 type FieldType = 'text' | 'number' | 'boolean' | 'null' | 'json';
+type EditorField = {fid: string; key: string; value: any; type: FieldType; path: string[]};
+
+const MULTILINE_FIELD_KEYS = new Set([
+  'description', 'notes', 'summary', 'background', 'biography', 'raw_text_excerpt',
+  'evidence_text', 'evidence', 'quote', 'raw_value', 'effect', 'effects', 'restrictions',
+  'trigger_conditions', 'applicable_scope', 'exceptions', 'review_notes',
+]);
 
 const FIELD_TYPE_OPTIONS: Row = {text: '文本', number: '数字', boolean: '布尔', null: '空值', json: 'JSON'};
 const DETAIL_TABS: {key: DetailTab; label: string}[] = [
@@ -34,6 +41,7 @@ function emptyEvidence() {
 
 function detectFieldType(v: any): FieldType {
   if (v === null || v === undefined) return 'null';
+  if (v instanceof LosslessNumber) return 'number';
   const t = typeof v;
   if (t === 'string') return 'text';
   if (t === 'number' || t === 'bigint') return 'number';
@@ -45,7 +53,12 @@ function fieldToRaw(v: any, t: FieldType): string {
   if (v === null || v === undefined) return '';
   if (t === 'json') return stringifyLossless(v, null, 2);
   if (t === 'boolean') return v ? 'true' : 'false';
+  if (t === 'number') return stringifyLossless(v);
   return String(v);
+}
+function isMultilineField(key: string, value: any): boolean {
+  if (typeof value === 'string' && value.includes('\n')) return true;
+  return MULTILINE_FIELD_KEYS.has(key);
 }
 function coerceFieldValue(raw: string, t: FieldType): {ok: true; value: any} | {ok: false; error: string} {
   switch (t) {
@@ -64,19 +77,32 @@ function coerceFieldValue(raw: string, t: FieldType): {ok: true; value: any} | {
     case 'number': {
       const s = raw.trim();
       if (s === '') return {ok: false, error: '数值不能为空'};
-      if (!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(s)) return {ok: false, error: '不是合法数值（仅支持整数与小数）'};
-      if (/^-?\d+$/.test(s) && !Number.isSafeInteger(Number(s))) {
-        return {ok: false, error: '该整数超出安全数值范围，保存会丢精度，请改用文本类型保留原文'};
+      let parsed: any;
+      try { parsed = parseLossless(s); } catch { return {ok: false, error: '不是合法数值（仅支持整数与小数）'}; }
+      if (typeof parsed === 'number') {
+        if (!Number.isFinite(parsed)) return {ok: false, error: '数值超出可表示范围'};
+        return {ok: true, value: parsed};
       }
-      const n = Number(s);
-      if (!Number.isFinite(n)) return {ok: false, error: '数值超出可表示范围'};
-      if (String(n) !== s) return {ok: false, error: '该写法会改变数值表示（如前导零、尾随零或精度丢失），请改用文本类型保留原文'};
-      return {ok: true, value: n};
+      if (typeof parsed === 'bigint' || parsed instanceof LosslessNumber) return {ok: true, value: parsed};
+      return {ok: false, error: '不是合法数值（仅支持整数与小数）'};
     }
     case 'json': {
       try { return {ok: true, value: parseLossless(raw)}; } catch { return {ok: false, error: 'JSON 解析失败，请检查格式'}; }
     }
   }
+}
+
+function buildCandidate(fields: EditorField[]): Row {
+  const out: Row = {};
+  for (const f of fields) {
+    let target = out;
+    for (const segment of f.path) {
+      if (!isPlainObject(target[segment])) target[segment] = {};
+      target = target[segment];
+    }
+    target[f.key] = f.value;
+  }
+  return out;
 }
 
 function Pager({offset, limit, total, onChange}: {offset: number; limit: number; total: number; onChange: (o: number) => void}) {
@@ -174,7 +200,9 @@ function buildEvidenceFromSourceReference(ref: {source_id: string; target_asset_
   };
 }
 
-export default function StagingReviewWorkbench({api}: {api: Api}) {
+export default function StagingReviewWorkbench({api, initialAssetId, onDirtyChange}: {
+  api: Api; initialAssetId?: string | null; onDirtyChange?: (dirty: boolean) => void;
+}) {
   const LIMIT = 20;
   const [schema, setSchema] = useState<Row | undefined>();
   const [schemaLoading, setSchemaLoading] = useState(true);
@@ -186,6 +214,8 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
   const [qInput, setQInput] = useState('');
   const [qDeb, setQDeb] = useState('');
   const [unitFilter, setUnitFilter] = useState('');
+  const [businessCategoryFilter, setBusinessCategoryFilter] = useState('');
+  const [chapterFilter, setChapterFilter] = useState('');
   const [offset, setOffset] = useState(0);
   const [items, setItems] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
@@ -206,7 +236,7 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
   const [revisionsError, setRevisionsError] = useState('');
   const revisionsReqId = useRef(0);
 
-  const [fields, setFields] = useState<{fid: string; key: string; value: any; type: FieldType}[]>([]);
+  const [fields, setFields] = useState<EditorField[]>([]);
   const [keyDrafts, setKeyDrafts] = useState<Row>({});
   const [valDrafts, setValDrafts] = useState<Row>({});
   const [fieldErrors, setFieldErrors] = useState<Row>({});
@@ -225,11 +255,7 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
   const evidenceReqId = useRef(0);
 
   const isTemp = schema?.mode === 'temp';
-  const candidate = useMemo(() => {
-    const out: Row = {};
-    for (const f of fields) out[f.key] = f.value;
-    return out;
-  }, [fields]);
+  const candidate = useMemo(() => buildCandidate(fields), [fields]);
   const activeData = useMemo(() => asset ? candidate : {}, [asset, candidate]);
   const shownName = useMemo(() => asset ? displayName({...asset, candidate}) : '', [asset, candidate]);
   const candidateValid = fields.every((f) => {
@@ -256,7 +282,7 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
   }, [api]);
 
   useEffect(() => { const t = setTimeout(() => setQDeb(qInput), 350); return () => clearTimeout(t); }, [qInput]);
-  useEffect(() => { setOffset(0); }, [kindFilter, dispFilter, qDeb, unitFilter]);
+  useEffect(() => { setOffset(0); }, [kindFilter, dispFilter, qDeb, unitFilter, businessCategoryFilter, chapterFilter]);
 
   useEffect(() => {
     if (!schema || !schema.staging_enabled) return;
@@ -268,13 +294,15 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
     if (dispFilter) p.set('disposition', dispFilter);
     if (qDeb) p.set('q', qDeb);
     if (unitFilter) p.set('unit', unitFilter);
+    if (businessCategoryFilter) p.set('business_category', businessCategoryFilter);
+    if (chapterFilter.trim()) p.set('chapter', chapterFilter.trim());
     p.set('limit', String(LIMIT)); p.set('offset', String(offset));
     api('/v2/staging/assets?' + p.toString())
       .then((r) => { if (active && req === listReqId.current) { setItems(r.items ?? []); setTotal(r.total ?? 0); } })
       .catch((e: any) => { if (active && req === listReqId.current) { setListError(String(e?.message ?? e)); setItems([]); setTotal(0); } })
       .finally(() => { if (active && req === listReqId.current) setListLoading(false); });
     return () => { active = false; };
-  }, [api, schema, kindFilter, dispFilter, qDeb, unitFilter, offset, listNonce]);
+  }, [api, schema, kindFilter, dispFilter, qDeb, unitFilter, businessCategoryFilter, chapterFilter, offset, listNonce]);
 
   const loadFacetsOnce = useCallback(() => { void loadFacets(); }, [loadFacets]);
   useEffect(() => {
@@ -299,9 +327,22 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => { onDirtyChange?.(false); }, [onDirtyChange]);
+
   function fieldsFromCandidate(c: unknown) {
     const obj = isPlainObject(c) ? c : {};
-    setFields(Object.entries(obj).map(([k, v]) => ({fid: nextFid(), key: k, value: v, type: detectFieldType(v)})));
+    const next: EditorField[] = [];
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'payload' && isPlainObject(v) && Object.keys(v).length > 0) {
+        for (const [pk, pv] of Object.entries(v)) {
+          next.push({fid: nextFid(), key: pk, value: pv, type: detectFieldType(pv), path: ['payload']});
+        }
+      } else {
+        next.push({fid: nextFid(), key: k, value: v, type: detectFieldType(v), path: []});
+      }
+    }
+    setFields(next);
     setKeyDrafts({}); setValDrafts({}); setFieldErrors({});
   }
   function applyAssetToForm(a: Row) {
@@ -350,6 +391,10 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
     }
   }
 
+  useEffect(() => {
+    if (initialAssetId) void openAsset(initialAssetId);
+  }, [initialAssetId]);
+
   function selectAsset(id: string) {
     if (id === selectedId && asset) return;
     if (dirty && !window.confirm('当前资料有未保存修改，切换后修改将丢失。确认切换？')) return;
@@ -376,7 +421,9 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
     touchDraft();
     setKeyDrafts((d) => ({...d, [fid]: typed}));
     if (typed.trim() === '') { setFieldErrors((fe) => ({...fe, [fid]: '字段名不能为空'})); return; }
-    if (fields.some((f) => f.fid !== fid && f.key === typed)) {
+    const self = fields.find((x) => x.fid === fid);
+    const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+    if (fields.some((f) => f.fid !== fid && f.key === typed && samePath(f.path, self?.path ?? []))) {
       setFieldErrors((fe) => ({...fe, [fid]: `字段名「${typed}」已存在，请勿重复`})); return;
     }
     setFields((fs) => fs.map((f) => f.fid === fid ? {...f, key: typed} : f));
@@ -415,7 +462,7 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
   function addField() {
     touchDraft();
     const fid = nextFid();
-    setFields((fs) => [...fs, {fid, key: '', value: '', type: 'text'}]);
+    setFields((fs) => [...fs, {fid, key: '', value: '', type: 'text', path: []}]);
     setKeyDrafts((d) => ({...d, [fid]: ''}));
     setFieldErrors((fe) => ({...fe, [fid]: '字段名不能为空'}));
   }
@@ -565,18 +612,19 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
     return eff.trim() !== '' && isTechnicalKey(eff);
   });
 
-  function renderFieldRow(f: {fid: string; key: string; value: any; type: FieldType}) {
+  function renderFieldRow(f: EditorField) {
     const keyText = keyDrafts[f.fid] !== undefined ? keyDrafts[f.fid] : f.key;
     const valText = valDrafts[f.fid] !== undefined ? valDrafts[f.fid] : fieldToRaw(f.value, f.type);
     const err = fieldErrors[f.fid];
     const complex = f.type === 'json';
-    return <div className="inlineform" key={f.fid}>
-      <input aria-label="字段名" value={keyText} onChange={(e) => changeFieldKey(f.fid, e.target.value)} placeholder="字段名" disabled={!isTemp || saving}/>
+    const multiline = !complex && f.type === 'text' && isMultilineField(keyText.trim(), f.value);
+    return <div className="inlineform" key={f.fid} data-path={f.path.length ? f.path.join('.') : ''}>
+      <input aria-label="字段名" value={keyText} onChange={(e) => changeFieldKey(f.fid, e.target.value)} placeholder="字段名" disabled={!isTemp || saving} title={f.path.length ? `路径：${f.path.join('.')}.${f.key}` : undefined}/>
       <select aria-label="字段类型" value={f.type} onChange={(e) => changeFieldType(f.fid, e.target.value as FieldType)} disabled={!isTemp || saving} title="显式选择类型，避免自动转换">
         {Object.entries(FIELD_TYPE_OPTIONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select>
-      {complex
-        ? <textarea rows={3} value={valText} onChange={(e) => changeFieldValue(f.fid, e.target.value)} placeholder="JSON" disabled={!isTemp || saving} aria-label="字段值"/>
+      {complex || multiline
+        ? <textarea rows={3} value={valText} onChange={(e) => changeFieldValue(f.fid, e.target.value)} placeholder={complex ? 'JSON' : '值'} disabled={!isTemp || saving} aria-label="字段值"/>
         : <input aria-label="字段值" value={valText} onChange={(e) => changeFieldValue(f.fid, e.target.value)} placeholder="值" disabled={!isTemp || saving}/>}
       <button type="button" className="light" onClick={() => removeField(f.fid)} disabled={!isTemp || saving}>删除</button>
       {err && <span className="notice error" style={{margin: 0}}>{err}</span>}
@@ -610,6 +658,11 @@ export default function StagingReviewWorkbench({api}: {api: Api}) {
             <option value="">全部状态</option>
             {Object.entries(DISPOSITION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select></label>
+          <label>业务分类<select aria-label="业务分类" value={businessCategoryFilter} onChange={(e) => setBusinessCategoryFilter(e.target.value)}>
+            <option value="">全部分类</option>
+            {(facets?.staging?.by_business_category ?? []).map((x: Row) => <option key={x.key} value={x.key}>{BUSINESS_CATEGORY_LABELS[x.key] ?? x.key}（{x.count}）</option>)}
+          </select></label>
+          <label>章节<input aria-label="章节" type="number" min="0" value={chapterFilter} onChange={(e) => setChapterFilter(e.target.value)} placeholder="如 701"/></label>
           <label>批次 / 单元<input aria-label="批次单元" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)} placeholder="如 0701-0825"/></label>
           <label>搜索<input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="资产 ID 或 local_id"/></label>
           <span>{listLoading ? '加载中…' : `共 ${total} 条审核资料`}</span>

@@ -17,7 +17,7 @@ const VALUE_STATUS:Row={known:'已知',explicit_zero:'明确为零',unknown:'未
 const ASSERTION:Row={canon_explicit:'原著明确',inference:'推导',fanon_approved:'二创认可',simulation_assumption:'模拟假设',legacy_unknown:'遗留未知'};
 const OBS_REVIEW:Row={unreviewed:'未审核',verified:'已核实',disputed:'有争议',rejected:'已否决',superseded:'已取代'};
 const DISPOSITION:Row={unreviewed:'未审核',needs_review:'待人工审核',accepted:'已接受',duplicate:'重复',rejected:'已拒绝',unsupported:'不支持'};
-const BUSINESS_CATEGORY_LABELS:Row={character:'人物',profession:'职业',ability:'技能/能力',equipment:'装备',item:'物品',skill:'技能',growth:'成长/获得',observation:'观察资料',review:'审核问题',legacy:'遗留',entity_candidate:'候选实体',race:'种族',organization:'组织',faction:'势力',location:'地点',creature:'生物',technology:'科技',quest:'任务',mechanism:'机制',concept:'概念'};
+const BUSINESS_CATEGORY_LABELS:Row={character:'人物',profession:'职业',ability:'技能/能力',equipment:'装备',item:'物品',skill:'技能',growth:'成长/获得',observation:'观察资料',review:'审核问题',legacy:'遗留',entity_candidate:'候选实体',race:'种族',organization:'组织',faction:'势力',civilization:'文明',location:'地点',creature:'生物',technology:'科技',blueprint:'蓝图',quest:'任务',mechanism:'机制',concept:'概念'};
 const EVIDENCE_ROLE:Row={supports:'支持',contradicts:'矛盾',context:'背景'};
 const VERIFICATION:Row={verified:'已核验',unverified:'未核验',transcribed:'已转录待核对',derived:'推导'};
 const DIRECTION:Row={directed:'单向',bidirectional:'双向'};
@@ -148,7 +148,7 @@ function CategoryBrowser({facets,loading,error,stagingEnabled,active,onPick,onCl
   </details>;
 }
 
-export default function Schema9Catalog({api}:{api:Api}){
+export default function Schema9Catalog({api,onOpenReview}:{api:Api;onOpenReview:(assetId:string)=>void}){
   const LIMIT=20,SLIMIT=20;
   const [schema,setSchema]=useState<Row|undefined>();
   const [schemaLoading,setSchemaLoading]=useState(true);
@@ -189,14 +189,6 @@ export default function Schema9Catalog({api}:{api:Api}){
   const [selectedAsset,setSelectedAsset]=useState<Row|null>(null);
   const [revisions,setRevisions]=useState<Row[]>([]),[revisionsLoading,setRevisionsLoading]=useState(false),[revisionsError,setRevisionsError]=useState('');
   const assetReqId=useRef(0),assetRevReqId=useRef(0),stagingReqId=useRef(0);
-  const [fields,setFields]=useState<{fid:string;key:string;value:any;type:FieldType}[]>([]);
-  const [keyDrafts,setKeyDrafts]=useState<Record<string,string>>({});
-  const [valDrafts,setValDrafts]=useState<Record<string,string>>({});
-  const [fieldErrors,setFieldErrors]=useState<Record<string,string>>({});
-  const [assetReason,setAssetReason]=useState('');
-  const [assetMsg,setAssetMsg]=useState<Msg|null>(null);
-  const [assetSaving,setAssetSaving]=useState(false);
-  const candidate=useMemo(()=>{const o:Row={};for(const f of fields)o[f.key]=f.value;return o},[fields]);
 
   const [obsList,setObsList]=useState<Row[]>([]),[obsListLoading,setObsListLoading]=useState(false);
   const [obsListError,setObsListError]=useState('');
@@ -332,82 +324,10 @@ export default function Schema9Catalog({api}:{api:Api}){
       const r=await api('/v2/staging/assets/'+encodeURIComponent(id));
       if(reqId!==assetReqId.current)return;
       setSelectedAsset(r.asset);
-      const c=r.asset.candidate??{};
-      setFields(Object.entries(c).map(([k,v])=>({fid:nextFid(),key:k,value:v,type:detectFieldType(v)})));
-      setKeyDrafts({});setValDrafts({});setFieldErrors({});
-      setAssetReason(r.asset.reason??'');
-      setAssetMsg(null);
       void loadRevisions(id);
-    }catch(e:any){if(reqId===assetReqId.current){setAssetMsg(null);setAssetError(String(e?.message??e))}}
+    }catch(e:any){if(reqId===assetReqId.current)setAssetError(String(e?.message??e))}
   }
-  async function reloadAsset(id:string){
-    try{
-      const r=await api('/v2/staging/assets/'+encodeURIComponent(id));
-      setSelectedAsset(prev=>prev&&prev.asset_id===id?{...prev,...r.asset}:r.asset);
-      void loadRevisions(id);
-    }catch(e:any){setAssetMsg({type:'error',text:String(e?.message??e)})}
-  }
-  function changeFieldKey(fid:string,typed:string){
-    setAssetMsg(null);
-    setKeyDrafts(d=>({...d,[fid]:typed}));
-    if(typed.trim()===''){setFieldErrors(fe=>({...fe,[fid]:'字段名不能为空'}));return}
-    if(fields.some(f=>f.fid!==fid&&f.key===typed)){setFieldErrors(fe=>({...fe,[fid]:`字段名「${typed}」已存在，请勿重复`}));return}
-    setFields(fs=>fs.map(f=>f.fid===fid?{...f,key:typed}:f));
-    setFieldErrors(fe=>{const n={...fe};delete n[fid];return n});
-  }
-  function changeFieldValue(fid:string,raw:string){
-    setAssetMsg(null);
-    setValDrafts(d=>({...d,[fid]:raw}));
-    const f=fields.find(x=>x.fid===fid);if(!f)return;
-    const r=coerceFieldValue(raw,f.type);
-    if(r.ok){setFields(fs=>fs.map(x=>x.fid===fid?{...x,value:r.value}:x));setFieldErrors(fe=>{const n={...fe};delete n[fid];return n})}
-    else setFieldErrors(fe=>({...fe,[fid]:r.error}));
-  }
-  function changeFieldType(fid:string,type:FieldType){
-    setAssetMsg(null);
-    const f=fields.find(x=>x.fid===fid);if(!f)return;
-    const raw=valDrafts[fid]!==undefined?valDrafts[fid]:fieldToRaw(f.value,f.type);
-    const r=coerceFieldValue(raw,type);
-    setFields(fs=>fs.map(x=>x.fid===fid?{...x,type,value:r.ok?r.value:x.value}:x));
-    if(r.ok)setFieldErrors(fe=>{const n={...fe};delete n[fid];return n});
-    else setFieldErrors(fe=>({...fe,[fid]:r.error}));
-  }
-  function removeField(fid:string){
-    setAssetMsg(null);
-    setFields(fs=>fs.filter(f=>f.fid!==fid));
-    setKeyDrafts(d=>{const n={...d};delete n[fid];return n});
-    setValDrafts(d=>{const n={...d};delete n[fid];return n});
-    setFieldErrors(fe=>{const n={...fe};delete n[fid];return n});
-  }
-  function addField(){
-    setAssetMsg(null);
-    const fid=nextFid();
-    setFields(fs=>[...fs,{fid,key:'',value:'',type:'text'}]);
-    setKeyDrafts(d=>({...d,[fid]:''}));
-    setFieldErrors(fe=>({...fe,[fid]:'字段名不能为空'}));
-  }
-  const candidateValid=fields.every(f=>{
-    const k=keyDrafts[f.fid]!==undefined?keyDrafts[f.fid]:f.key;
-    return k.trim()!==''&&!fieldErrors[f.fid];
-  });
-
-  async function reviewAsset(disposition:string){
-    if(!selectedAsset)return;
-    if(schema?.mode!=='temp'){setAssetMsg({type:'error',text:'当前为正式环境，审核写入已禁用。'});return}
-    if(disposition!=='unreviewed'&&!assetReason.trim()){setAssetMsg({type:'error',text:'审核（待人工审核/接受/重复/拒绝/不支持）必须填写原因。'});return}
-    if(!candidateValid){setAssetMsg({type:'error',text:'候选字段有误，请修正后再提交（重名、空字段名或无效类型值均不允许）。'});return}
-    setAssetSaving(true);setAssetMsg(null);
-    try{
-      await api('/v2/staging/assets/'+encodeURIComponent(selectedAsset.asset_id),'PATCH',{expected_revision:selectedAsset.revision??0,candidate,disposition,reason:assetReason||undefined});
-      setAssetReason('');
-      await loadStaging();await openAsset(selectedAsset.asset_id);
-      void loadFacets();
-      setAssetMsg({type:'info',text:'审核已提交'});
-    }catch(e:any){
-      if(e?.status===409){await reloadAsset(selectedAsset.asset_id);setAssetMsg({type:'conflict',text:'修订冲突：该资产已被更新，已载入最新版本；你的未提交修改已保留，请核对后重新提交。'})}
-      else setAssetMsg({type:'error',text:String(e?.message??e)});
-    }finally{setAssetSaving(false)}
-  }
+  function closeAsset(){assetReqId.current++;assetRevReqId.current++;setSelectedAsset(null);setRevisions([]);setRevisionsError('');setAssetError('')}
 
   const obsGroups=useMemo(()=>{const m:Record<string,Row[]>={};for(const o of obs)(m[o.predicate_key]??=[]).push(o);return Object.entries(m)},[obs]);
   const isTemp=schema?.mode==='temp';
@@ -489,13 +409,13 @@ export default function Schema9Catalog({api}:{api:Api}){
           <div className="tablewrap"><table><thead><tr><th>名称</th><th>资产</th><th>分类</th><th>单元</th><th>修订</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>{stagingLoading&&staging.length===0?<tr><td colSpan={7}>加载中…</td></tr>:
               staging.length===0?<tr><td colSpan={7}>没有匹配的审核资产。</td></tr>:
-              staging.map(item=><tr key={item.asset_id}><td>{item.name||'—'}</td><td>{item.local_id}<small>{item.asset_id}</small></td><td>{labelOf(BUSINESS_CATEGORY_LABELS,item.business_category)}</td><td>{item.unit??'—'}</td><td>{item.revision??'—'}</td><td>{labelOf(DISPOSITION,item.disposition)}</td><td><button className="light" onClick={()=>{setAssetMsg(null);void openAsset(item.asset_id)}}>查看</button></td></tr>)}
+              staging.map(item=><tr key={item.asset_id}><td>{item.name||'—'}</td><td>{item.local_id}<small>{item.asset_id}</small></td><td>{labelOf(BUSINESS_CATEGORY_LABELS,item.business_category)}</td><td>{item.unit??'—'}</td><td>{item.revision??'—'}</td><td>{labelOf(DISPOSITION,item.disposition)}</td><td><button className="light" onClick={()=>{void openAsset(item.asset_id)}}>查看</button></td></tr>)}
             </tbody></table></div>
           <Pager offset={stagingOffset} limit={SLIMIT} total={stagingTotal} onChange={setStagingOffset} label="资产 · "/>
         </details>
-        {selectedAsset&&<StagingAssetDetail asset={selectedAsset} fields={fields} keyDrafts={keyDrafts} valDrafts={valDrafts} fieldErrors={fieldErrors} candidateValid={candidateValid} assetReason={assetReason} assetMsg={assetMsg} assetSaving={assetSaving} isTemp={isTemp}
+        {selectedAsset&&<StagingAssetDetail asset={selectedAsset} isTemp={isTemp} onOpenReview={onOpenReview}
           revisions={revisions} revisionsLoading={revisionsLoading} revisionsError={revisionsError}
-          onReason={setAssetReason} onChangeKey={changeFieldKey} onChangeValue={changeFieldValue} onChangeType={changeFieldType} onRemoveField={removeField} onAddField={addField} onReview={reviewAsset} onReload={()=>openAsset(selectedAsset.asset_id)} onClose={()=>{setSelectedAsset(null);setRevisions([]);setRevisionsError('')}}/>}
+          onReload={()=>openAsset(selectedAsset.asset_id)} onClose={closeAsset}/>}
       </>}
     </>}
   </section>;
@@ -556,46 +476,14 @@ function EntityDetail(props:any){
 }
 
 function StagingAssetDetail(props:any){
-  const {asset,fields,keyDrafts,valDrafts,fieldErrors,candidateValid,assetReason,assetMsg,assetSaving,isTemp,revisions,revisionsLoading,revisionsError,onReason,onChangeKey,onChangeValue,onChangeType,onRemoveField,onAddField,onReview,onReload,onClose}=props;
+  const {asset,isTemp,revisions,revisionsLoading,revisionsError,onOpenReview,onReload,onClose}=props;
   return <details className="inset" open>
     <summary>审核资产详情 · {asset.asset_id} <button className="light" onClick={onClose}>关闭</button></summary>
     <p>原始记录只读保留：<b>{asset.local_id}</b> · {asset.kind} · {asset.unit??'—'} · 修订 {asset.revision??0} · 当前状态 {labelOf(DISPOSITION,asset.disposition)}</p>
-    {assetMsg&&<p className={'notice '+(assetMsg.type==='error'?'error':assetMsg.type==='conflict'?'error':'')}>{assetMsg.text}{assetMsg.type==='conflict'&&<><button className="light" onClick={onReload}>重新载入最新版本</button></>}</p>}
+    <p>当前为{isTemp?'临时环境':'正式环境'}；此处仅展示只读详情，候选编辑与审核提交请在「资料审核」工作台进行。</p>
+    <div className="row"><button onClick={()=>onOpenReview(asset.asset_id)}>进入资料审核</button><button className="light" onClick={onReload}>重新载入</button></div>
     <details><summary>原始 payload（只读）</summary><pre>{stringifyLossless(asset.original_payload??{},null,2)}</pre></details>
-    <h4>候选字段{isTemp?'（可编辑）':'（只读）'}</h4>
-    {isTemp&&<p className="notice">每个字段可显式选择类型（文本/数字/布尔/空值/JSON），未切换时保留原有类型，不会自动转换。</p>}
-    {!candidateValid&&<p className="notice error">候选字段存在错误（重名、空字段名或类型值无效），修正后才能提交。</p>}
-    <div className="form">
-      {fields.map((f:any)=>{
-        const keyText=keyDrafts[f.fid]!==undefined?keyDrafts[f.fid]:f.key;
-        const valText=valDrafts[f.fid]!==undefined?valDrafts[f.fid]:fieldToRaw(f.value,f.type);
-        const err=fieldErrors[f.fid];
-        const complex=f.type==='json';
-        return <div className="inlineform" key={f.fid}>
-          <input aria-label="字段名" value={keyText} onChange={e=>onChangeKey(f.fid,e.target.value)} placeholder="字段名" disabled={!isTemp}/>
-          {isTemp&&<select aria-label="字段类型" value={f.type} onChange={e=>onChangeType(f.fid,e.target.value)} title="显式选择类型，避免自动转换">
-            {Object.entries(FIELD_TYPE_OPTIONS).map(([k,v])=><option key={k} value={k}>{v}</option>)}
-          </select>}
-          {complex
-            ? <textarea rows={3} value={valText} onChange={e=>onChangeValue(f.fid,e.target.value)} placeholder="JSON" disabled={!isTemp}/>
-            : <input aria-label="字段值" value={valText} onChange={e=>onChangeValue(f.fid,e.target.value)} placeholder="值" disabled={!isTemp}/>}
-          <button className="light" onClick={()=>onRemoveField(f.fid)} disabled={!isTemp}>删除</button>
-          {err&&<span className="notice error" style={{margin:0}}>{err}</span>}
-        </div>;
-      })}
-      {isTemp&&<button className="light" onClick={onAddField}>+ 添加字段</button>}
-    </div>
-    {isTemp?<>
-      <div className="row"><label>审核原因 <input value={assetReason} onChange={e=>onReason(e.target.value)} placeholder="审核必填（未审核除外）"/></label><span>除「未审核」外均需填写原因（对齐数据库约束）</span></div>
-      <div className="row">
-        <button disabled={assetSaving} onClick={()=>void onReview('accepted')}>接受</button>
-        <button className="light" disabled={assetSaving} onClick={()=>void onReview('needs_review')}>待人工审核</button>
-        <button className="light" disabled={assetSaving} onClick={()=>void onReview('duplicate')}>重复</button>
-        <button className="light" disabled={assetSaving} onClick={()=>void onReview('unsupported')}>不支持</button>
-        <button className="light" disabled={assetSaving} onClick={()=>void onReview('rejected')}>拒绝</button>
-        <button className="light" onClick={onReload}>重新载入</button>
-      </div>
-    </>:<p className="notice">当前为正式环境，审核写入已禁用；仅可查看候选与原始记录。</p>}
+    <details><summary>当前候选修订（只读）</summary><pre>{stringifyLossless(asset.candidate??{},null,2)}</pre></details>
     <details open><summary>修订历史 {revisions.length}</summary>
       {revisionsLoading?<p>加载修订历史…</p>:
       revisionsError?<p className="notice error">修订历史加载失败：{revisionsError}</p>:

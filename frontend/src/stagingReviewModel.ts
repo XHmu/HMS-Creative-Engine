@@ -9,6 +9,14 @@ export const DISPOSITION: Row = {
   duplicate: '重复', rejected: '已拒绝', unsupported: '不支持',
 };
 
+export const BUSINESS_CATEGORY_LABELS: Row = {
+  character: '人物', profession: '职业', ability: '技能/能力', equipment: '装备', item: '物品',
+  skill: '技能', growth: '成长/获得', observation: '观察资料', review: '审核问题', legacy: '遗留',
+  entity_candidate: '候选实体', race: '种族', organization: '组织', faction: '势力',
+  civilization: '文明', location: '地点', creature: '生物', technology: '科技',
+  blueprint: '蓝图', quest: '任务', mechanism: '机制', concept: '概念',
+};
+
 export const KIND_LABELS: Row = {
   raw_record: '原始记录', fact_observation: '事实观察', source_evidence: '来源证据',
   entity_candidate: '实体候选', growth_event: '成长事件', ability_candidate: '技能/能力候选',
@@ -110,10 +118,12 @@ function pickNameFrom(obj: unknown): string {
   if (!isPlainObject(obj)) return '';
   const m = businessMap(obj);
   const keys = [
-    'name', 'canonical_name', 'profession_name', 'skill_name', 'ability_name',
+    'canonical_name', 'canonical_name_candidate', 'normalized_name_candidate',
+    'name', 'profession_name', 'skill_name', 'ability_name',
     'equipment_name', 'item_name', 'definition_name', 'character_name',
-    'mechanism_name', 'normalized_name_candidate', 'raw_name', 'title',
+    'mechanism_name', 'chapter_title', 'title',
     'subject', 'holder', 'owner', 'target',
+    'raw_name',
   ];
   for (const k of keys) {
     const v = m[k];
