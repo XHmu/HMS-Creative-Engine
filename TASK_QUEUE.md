@@ -48,3 +48,6 @@
 
 ## HMS-NIGHT-004 任务 F 核心链路联调与最终集成（已完成，2027-01-01）
 修复同页配置版本推进后路线保存 409 且无草稿的缺陷（版本冲突取最新 revision 重试一次）；核心创作链路端到端真实 Chromium PASS；Source 快进集成至 9845d7c 并推送，全量回归 484 项 OK，正式库未变；生成唯一精简审阅包。
+
+## HMS-TOOLCHAIN-001-R1 工程工具修复、统一集成与共享（已完成，2027-01-01）
+目标：修复外部审查指出的两项遗留缺陷（git-sync 推送安全检查与实际推送分支错位；bundle 显式 include 子目录路径处理缺陷可能泄漏敏感内容），AGENTS.md 精简至 2~4KB，工具详情移入 README 按需读取，并将修复选择性集成回 Source 基线（dev/parallel-001-integration）。完成：① `tools/git-sync.ps1` 仅推送当前分支、`-Branch` 不一致 fail-closed（exit 5），安全检查针对实际待推送分支/提交对象，无上游新分支用与 origin 默认分支 merge-base 为基线，无法判定时拒绝；保留既有兼容修复（BOM/Invoke-Git/无上游容错/status exit 0）。② `tools/package_codex_review_bundle.py` 每个 --include resolve 到真实路径后校验仍在允许根内（捕获 symlink 逃逸）、不含敏感目录段、后缀允许集，不满足非零退出+明确原因不静默跳过；子目录路径在 manifest/zip 中保留。③ 补最小定向测试（test_git_sync_push 5 项、test_package_codex_review_bundle 新增 4 项）。④ AGENTS.md 精简至 2769 字节，参数/依赖/限制移入 scripts/README.md 与 tools/README.md。⑤ 在 Source 检出 cherry-pick 3 个工具/文档提交，定向测试通过后普通推送 origin/dev/parallel-001-integration（fast-forward 6d32fd9..0c8eff6，未合并 main/未 force push）。⑥ 生成审阅包 HMS-TOOLCHAIN-001-R1-review-bundle-20270101.zip（790159 字节，SHA256 504f4133…，0 敏感泄漏）。验证：Development-TRAE 与 Source 定向各 11 项（10 通过 +1 跳过 symlink 权限）均 exit 0；正式库未触碰。专项分支 `dev/toolchain-001-r1`。

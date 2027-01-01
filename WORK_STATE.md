@@ -1,11 +1,22 @@
-# WORK_STATE（更新：2026-12-31）
+# WORK_STATE（更新：2027-01-01）
 
-- 分支 `dev/trae-review-workbench`，工作区 `D:\Documents\HMS-Creative-Engine\Development-TRAE`。版本以 Git 查询为准：`git rev-parse HEAD`/`git log -1`，短哈希不作准。最近查询 2026-12-31：HEAD=`98caf0dc4dbf7d39804c68d989c728483863c5df`，`git log -1` = `fix(work-004): 模块1分类点击补滚动到视口 + 阶段三核对清单`。
+- 分支 `dev/toolchain-001-r1`，工作区 `D:\Documents\HMS-Creative-Engine\Development-TRAE`。版本以 Git 查询为准：`git rev-parse HEAD`/`git log -1`，短哈希不作准。最近查询 2027-01-01 11:28 +08:00：交付 HEAD=`151c42fd6bef8ef3a175b4b621d9ba7c5e0da71e`，`git log -1` = `docs(toolchain-001-r1): 精简 AGENTS.md 至 ~2.7KB，工具详情移入 scripts//tools/ README`；本状态记录为其后追加提交。Source 集成 `dev/parallel-001-integration` HEAD=`0c8eff630a31632b4b8e88c388ea63eb9e42b54a`（已普通推送，fast-forward 6d32fd9..0c8eff6）。
 - 已完成：阶段一～十六（审核工作台/资料库、晋升只读预演与审批门禁、映射 registry、决策码、promotion_audits 合同、Canon 规范、canon_status、15 项裁决）；WORK-001（候选编辑/导入 lossless JSON 编解码）；WORK-002（前端检测/启动/切换正式与临时环境，固定白名单 formal/temp，18094/18095 e2e 避开 18082）；WORK-003 第一步（losslessJson 重写、切换前目标身份验证）；WORK-003 主体（资料库分类浏览/搜索/归档/编辑/历史/回滚 + 审核工作台，修 open 迟到重挂载竞态，新 e2e 4 项，60 项回归通过）；**WORK-004（对照 HMS-PARALLEL-003 合同核对阶段三模块1/2/3，功能均落地；补齐模块1 §2.4 分类点击滚动到视口的前端缺口 + 定向测试，重建 dist；产出 docs/review/HMS-WORK-004/核对清单.md；记录 1 项非阻塞测试覆盖缺口与 2 项待后续阶段的待决项）**。
 - 安全：门禁与合同全保留；正式库 `data\hms.db` 只读（mtime 2026-12-26 未变，28 表、user_version=8、无 promotion_audits），未迁移未写入；未改锁定 Schema 9；未动 docs 历史归档；e2e/定向测试用隔离临时 HMS_DATA_DIR 与独立端口（18101–18105），不碰 18082/共享 HMS-Temp-Data\hms.db。
 - 主线：暂停扩展认证/角色/复杂审批；优先产品开发（TASK_QUEUE WORK-001～005）。暂停项：正式迁移（待 owner 书面批准）；Codex 暂停；在线升级/真实认证/外部查询/自动推进关闭。
 - 下一步：HMS-WORK-005（人物成长模拟与可视化二设编辑器，按已批准设计进入，设计未定部分先交 ChatGPT 决策）。阻塞：无（阶段三晋升流与正式库 Schema9 升级留待后续阶段/owner 批准，不阻塞当前队列）。
 - 工作流：短会话、只读必要文件、定向测试优先、精简交接、提交推送；见 AGENTS.md/TASK_QUEUE.md/DECISIONS.md。
+
+## HMS-TOOLCHAIN-001-R1 工程工具修复、统一集成与共享（2027-01-01）
+- 分支 `dev/toolchain-001-r1`（从 `origin/dev/parallel-001-integration` @ `6d32fd9` 新建，不带 TRAE 历史业务提交）。仅修改 `Development-TRAE` 与 `Source` 的工具/文档，未动正式库/RAW/合同/Git 元数据。
+- 修复 `tools/git-sync.ps1`：推送安全检查与实际推送分支不一致——仅推送当前分支，`-Branch` 与当前分支不一致 fail-closed 拒绝（exit 5）；RequireSafePush 针对实际待推送分支/提交对象，无上游新分支以与 origin 默认分支 merge-base 为基线，禁止路径扫描限定 base..Target，无法判定基线/解析提交时拒绝（exit 5）。保留既有兼容修复（BOM/Invoke-Git/无上游容错/status exit 0）不回退。提交 `aca6501`。
+- 修复 `tools/package_codex_review_bundle.py`：显式 include 子目录路径缺陷——每个 --include resolve 到真实路径后校验仍在允许根内（捕获 symlink 逃逸）、不含敏感目录段、后缀允许集，不满足非零退出+明确原因不静默跳过；manifest/zip 保留子目录路径。提交 `6249680`。
+- 文档：`AGENTS.md` 精简至 2769 字节（原 toolchain-001 为 8432），工具参数/依赖/限制移入 `scripts/README.md` 与 `tools/README.md`；删临时验证记录与本机硬编码路径。提交 `151c42f`。
+- 测试：定向 11 项（test_git_sync_push 5 + test_package_codex_review_bundle 6），Development-TRAE 与 Source 各跑一遍，均 10 通过 + 1 跳过（symlink 需本机管理员权限），exit 0，无失败。
+- Source 集成：cherry-pick 上述 3 个工具/文档提交到 `Source` 的 `dev/parallel-001-integration`（HEAD `0c8eff6`），定向测试通过后普通推送（fast-forward，未合并 main、未 force push）。
+- 审阅包：`D:\Documents\HMS-Creative-Engine\HMS-Temp-Data\HMS-TOOLCHAIN-001-R1-review-bundle-20270101.zip`，790159 字节，SHA256=`504f41330c2186daffc6c2713eb5d0a7318763982e3be547f30d4aaa46b6bd28`（245 条目，0 敏感泄漏）；SHA256SUMS 同目录。
+- TRAE 本轮 tokens（只读 `~/.trae/cli` sqlite）：`state_5.threads.tokens_used`=4,276,594；`logs_2.total_usage_tokens` 36 回合合计 3,151,553（单回合最大 103,873）；无 input/output/cached 分项、无积分换算字段，如实记录不推算；协调侧消耗由协调助理汇报。公共用量脚本在 `D:\Documents\HMS-Creative-Engine\Automation\usage-stat\usage.ps1`。
+- 阻塞：无。未启动 WORK-005，未扩展范围。
 
 ## HMS-FILESYSTEM-002 迁移收尾（2026-12-31）
 - 已建立 `Source` 集成入口、`Development-Codex`、`Development-TRAE` 独立 Git 元数据，三个工作区的 Git common-dir 均为自身 `.git`。
