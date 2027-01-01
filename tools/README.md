@@ -10,6 +10,7 @@
 |---|---|---|---|
 | `git-sync.ps1` | Git 状态/拉取/安全推送/校验/代理诊断：`status fetch push verify doctor` | `tools\git-sync.ps1 status` 等 | **仅推送当前分支**；`-Branch` 与当前分支不一致时拒绝（exit 5）。推送前 `RequireSafePush` 针对实际待推送分支/提交对象校验：脏工作区(2)、main(2)、与远端分叉(3)、待推送提交含禁止路径(4)、无法判定基线(5) 均 fail-closed。无上游新分支以与 origin 默认分支的 merge-base 为基线。代理 `http://127.0.0.1:12450`。文件须 UTF-8 BOM（PS5.1 解析中文）。 |
 | `package_codex_review_bundle.py` | 生成可复现审阅包：文件清单 + SHA256 + Git 提交/diff/状态 + 测试摘要 + 交付说明 + 可选 tokens | `python tools\package_codex_review_bundle.py --output <HMS-Temp-Data 下> --base <基线> --test-summary <文件> --notes <文件> --tokens <文件>`；无 `--output` 则打印 manifest JSON | 排除 `.git/.venv/node_modules/data/HMS-Temp-Data/Raw/Assets/Archive/Staging/Runtime/Automation/*.db/*.log/*.zip/凭据` 等；`docs/review/` 排除。`--output` 仅限 `..\HMS-Temp-Data` 下。`--include` 每个文件解析到真实路径后校验仍位于允许根、不含敏感目录段、后缀允许集（json/txt/log/sha256/png），不满足则非零退出，不静默跳过。 |
+| `baseline_check.py` | 只读版本与开发基线检查：工作区、分支/HEAD、未提交文件、`VERSION`、`BASELINE.json`、任务指定基线核对 | `python tools\baseline_check.py [--workspace <目录>] [--expected <提交或分支>] [--json]`（默认读取 `HMS_EXPECTED_BASELINE`；由 `scripts\check-env.ps1` 自动调用） | 不修改任何文件/分支；退出码 0=一致（允许警告），2=基线不一致或缺失 |
 
 ## 只读质量审计
 

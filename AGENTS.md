@@ -18,6 +18,12 @@
 - 正式库 `data\hms.db`、recovery-backups、RAW/原著/Pilot 数据、有效合同、Git 元数据只读，不得改动或删除；禁止 `git clean/reset/prune` 与 force push。
 - 未经 owner 书面批准不得迁移/正式入库/改数据架构；不启用真实认证/外部查询/在线升级/自动推进。
 
+## 版本与开发基线（HMS-VERSION-001）
+- 产品版本唯一来源为根目录 `VERSION`（`主版本.功能版本.修订版本`，开发中可带 `-dev`）；版本记录见 `CHANGELOG.md`，统一开发基线见 `BASELINE.json`。版本号、Git 分支/提交、任务编号、数据库 Schema 分别管理，不互相替代；不擅自升级版本、建 Tag/Release。
+- Source 是唯一权威集成源码位置；每次新任务启动前运行 `scripts\check-env.ps1 -ExpectedBaseline <任务指定提交或分支>`，核对工作区路径、分支/HEAD、未提交文件、权威基线及任务指定基线。新任务原则上基于最新有效集成基线，在各自规范工作区与独立任务分支开发；并行任务可从同一基线启动，执行中保持指定基线，不因他任务完成强制切换。
+- 专项成果正常提交推送、等待审查和授权集成；任务分支最新提交不等于全项目最新有效版本。Source 集成后由指定负责者统一更新 `VERSION`、`CHANGELOG.md`、`BASELINE.json`；后续任务通过公共工具与权威记录识别基线，不依赖聊天记忆。
+- 发现未提交或独有成果先提交保全，不覆盖、不强清、不变基；运行信息通过 `/api/health` 返回版本、源码标识、环境与数据目录，前端显示统一来源版本，不把含未提交修改的运行产物称为已提交源码快照。
+
 ## 工具复用优先（一个能力只维护一份权威实现）
 - `scripts/`：环境检查与测试入口（check-env / check-network / setup-dev / restore-dev / run-tests）。详见 `scripts/README.md`。
 - `tools/`：工程与审阅工具（git-sync、package_codex_review_bundle、只读审计、PILOT/canon/schema 隔离工具）。参数/依赖/限制见各脚本 `--help` 与 `tools/README.md`。

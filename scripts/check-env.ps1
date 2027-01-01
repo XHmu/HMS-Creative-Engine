@@ -1,4 +1,4 @@
-param([switch]$Quiet)
+param([switch]$Quiet,[string]$ExpectedBaseline='')
 $ErrorActionPreference='Continue'; $Root=Split-Path -Parent $PSScriptRoot; Set-Location $Root
 function Check($Name,[scriptblock]$Action){try{$value=& $Action;if($value){Write-Output "PASS  $Name  $value"}else{Write-Output "WARNING  $Name"}}catch{Write-Output "FAIL  $Name  $($_.Exception.Message)"}}
 Check 'Python system' {python -V 2>&1}
@@ -16,3 +16,13 @@ Check 'Node' {node -v}
 Check 'npm' {npm -v}
 Check 'Frontend dependencies' {if(Test-Path frontend\node_modules){'present'}else{throw 'missing frontend/node_modules'}}
 Check 'Git status' {git status --short --branch}
+
+Write-Output '--- HMS version / baseline ---'
+$baselineArgs=@('tools\baseline_check.py')
+if($ExpectedBaseline){$baselineArgs+=@('--expected',$ExpectedBaseline)}
+if(Test-Path .venv\Scripts\python.exe){
+  & .venv\Scripts\python.exe @baselineArgs
+}else{
+  python @baselineArgs
+}
+if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}

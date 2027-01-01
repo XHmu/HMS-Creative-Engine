@@ -19,7 +19,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
-from backend.app.core.config import PROJECT_ROOT, VERSION, resolve_data_dir, require_prepared_database
+from backend.app.core.config import PROJECT_ROOT, VERSION, SOURCE_REVISION, SOURCE_DIRTY, SOURCE_ID, resolve_data_dir, require_prepared_database
 from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions, environment as env_service
 from contextlib import closing
 from typing import Literal
@@ -363,7 +363,7 @@ def health():
             "character_equipment_instances": c.execute("SELECT count(*) FROM character_equipment_instances").fetchone()[0],
         })
         actual_schema = storage.version(c)
-    return {"status":"ok","version":VERSION,"schema_version":actual_schema,"schema_supported":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
+    return {"status":"ok","version":VERSION,"version_source":"VERSION","source_revision":SOURCE_REVISION,"source_dirty":SOURCE_DIRTY,"source_id":SOURCE_ID,"schema_version":actual_schema,"schema_supported":storage.SCHEMA_VERSION,"data_dir":str(DATA),"data_mode":DATA_MODE,"mode":runtime_environment(),"environment":runtime_environment(),"port":getattr(app.state,"listen_port",None),"counts":counts}
 
 @app.get("/api/environment/entries")
 def environment_entries_api():

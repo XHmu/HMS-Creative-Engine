@@ -1,10 +1,51 @@
 """Shared data location; never implicitly fall back to a version-local database."""
 import os
+import subprocess
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WORKSPACE_NAME = "HMS-Creative-Engine"
-VERSION = "0.7.0-dev"
+
+
+def load_version(project_root=PROJECT_ROOT):
+    """Single source of truth for the product version: root VERSION file."""
+    path = Path(project_root) / "VERSION"
+    version = path.read_text(encoding="utf-8").strip()
+    if not version:
+        raise ValueError(f"VERSION file is empty: {path}")
+    return version
+
+
+def read_source_identity(project_root=PROJECT_ROOT):
+    """Best-effort Git identity of the running source tree (read-only)."""
+    revision = None
+    dirty = None
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(project_root), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if head.returncode == 0 and head.stdout.strip():
+            revision = head.stdout.strip()
+            status = subprocess.run(
+                ["git", "-C", str(project_root), "status", "--porcelain"],
+                capture_output=True, text=True, timeout=5,
+            )
+            if status.returncode == 0:
+                dirty = bool(status.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    source_id = "unknown"
+    if revision:
+        source_id = revision + ("-dirty" if dirty else "")
+    return {"source_revision": revision, "source_dirty": dirty, "source_id": source_id}
+
+
+VERSION = load_version()
+SOURCE_IDENTITY = read_source_identity()
+SOURCE_REVISION = SOURCE_IDENTITY["source_revision"]
+SOURCE_DIRTY = SOURCE_IDENTITY["source_dirty"]
+SOURCE_ID = SOURCE_IDENTITY["source_id"]
 
 class DataLocationError(ValueError):
     pass

@@ -1,4 +1,8 @@
-# TASK_QUEUE（按优先级；每任务 300～600 字）
+﻿# TASK_QUEUE（按优先级；每任务 300～600 字）
+
+## HMS-VERSION-001 全项目成果一致性核查与统一版本管理（CodeBuddy，已完成实现待审查）
+
+完成：保全外部 ChatGPT 在 `HMS-Creative-Engine-0.6.0` 的 93 个未提交文件与 42,606 条全书临时库（`HMS-Temp-Data\HMS-VERSION-001-backups\chatgpt-0.6.0-20270102`，含 SHA256/MANIFEST）；核查 Source/CodeBuddy/TRAE/Codex/旧 Orca 工作区与历史副本，形成 `HMS-VERSION-001-REPORT.md` 与 `HMS-VERSION-001-RETENTION.md`。在 `dev/codebuddy-version-001` 新增 `VERSION`/`CHANGELOG.md`/`BASELINE.json`、源码标识 health、前端统一版本显示、`tools/baseline_check.py` + `scripts/check-env.ps1 -ExpectedBaseline`、AGENTS/README 规则与定向测试（`test_version_baseline` 8 项等全部通过）；重建 dist。未改业务/Schema/正式库，未升级版本/未建 Tag、未删除历史副本、未合并 Source。待外部 ChatGPT 审查与 owner 集成/清理授权。
 
 ## HMS-WORK-001 候选编辑：嵌套 JSON 与超大数值精度保护（已完成）
 问题：候选字段编辑/导入中，嵌套 JSON 字符串易被二次转义或误解析；超出 JS safe integer 的大整数（长 ID、编号等）经 JSON.parse/序列化会丢精度。要求：定位相关前端/后端读写路径并修复，保持原始文本与数值精度不丢失，不改变已锁定数据模型/正式库；补充针对性回归测试（含嵌套 JSON、大整数边界、保存-重读一致性）。验收：相关定向测试通过、前端构建通过；提交并推送 `dev/trae-review-workbench`；交接只写提交/改动/测试/阻塞/下一任务。
