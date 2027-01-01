@@ -77,6 +77,28 @@ class PilotImportPublicationTests(unittest.TestCase):
             for name in ("hms.db", "pilot_raw_records.jsonl", "pilot_conflicts.json"):
                 self.assertEqual((root / name).read_text(encoding="utf-8"), "old-" + name)
 
+    def test_rollback_continues_and_retains_failed_recovery_material(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for existing in ("hms.db", "pilot_raw_records.jsonl", "pilot_conflicts.json"):
+                (root / existing).write_text("old-" + existing, encoding="utf-8")
+            candidate = root / "hms.db.importing"; raw = root / "pilot_raw_records.jsonl.importing"; conflicts = root / "pilot_conflicts.json.importing"
+            candidate.write_text("new-db", encoding="utf-8"); raw.write_text("new-raw", encoding="utf-8"); conflicts.write_text("new-conflicts", encoding="utf-8")
+            module = __import__("tools.import_pilot_temp", fromlist=["os"])
+            original_replace = module.os.replace
+            def replace(source, target):
+                if str(target).endswith("pilot_conflicts.json"):
+                    raise OSError("injected publication failure")
+                if str(source).endswith("pilot_raw_records.jsonl.rollback"):
+                    raise OSError("injected persistent restore failure")
+                return original_replace(source, target)
+            with patch("tools.import_pilot_temp.os.replace", side_effect=replace):
+                with self.assertRaisesRegex(RuntimeError, "rollback materials retained"):
+                    publish_files(candidate, root / "hms.db", raw, root / "pilot_raw_records.jsonl", conflicts, root / "pilot_conflicts.json")
+            self.assertEqual((root / "hms.db").read_text(encoding="utf-8"), "old-hms.db")
+            self.assertEqual((root / "pilot_raw_records.jsonl").read_text(encoding="utf-8"), "new-raw")
+            self.assertTrue((root / "pilot_raw_records.jsonl.rollback").exists())
+
     def test_rejected_target_does_not_delete_preexisting_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); data = root / "unsafe" / "not-data"; data.mkdir(parents=True)

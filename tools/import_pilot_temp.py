@@ -1,5 +1,5 @@
 """Import the supplied PILOT JSONL package into an isolated HMS data directory."""
-import json, os, shutil, sqlite3, sys
+import json, os, shutil, sqlite3, sys, uuid
 from contextlib import closing
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,26 +31,43 @@ def integer_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 def publish_files(candidate_db, target_db, raw_import, raw_final, conflict_import, conflict_final):
-    """Publish the database and both records as one recoverable file set."""
+    """Publish files with best-effort rollback and retained recovery materials."""
     targets = ((target_db, candidate_db), (raw_final, raw_import), (conflict_final, conflict_import))
     backups = []
+    replaced = []
     try:
         for target, _ in targets:
+            # Never overwrite an unknown rollback artifact from an earlier run.
             backup = target.with_name(target.name + ".rollback")
-            backup.unlink(missing_ok=True)
-            if target.exists():
+            if backup.exists():
+                backup = target.with_name(target.name + f".rollback.{uuid.uuid4().hex}")
+            existed = target.exists()
+            if existed:
                 shutil.copy2(target, backup)
-            backups.append((target, backup, target.exists()))
+            backups.append((target, backup, existed))
         for target, source in targets:
             os.replace(source, target)
-    except Exception:
+            replaced.append(target)
+    except Exception as publish_error:
+        restore_errors = []
         for target, backup, existed in reversed(backups):
-            if existed:
-                os.replace(backup, target)
-            else:
-                target.unlink(missing_ok=True)
-        raise
-    finally:
+            if target not in replaced:
+                backup.unlink(missing_ok=True)
+                continue
+            try:
+                if existed:
+                    os.replace(backup, target)
+                else:
+                    target.unlink(missing_ok=True)
+            except Exception as restore_error:
+                restore_errors.append(f"{target}: {restore_error}")
+        retained = [str(backup) for _, backup, _ in backups if backup.exists()]
+        detail = f"publication failed: {publish_error}; rollback materials retained at {retained}"
+        if restore_errors:
+            detail += f"; restoration failures: {restore_errors}"
+        error_type = RuntimeError if restore_errors else type(publish_error)
+        raise error_type(detail) from publish_error
+    else:
         for _, backup, _ in backups:
             backup.unlink(missing_ok=True)
 
