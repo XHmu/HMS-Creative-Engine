@@ -30,13 +30,38 @@ def read(path):
 def integer_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
+def publish_files(candidate_db, target_db, raw_import, raw_final, conflict_import, conflict_final):
+    """Publish the database and both records as one recoverable file set."""
+    targets = ((target_db, candidate_db), (raw_final, raw_import), (conflict_final, conflict_import))
+    backups = []
+    try:
+        for target, _ in targets:
+            backup = target.with_name(target.name + ".rollback")
+            backup.unlink(missing_ok=True)
+            if target.exists():
+                shutil.copy2(target, backup)
+            backups.append((target, backup, target.exists()))
+        for target, source in targets:
+            os.replace(source, target)
+    except Exception:
+        for target, backup, existed in reversed(backups):
+            if existed:
+                os.replace(backup, target)
+            else:
+                target.unlink(missing_ok=True)
+        raise
+    finally:
+        for _, backup, _ in backups:
+            backup.unlink(missing_ok=True)
+
 def _main():
     db = validate_target(DATA)
     DATA.mkdir(parents=True, exist_ok=True)
     candidate = DATA / "hms.db.importing"
     if any(Path(str(candidate) + suffix).exists() for suffix in ("-wal", "-shm")):
         raise ValueError("stale candidate WAL/SHM files require manual cleanup")
-    candidate.unlink(missing_ok=True)
+    if candidate.exists():
+        raise ValueError("candidate database already exists; refusing to overwrite it")
     # Keep the destination and disposable candidate distinct.  The destination
     # is replaced only after the candidate and all companion records validate.
     candidate_db = candidate
@@ -45,7 +70,8 @@ def _main():
     c.executescript((ROOT / "backend" / "schema.sql").read_text(encoding="utf-8"))
     raw_output = DATA / "pilot_raw_records.jsonl.importing"
     conflict_output = DATA / "pilot_conflicts.json.importing"
-    raw_output.unlink(missing_ok=True); conflict_output.unlink(missing_ok=True)
+    if raw_output.exists() or conflict_output.exists():
+        raise ValueError("importing record artifact already exists; refusing to overwrite it")
     conflicts = []
     batches = {
         "001-050": PACKAGE / "001-050" / "pilot_001-050_V2",
@@ -134,38 +160,30 @@ def _main():
         c.close(); candidate.unlink(missing_ok=True); raise RuntimeError("pilot import validation failed")
     c.close()
     conflict_output.write_text(json.dumps(conflicts,ensure_ascii=False,indent=2),encoding="utf-8")
-    old_copy = DATA / "hms.db.before-pilot-import"
     if db.exists():
         from backend.app.services.storage import make_backup
         make_backup(db, DATA / "backups", "pilot-pre-import")
-        shutil.copy2(db, old_copy)
     try:
-        os.replace(candidate, db)
-        os.replace(raw_output, DATA / "pilot_raw_records.jsonl")
-        os.replace(conflict_output, DATA / "pilot_conflicts.json")
+        publish_files(candidate, db, raw_output, DATA / "pilot_raw_records.jsonl", conflict_output, DATA / "pilot_conflicts.json")
     except Exception:
-        if old_copy.exists():
-            os.replace(old_copy, db)
-        else:
-            db.unlink(missing_ok=True)
-        candidate.unlink(missing_ok=True)
-        raw_output.unlink(missing_ok=True); conflict_output.unlink(missing_ok=True)
         raise
-    finally:
-        old_copy.unlink(missing_ok=True)
     print(json.dumps({"database":str(db),"characters":len(all_snapshots),"sources":100,"raw_records_file":str(DATA / "pilot_raw_records.jsonl"),"conflicts":len(conflicts)},ensure_ascii=False))
 def main():
+    target_validated = False
+    known_before = {}
     try:
+        validate_target(DATA)
+        target_validated = True
+        for name in ("hms.db.importing", "pilot_raw_records.jsonl.importing", "pilot_conflicts.json.importing"):
+            known_before[name] = (DATA.resolve() / name).exists()
         return _main()
     except Exception:
         # Build failures happen before the candidate connection is normally
         # closed.  Remove every importing artifact before surfacing the error.
-        candidate = DATA.resolve() / "hms.db.importing"
-        candidate.unlink(missing_ok=True)
-        Path(str(candidate) + "-wal").unlink(missing_ok=True)
-        Path(str(candidate) + "-shm").unlink(missing_ok=True)
-        Path(str(DATA.resolve()) + "/pilot_raw_records.jsonl.importing").unlink(missing_ok=True)
-        Path(str(DATA.resolve()) + "/pilot_conflicts.json.importing").unlink(missing_ok=True)
+        if target_validated:
+            for name, existed in known_before.items():
+                if not existed:
+                    (DATA.resolve() / name).unlink(missing_ok=True)
         raise
 
 if __name__ == "__main__": main()
