@@ -338,66 +338,179 @@ def is_supported_kind(kind: str | None) -> bool:
     return bool(kind) and kind in load()["kinds"]
 
 
-# Technical staging kinds emitted by the full-book extraction that promote
-# through the entity registry. Kinds absent here are intentionally NOT mapped:
-# character_snapshot / growth_event / acquisition_candidate and the *_instance
-# kinds have their own projection paths (character_snapshots / character_growth
-# / growth_import / ability_import), while fact_observation / source_evidence /
-# raw_record / mechanism_observation are evidence or metadata.
-_TECHNICAL_KIND_TO_REGISTRY: dict[str, str] = {
-    "profession_candidate": "profession",
-    "ability_candidate": "skill",
-    "item_candidate": "equipment",
+# Technical staging kinds emitted by the full-book extraction that may promote
+# through the entity registry — but only when the candidate payload carries an
+# explicit business classification (payload.entity_kind / entity_type). A bare
+# technical kind is never force-guessed into a registry kind.
+_TECHNICAL_SEMANTIC_KINDS: frozenset[str] = frozenset({
+    "profession_candidate", "ability_candidate", "item_candidate",
+})
+
+# Skill-family business subtypes that share the existing ``skill`` registry
+# definition family (技能/专长/天赋/职业知识). The explicit subtype is kept in
+# the semantics result — and surfaced in preview / dry-run output — instead of
+# being erased by the registry kind.
+_SKILL_FAMILY_SUBTYPES: dict[str, str] = {
+    "skill": "skill",
+    "ability": "ability",
+    "specialty": "specialty",
+    "talent": "talent",
+    "profession_knowledge": "profession_knowledge",
+    # ``knowledge`` is the generic entity_type spelling of 职业知识.
+    "knowledge": "profession_knowledge",
 }
 
-# entity_candidate carries its business type inside the payload; only the four
-# registry-enabled entity types are mapped (race / faction / organization / ...
-# stay unmapped by the locked decision, never inferred).
-_ENTITY_TYPE_TO_REGISTRY: dict[str, str] = {
+# Explicit business subtypes recognized by the extraction vocabulary that the
+# four-kind registry cannot carry. They are NEVER coerced into a registry kind:
+# blueprint ≠ skill, consumable/material/plain item ≠ equipment.
+_UNSUPPORTED_EXPLICIT_SUBTYPES: frozenset[str] = frozenset({
+    "blueprint", "consumable", "material", "item", "robot", "race",
+    "organization", "faction", "civilization", "location", "creature",
+    "technology", "quest", "mechanism", "concept",
+})
+
+_SEMANTIC_FAMILY_TO_REGISTRY: dict[str, str] = {
+    "skill_family": "skill",
     "character": "character",
     "profession": "profession",
-    "skill": "skill",
     "equipment": "equipment",
 }
 
 
-def _payload_entity_type(payload: Any) -> str | None:
+def _classify_semantic_value(norm: str) -> str:
+    """Classify one normalized business-classification token.
+
+    Returns one of ``skill_family`` / ``character`` / ``profession`` /
+    ``equipment`` / ``unsupported`` / ``ambiguous`` / ``unrecognized``.
+    Compound values (``blueprint_or_equipment``, ``equipment/item``) are
+    ambiguous by construction and never guessed into one bucket.
+    """
+    if "/" in norm or "_or_" in norm:
+        return "ambiguous"
+    if norm in _SKILL_FAMILY_SUBTYPES:
+        return "skill_family"
+    if norm in _SEMANTIC_FAMILY_TO_REGISTRY:
+        return norm
+    if norm in _UNSUPPORTED_EXPLICIT_SUBTYPES:
+        return "unsupported"
+    return "unrecognized"
+
+
+def _payload_semantics(payload: Any) -> tuple[str | None, str]:
+    """First usable explicit business classification inside a payload dict.
+
+    Priority inside one payload: the inner ``payload`` scope before the outer
+    scope; within a scope the finer-grained ``entity_kind`` before
+    ``entity_type``. An unrecognized token (e.g. placeholder ``AB``) is skipped
+    so it cannot mask a clean classification in the sibling field; if only
+    ambiguous tokens are found, the payload classifies as ambiguous.
+
+    Returns ``(value, status)`` with ``status`` in ``{"valid", "ambiguous",
+    "none"}``; ``value`` is the lower-cased classification token.
+    """
     if not isinstance(payload, dict):
-        return None
+        return None, "none"
     scopes: list[dict[str, Any]] = []
     inner = payload.get("payload")
     if isinstance(inner, dict):
         scopes.append(inner)
     scopes.append(payload)
+    ambiguous: str | None = None
     for scope in scopes:
         for key in ("entity_kind", "entity_type"):
-            value = scope.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip().lower()
-    return None
+            raw = scope.get(key)
+            if not (isinstance(raw, str) and raw.strip()):
+                continue
+            norm = raw.strip().lower()
+            category = _classify_semantic_value(norm)
+            if category != "unrecognized":
+                if category == "ambiguous":
+                    if ambiguous is None:
+                        ambiguous = norm
+                    continue
+                return norm, "valid"
+    if ambiguous is not None:
+        return ambiguous, "ambiguous"
+    return None, "none"
+
+
+def registry_semantics(staging_kind: str | None, candidate: Any = None,
+                       original: Any = None) -> dict[str, Any]:
+    """Resolve a staging kind plus explicit payload semantics into the registry
+    decision shared by the HTTP promotion preview and the CLI dry-run/apply.
+
+    Revision priority: the latest candidate revision's explicit classification
+    wins; the original payload is consulted only when the candidate revision
+    carries no usable classification of its own. A valid but unsupported
+    subtype and an ambiguous classification both stop the fallback (the
+    candidate's own declaration is never silently overridden by the original).
+
+    Returns a dict with ``status`` (``mapped`` / ``blocked`` /
+    ``not_entity_registry``), ``registry_kind``, ``semantic_subtype``,
+    ``semantic_source``, ``blocker_code`` and ``reason``. Read-only: payloads
+    are never mutated, no new mappings are introduced, and the four-kind
+    registry scope is not extended.
+    """
+    result: dict[str, Any] = {"staging_kind": staging_kind, "status": "not_entity_registry",
+                              "registry_kind": None, "semantic_subtype": None,
+                              "semantic_source": None, "blocker_code": None, "reason": None}
+    if not staging_kind:
+        return result
+    if is_supported_kind(staging_kind):
+        # Already-business kind passes through unchanged.
+        result.update(status="mapped", registry_kind=staging_kind)
+        return result
+    if staging_kind != "entity_candidate" and staging_kind not in _TECHNICAL_SEMANTIC_KINDS:
+        # Kinds with their own projection paths (character_snapshots /
+        # character_growth / growth_import / ability_import) and evidence /
+        # metadata kinds never promote through the entity registry.
+        return result
+    for payload, source in ((candidate, "candidate"), (original, "original")):
+        value, status = _payload_semantics(payload)
+        if status == "none":
+            continue
+        if status == "ambiguous":
+            result.update(status="blocked", semantic_subtype=value, semantic_source=source,
+                          blocker_code="ambiguous_semantic_classification",
+                          reason=(f"候选业务分类含糊（{value!r}），不强行归类，保持待确认状态"))
+            return result
+        family = _SEMANTIC_FAMILY_TO_REGISTRY.get(_classify_semantic_value(value))
+        if family is not None:
+            result.update(status="mapped", registry_kind=family,
+                          semantic_subtype=_SKILL_FAMILY_SUBTYPES.get(value, value),
+                          semantic_source=source)
+            return result
+        result.update(status="blocked", semantic_subtype=value, semantic_source=source,
+                      blocker_code="unsupported_semantic_subtype",
+                      reason=(f"候选明确业务分类为 {value!r}，不属于四类可正式晋升业务实体"
+                              "（character/profession/skill/equipment），保留候选并阻断，不强制映射"))
+        return result
+    result.update(status="blocked", blocker_code="missing_business_semantics",
+                  reason=(f"staging kind={staging_kind!r} 仅提供技术外层类别，候选修订未声明"
+                          "明确业务语义分类，不猜测实体类型，保持待确认状态"))
+    return result
 
 
 def resolve_registry_kind(staging_kind: str | None, payload: Any = None) -> str | None:
-    """Translate a technical staging kind (and its payload entity type) into the
-    registry business kind, or None when the kind is intentionally not promoted
-    through the entity registry.
+    """Translate a technical staging kind (and its payload business semantics)
+    into the registry business kind, or None when the kind is intentionally not
+    promoted through the entity registry or its explicit semantics do not map.
 
     Pure read-only translation: no name inference, no new mappings, no schema
-    change. An already-business kind (character/profession/skill/equipment)
-    passes through unchanged so existing review-normalized candidates keep
-    working. Callers keep the raw ``staging_kind`` in their output for audit
-    transparency and use the returned value only for registry lookups.
+    change. The mapping is driven by the candidate's explicit business
+    classification (payload.entity_kind / entity_type) — a bare technical kind
+    without semantics is never force-guessed, and unsupported subtypes
+    (blueprint / consumable / material / plain item / ...) resolve to None with
+    a blocking reason from :func:`registry_semantics`. An already-business kind
+    (character/profession/skill/equipment) passes through unchanged. Callers
+    keep the raw ``staging_kind`` and the semantic decision in their output for
+    audit transparency and use the returned value only for registry lookups.
     """
     if not staging_kind:
         return None
-    mapped = _TECHNICAL_KIND_TO_REGISTRY.get(staging_kind)
-    if mapped is not None:
-        return mapped
-    if staging_kind == "entity_candidate":
-        return _ENTITY_TYPE_TO_REGISTRY.get(_payload_entity_type(payload))
     if is_supported_kind(staging_kind):
         return staging_kind
-    return None
+    return registry_semantics(staging_kind, payload)["registry_kind"]
 
 
 def get_kind_mapping(kind: str | None) -> dict[str, Any] | None:

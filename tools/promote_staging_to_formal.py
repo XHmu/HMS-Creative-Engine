@@ -403,7 +403,9 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
     srefs = _load_json(row["source_refs_json"]) or []
     rcands = _load_json(row["reference_candidates_json"]) or []
     kind = row.get("kind")
-    registry_kind = promotion_mapping.resolve_registry_kind(kind, orig)
+    # 最新候选修订的明确业务分类优先，原始 payload 仅作兜底；与 HTTP 晋升预演一致。
+    sem = promotion_mapping.registry_semantics(kind, cand, orig)
+    registry_kind = sem["registry_kind"]
     content_hash, norm_errors = promotion_decisions.compute_candidate_content_hash(registry_kind, cand, orig)
     idem_key = promotion_decisions.idempotency_key(environment, asset_id, rev, content_hash)
 
@@ -425,6 +427,9 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
     if reg_version is None:
         blockers.append({"category": "mapping", "code": "registry_invalid",
                          "message": "mapping registry 加载失败", "severity": "blocking"})
+    elif sem.get("blocker_code"):
+        blockers.append({"category": "mapping", "code": sem["blocker_code"],
+                         "message": sem["reason"], "severity": "blocking"})
     elif kind_mapping is None:
         blockers.append({"category": "mapping", "code": "missing_kind_mapping",
                          "message": (f"staging kind={kind!r} → registry_kind={registry_kind!r} "
@@ -564,7 +569,7 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
 
     return {
         "asset_id": asset_id, "unit": row.get("unit"), "kind": kind, "registry_kind": registry_kind,
-        "local_id": row.get("local_id"),
+        "semantic": sem, "local_id": row.get("local_id"),
         "source_revision": rev, "eligible": eligible,
         "idempotency_key": idem_key, "content_hash": content_hash,
         "mapping": {"defined": kind_mapping is not None,

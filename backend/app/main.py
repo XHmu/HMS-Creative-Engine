@@ -65,23 +65,23 @@ def like_pattern(q): return "%"+q.replace("\\","\\\\").replace("%","\\%").replac
 # 人物/职业/技能/装备… filters and counts without re-parsing JSON in the
 # application layer.  Resolution order per asset (uses the same priority for
 # list, filter, facets and stats):
-#   1. payload.entity_kind of the latest candidate revision (edited candidates
-#      keep their corrected values instead of being overwritten by the raw
-#      original), falling back to the original payload's entity_kind;
-#   2. payload.entity_type via the same candidate-then-original rule;
+#   1. the latest candidate revision's explicit classification — the
+#      finer-grained payload.entity_kind before payload.entity_type, so edited
+#      candidates keep their corrected values;
+#   2. the original payload's entity_kind / entity_type via the same
+#      finer-field-first rule, consulted only when the latest candidate
+#      revision provides no classification of its own (the original never
+#      unconditionally overrides the candidate revision);
 #   3. the staging kind's own family (ability candidates stay ability-family,
 #      item candidates stay item-family, …).
 # Explicit semantic fields win; compound or unrecognized values pass through
 # verbatim instead of being guessed into a wrong bucket.
-def _staging_payload_field_expr(field):
-    return (
-        "COALESCE("
-        "NULLIF(TRIM(COALESCE(json_extract(r.candidate_json,'$.payload.{f}'),'')),''),"
-        "NULLIF(TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.{f}'),'')),'')"
-        ")"
-    ).format(f=field)
-_EK = _staging_payload_field_expr("entity_kind")
-_ET = _staging_payload_field_expr("entity_type")
+def _staging_json_field_expr(field, json_col):
+    return "NULLIF(TRIM(COALESCE(json_extract("+json_col+",'$.payload."+field+"'),'')),'')"
+_C_EK = _staging_json_field_expr("entity_kind", "r.candidate_json")
+_C_ET = _staging_json_field_expr("entity_type", "r.candidate_json")
+_O_EK = _staging_json_field_expr("entity_kind", "a.original_payload_json")
+_O_ET = _staging_json_field_expr("entity_type", "a.original_payload_json")
 _KIND_FAMILY_EXPR = (
     "CASE WHEN a.kind='entity_candidate' THEN 'entity_candidate' "
     "WHEN a.kind='profession_candidate' THEN 'profession' "
@@ -112,12 +112,16 @@ _ENTITY_TYPE_MAP.update({
 })
 _KIND_MAP_SQL = " ".join(f"WHEN '{k}' THEN '{v}'" for k, v in _ENTITY_KIND_MAP.items())
 _TYPE_MAP_SQL = " ".join(f"WHEN '{k}' THEN '{v}'" for k, v in _ENTITY_TYPE_MAP.items())
+def _category_map_expr(value_expr, map_sql, kind_field):
+    lowered = "LOWER("+value_expr+")"
+    passthrough = value_expr if kind_field else lowered
+    return "CASE "+lowered+" "+map_sql+" ELSE "+passthrough+" END"
 BUSINESS_CATEGORY_EXPR = (
     "CASE "
-    f"WHEN {_EK} IS NOT NULL THEN "
-    f"CASE LOWER({_EK}) {_KIND_MAP_SQL} ELSE {_EK} END "
-    f"WHEN {_ET} IS NOT NULL THEN "
-    f"CASE LOWER({_ET}) {_TYPE_MAP_SQL} ELSE LOWER({_ET}) END "
+    f"WHEN {_C_EK} IS NOT NULL THEN {_category_map_expr(_C_EK, _KIND_MAP_SQL, True)} "
+    f"WHEN {_C_ET} IS NOT NULL THEN {_category_map_expr(_C_ET, _TYPE_MAP_SQL, False)} "
+    f"WHEN {_O_EK} IS NOT NULL THEN {_category_map_expr(_O_EK, _KIND_MAP_SQL, True)} "
+    f"WHEN {_O_ET} IS NOT NULL THEN {_category_map_expr(_O_ET, _TYPE_MAP_SQL, False)} "
     f"ELSE {_KIND_FAMILY_EXPR} END"
 )
 # Shared display-name priority (canonical -> ordinary -> raw), matching the
@@ -1748,12 +1752,17 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
                                  "message":"mapping registry 加载失败："+reg_error,"severity":"blocking"})
                 kind_mapping=None; registry_kind=None
             else:
-                # 技术类 staging kind（ability_candidate 等）先经 resolve_registry_kind
-                # 翻译为 registry 业务 kind（entity_candidate 读 payload 语义字段），
-                # 再查 registry，与 CLI dry-run/simulator 保持一致；原始 kind 仅留存审计。
-                registry_kind=promotion_mapping.resolve_registry_kind(kind, d["orig"])
+                # 技术类 staging kind（ability_candidate 等）先经 registry_semantics
+                # 读取候选修订/原始 payload 的明确业务语义，翻译为 registry 业务 kind；
+                # 最新候选修订分类优先，原始 payload 仅作兜底，与 CLI dry-run/simulator
+                # 一致；原始 kind 仅留存审计。
+                sem = promotion_mapping.registry_semantics(kind, d["cand"], d["orig"])
+                registry_kind=sem["registry_kind"]
                 kind_mapping=promotion_mapping.get_kind_mapping(registry_kind)
-                if kind_mapping is None:
+                if sem.get("blocker_code"):
+                    blockers.append({"category":"mapping","code":sem["blocker_code"],
+                                     "message":sem["reason"],"severity":"blocking"})
+                elif kind_mapping is None:
                     blockers.append({"category":"mapping","code":"missing_kind_mapping",
                                      "message":f"staging kind={kind!r} → registry_kind={registry_kind!r} 未在 mapping registry 声明，缺少 kind→entity_type 映射（不按名称推断）",
                                      "severity":"blocking"})
@@ -1818,7 +1827,8 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
             decision_codes=promotion_decisions.decision_codes_for_blockers(blockers)
             review_decision=promotion_decisions.review_decision(decision_codes)
             items.append({
-                "asset_id":aid,"unit":r.get("unit"),"kind":kind,"registry_kind":registry_kind,"local_id":r.get("local_id"),
+                "asset_id":aid,"unit":r.get("unit"),"kind":kind,"registry_kind":registry_kind,
+                "semantic":sem,"local_id":r.get("local_id"),
                 "current":{"revision":r["revision"] or 0,"disposition":disp,"reason":reason,
                            "expected_revision_matches":(expected.get(aid)==(r["revision"] or 0)) if expected else None},
                 "eligible":eligible,"blockers":blockers,
