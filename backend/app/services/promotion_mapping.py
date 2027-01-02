@@ -338,6 +338,68 @@ def is_supported_kind(kind: str | None) -> bool:
     return bool(kind) and kind in load()["kinds"]
 
 
+# Technical staging kinds emitted by the full-book extraction that promote
+# through the entity registry. Kinds absent here are intentionally NOT mapped:
+# character_snapshot / growth_event / acquisition_candidate and the *_instance
+# kinds have their own projection paths (character_snapshots / character_growth
+# / growth_import / ability_import), while fact_observation / source_evidence /
+# raw_record / mechanism_observation are evidence or metadata.
+_TECHNICAL_KIND_TO_REGISTRY: dict[str, str] = {
+    "profession_candidate": "profession",
+    "ability_candidate": "skill",
+    "item_candidate": "equipment",
+}
+
+# entity_candidate carries its business type inside the payload; only the four
+# registry-enabled entity types are mapped (race / faction / organization / ...
+# stay unmapped by the locked decision, never inferred).
+_ENTITY_TYPE_TO_REGISTRY: dict[str, str] = {
+    "character": "character",
+    "profession": "profession",
+    "skill": "skill",
+    "equipment": "equipment",
+}
+
+
+def _payload_entity_type(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    scopes: list[dict[str, Any]] = []
+    inner = payload.get("payload")
+    if isinstance(inner, dict):
+        scopes.append(inner)
+    scopes.append(payload)
+    for scope in scopes:
+        for key in ("entity_kind", "entity_type"):
+            value = scope.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip().lower()
+    return None
+
+
+def resolve_registry_kind(staging_kind: str | None, payload: Any = None) -> str | None:
+    """Translate a technical staging kind (and its payload entity type) into the
+    registry business kind, or None when the kind is intentionally not promoted
+    through the entity registry.
+
+    Pure read-only translation: no name inference, no new mappings, no schema
+    change. An already-business kind (character/profession/skill/equipment)
+    passes through unchanged so existing review-normalized candidates keep
+    working. Callers keep the raw ``staging_kind`` in their output for audit
+    transparency and use the returned value only for registry lookups.
+    """
+    if not staging_kind:
+        return None
+    mapped = _TECHNICAL_KIND_TO_REGISTRY.get(staging_kind)
+    if mapped is not None:
+        return mapped
+    if staging_kind == "entity_candidate":
+        return _ENTITY_TYPE_TO_REGISTRY.get(_payload_entity_type(payload))
+    if is_supported_kind(staging_kind):
+        return staging_kind
+    return None
+
+
 def get_kind_mapping(kind: str | None) -> dict[str, Any] | None:
     """Return the expanded mapping for a kind, or None if not registered."""
     if not is_supported_kind(kind):

@@ -344,6 +344,7 @@ def _simulate_one(c_staging, c_sandbox, c_sandbox_ro, asset_id: str, expected: d
     rev = eval_result["source_revision"]
     target_id = eval_result["target_entity"]["resolved_target_id"]
     kind = eval_result["kind"]
+    registry_kind = eval_result.get("registry_kind") or kind
     base = {"asset_id": asset_id, "source_revision": rev, "idempotency_key": idem_key,
             "content_hash": content_hash, "target_entity_id": target_id,
             "decision": decision, "blockers": blockers, "audit_preview": preview,
@@ -366,8 +367,8 @@ def _simulate_one(c_staging, c_sandbox, c_sandbox_ro, asset_id: str, expected: d
             return {**base, "result": "conflict_409", "decision": "revision_conflict",
                         "reason": "同 (env, asset_id, source_revision) 内容不同 → 409 冲突，要求重新预演"}
         cand, _orig = _candidate_payload(c_staging, asset_id)
-        normalized, _norm_errs = promotion_normalization.normalize_candidate(kind, cand)
-        rows = _write_promotion(c_sandbox, kind, target_id, normalized,
+        normalized, _norm_errs = promotion_normalization.normalize_candidate(registry_kind, cand)
+        rows = _write_promotion(c_sandbox, registry_kind, target_id, normalized,
                                 eval_result["normalized_structures"])
         _insert_audit_row(c_sandbox, preview, dry_run=0, result="applied")
         if _inject_failure:
@@ -402,7 +403,8 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
     srefs = _load_json(row["source_refs_json"]) or []
     rcands = _load_json(row["reference_candidates_json"]) or []
     kind = row.get("kind")
-    content_hash, norm_errors = promotion_decisions.compute_candidate_content_hash(kind, cand, orig)
+    registry_kind = promotion_mapping.resolve_registry_kind(kind, orig)
+    content_hash, norm_errors = promotion_decisions.compute_candidate_content_hash(registry_kind, cand, orig)
     idem_key = promotion_decisions.idempotency_key(environment, asset_id, rev, content_hash)
 
     blockers: list[dict] = []
@@ -419,14 +421,15 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
         blockers.append({"category": "conflict", "code": "revision_conflict",
                          "message": f"revision 冲突：预期 {expected[asset_id]}，当前 {rev}", "severity": "blocking"})
     # mapping
-    kind_mapping = promotion_mapping.get_kind_mapping(kind) if reg_version else None
+    kind_mapping = promotion_mapping.get_kind_mapping(registry_kind) if reg_version else None
     if reg_version is None:
         blockers.append({"category": "mapping", "code": "registry_invalid",
                          "message": "mapping registry 加载失败", "severity": "blocking"})
     elif kind_mapping is None:
         blockers.append({"category": "mapping", "code": "missing_kind_mapping",
-                         "message": f"kind={kind!r} 未在 mapping registry 声明", "severity": "blocking"})
-    mapped_keys, unmapped_keys = promotion_mapping.classify_candidate_fields(kind, cand)
+                         "message": (f"staging kind={kind!r} → registry_kind={registry_kind!r} "
+                                     "未在 mapping registry 声明（不按名称推断）"), "severity": "blocking"})
+    mapped_keys, unmapped_keys = promotion_mapping.classify_candidate_fields(registry_kind, cand)
     if kind_mapping is not None and unmapped_keys:
         blockers.append({"category": "mapping", "code": "unmapped_field",
                          "message": "未映射字段：" + ", ".join(sorted(unmapped_keys)[:5]),
@@ -526,7 +529,7 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
     review_decision = promotion_decisions.review_decision(decision_codes, already_applied=already)
     seen_keys.add(idem_key)
 
-    ft = promotion_mapping.formal_tables_for_kind(kind)
+    ft = promotion_mapping.formal_tables_for_kind(registry_kind)
     write_projection = {"tables": [], "fields": {}}
     if kind_mapping is not None:
         tables = list(kind_mapping["universal_tables"])
@@ -560,7 +563,8 @@ def _evaluate_candidate(c_staging, c_formal, asset_id: str, expected: dict, seen
         authenticated_at=authenticated_at, approval_reference=approval_reference)
 
     return {
-        "asset_id": asset_id, "unit": row.get("unit"), "kind": kind, "local_id": row.get("local_id"),
+        "asset_id": asset_id, "unit": row.get("unit"), "kind": kind, "registry_kind": registry_kind,
+        "local_id": row.get("local_id"),
         "source_revision": rev, "eligible": eligible,
         "idempotency_key": idem_key, "content_hash": content_hash,
         "mapping": {"defined": kind_mapping is not None,
