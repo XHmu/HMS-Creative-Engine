@@ -32,6 +32,8 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
+from backend.app.services import temp_business
+
 CONTINUITY_ID = "cont_temp_candidates"
 DOCUMENT_ID = "doc_temp_candidates"
 IDENTITY_STATUS = "candidate"
@@ -50,11 +52,6 @@ _POSSESSION_LIFECYCLE = "unknown"
 # entity_type values accepted by the app startup validator (main.check). Only
 # these four are first-class entities in this schema; items, blueprints and
 # other staging categories stay as free-text candidate events (no entity).
-_VALID_ENTITY_TYPES = {"character", "profession", "skill", "equipment"}
-_TYPE_TABLE = {
-    "character": "character_profiles", "profession": "professions",
-    "skill": "skills", "equipment": "equipment",
-}
 # normalize a staging definition category (entity_kind or asset kind) to a
 # first-class entity_type, or None when it has no valid entity representation.
 _CATEGORY_TO_ENTITY_TYPE = {
@@ -108,10 +105,7 @@ def _sha_ok(value: str | None) -> bool:
 # ---------------------------------------------------------------------------
 
 def _ensure_continuity(c: sqlite3.Connection) -> None:
-    c.execute(
-        "INSERT OR IGNORE INTO continuities(id,name,kind,parent_id) VALUES (?,?,?,?)",
-        (CONTINUITY_ID, "候选临时映射（Schema 9 staging）", "fanwork", None),
-    )
+    temp_business.ensure_candidate_continuity(c)
 
 
 def _ensure_document(c: sqlite3.Connection) -> None:
@@ -137,31 +131,9 @@ def _ensure_character_profile(c: sqlite3.Connection, eid: str) -> None:
         )
 
 
-def _ensure_entity_type_row(c: sqlite3.Connection, eid: str, etype: str) -> None:
-    """Insert the minimal type-table row the app startup validator requires.
-
-    All non-key columns are nullable; NULL values are skipped by check(), so a
-    row with only entity_id is valid for skill/equipment/profession stubs."""
-    table = _TYPE_TABLE.get(etype)
-    if not table:
-        return
-    if not c.execute(f"SELECT 1 FROM {table} WHERE entity_id=?", (eid,)).fetchone():
-        c.execute(f"INSERT INTO {table}(entity_id) VALUES (?)", (eid,))
-
-
-def _ensure_entity_version_baseline(c: sqlite3.Connection, eid: str, etype: str, name: str) -> None:
-    """Ensure entity_versions has a v1 baseline matching entities.current_version
-    (required by main.check: max(version_number) == current_version)."""
-    has = c.execute("SELECT max(version_number) FROM entity_versions WHERE entity_id=?", (eid,)).fetchone()[0]
-    if has is not None:
-        return
-    c.execute(
-        "INSERT INTO entity_versions(entity_id,version_number,snapshot_json,change_note,created_at)"
-        " VALUES (?,?,?,?,?)",
-        (eid, 1, json.dumps({"id": eid, "entity_type": etype, "name": name,
-                             "canon_status": CANON_STATUS}, ensure_ascii=False),
-         "候选项映射基准", _now()),
-    )
+# Candidate entity baseline contract (type-table row, entity_context,
+# entity_versions v1) is owned by temp_business.ensure_candidate_entity_baseline
+# and temp_business.normalize_candidate_baselines; Task B delegates there.
 
 
 def _character_name_index(c: sqlite3.Connection) -> dict[str, str]:
@@ -283,8 +255,7 @@ def _ensure_definition_entity(c: sqlite3.Connection, def_id: str, name: str, cat
             "INSERT INTO entity_context(entity_id,continuity_id,identity_status,created_at) VALUES (?,?,?,?)",
             (def_id, CONTINUITY_ID, IDENTITY_STATUS, _now()),
         )
-    _ensure_entity_type_row(c, def_id, etype)
-    _ensure_entity_version_baseline(c, def_id, etype, name)
+    temp_business.ensure_candidate_entity_baseline(c, def_id, etype, name, _now())
     return True
 
 
@@ -315,17 +286,7 @@ def _resolve_character_entity(
          _now(), _now()),
     )
     _ensure_character_profile(c, eid)
-    c.execute(
-        "INSERT INTO entity_versions(entity_id,version_number,snapshot_json,change_note,created_at)"
-        " VALUES (?,?,?,?,?)",
-        (eid, 1, json.dumps({"id": eid, "entity_type": "character", "name": name,
-                             "canon_status": CANON_STATUS}, ensure_ascii=False),
-         "候选项映射基准", _now()),
-    )
-    c.execute(
-        "INSERT INTO entity_context(entity_id,continuity_id,identity_status,created_at) VALUES (?,?,?,?)",
-        (eid, CONTINUITY_ID, IDENTITY_STATUS, _now()),
-    )
+    temp_business.ensure_candidate_entity_baseline(c, eid, "character", name, _now())
     if char_key:
         c.execute("INSERT OR IGNORE INTO entity_aliases(entity_id,alias) VALUES (?,?)", (eid, char_key))
     if evidence_asset_id:
@@ -669,60 +630,13 @@ def map_instances(c, stats, character_filter=None):
             stats["instance_unresolved_freetext"] += 1
 
 
-def _repair_candidate_entities(c: sqlite3.Connection) -> None:
-    """Make existing candidate stubs compliant with the app startup validator.
-
-    Two repair actions, both idempotent:
-    1. Remove candidate entity stubs whose entity_type is not a first-class type
-       accepted by main.check (e.g. item/blueprint), together with the
-       structured rows that referenced them. The free-text narrative_events
-       describing those records are intentionally kept.
-    2. Backfill the type-table row and entity_versions v1 baseline for any
-       valid-type candidate stub (skill/equipment/profession/character) that is
-       missing them, so main.check passes on boot.
-    """
-    valid = tuple(_VALID_ENTITY_TYPES)
-    # 1. drop invalid-type candidate stubs and their structured dependents
-    bad = [r[0] for r in c.execute(
-        "SELECT id FROM entities WHERE id LIKE 'cand_%' AND entity_type NOT IN ({})".format(
-            ",".join("?" * len(valid))), valid).fetchall()]
-    for eid in bad:
-        pos_ids = [r[0] for r in c.execute(
-            "SELECT id FROM narrative_possessions WHERE definition_id=?", (eid,)).fetchall()]
-        if pos_ids:
-            ph = ",".join("?" * len(pos_ids))
-            c.execute(f"DELETE FROM import_lineage WHERE target_kind='possession' AND target_id IN ({ph})", pos_ids)
-            c.execute(f"DELETE FROM narrative_possessions WHERE id IN ({ph})", pos_ids)
-        acq_ids = [r[0] for r in c.execute(
-            "SELECT id FROM acquisition_events WHERE definition_id=?", (eid,)).fetchall()]
-        if acq_ids:
-            ph = ",".join("?" * len(acq_ids))
-            c.execute(f"DELETE FROM acquisition_sources WHERE acquisition_id IN ({ph})", acq_ids)
-            c.execute(f"DELETE FROM import_lineage WHERE target_kind='acquisition' AND target_id IN ({ph})", acq_ids)
-            c.execute(f"DELETE FROM acquisition_events WHERE id IN ({ph})", acq_ids)
-        c.execute("DELETE FROM import_lineage WHERE target_kind='entity' AND target_id=?", (eid,))
-        c.execute("DELETE FROM entity_context WHERE entity_id=?", (eid,))
-        c.execute("DELETE FROM entities WHERE id=?", (eid,))
-    # 2. backfill type-table + version baseline for valid-type candidate stubs
-    for eid, etype, name in c.execute(
-        "SELECT id, entity_type, name FROM entities WHERE id LIKE 'cand_%' AND entity_type IN ({})".format(
-            ",".join("?" * len(valid))), valid).fetchall():
-        _ensure_entity_type_row(c, eid, etype)
-        _ensure_entity_version_baseline(c, eid, etype, name)
-    # 3. normalize attribute category for candidate-created attributes (the
-    #    app validator only accepts base/derived/resource/special/basic).
-    c.execute(
-        "UPDATE attribute_definitions SET category='base' "
-        "WHERE id LIKE 'attr_cand_%' AND category NOT IN ('base','derived','resource','special','basic')"
-    )
-
-
 def run_mapping(c: sqlite3.Connection, character_filter=None) -> dict:
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON")
     _ensure_continuity(c)
     _ensure_document(c)
-    _repair_candidate_entities(c)
+    # Delegated to the Task A owned stable contract (no temporary repair logic).
+    temp_business.normalize_candidate_baselines(c)
     stats = {
         "snapshots_written": 0, "snapshot_attributes_written": 0,
         "snapshot_idempotent_skip": 0, "snapshot_skipped_no_character": 0, "snapshot_skipped_no_chapter": 0,

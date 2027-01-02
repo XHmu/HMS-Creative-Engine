@@ -32,6 +32,18 @@ DEFINITION_KINDS = frozenset({
 # consumable / material) have no safe business table and stay as read-only
 # candidate business views instead of fabricated entities.
 ENTITY_TABLE_TYPES = frozenset({"character", "profession", "skill", "equipment"})
+TYPE_TABLE_BY_ENTITY_TYPE = {
+    "character": "character_profiles",
+    "profession": "professions",
+    "skill": "skills",
+    "equipment": "equipment",
+}
+ALLOWED_ATTRIBUTE_CATEGORIES = frozenset({"base", "derived", "resource", "special", "basic"})
+CANDIDATE_ATTRIBUTE_PREFIX = "attr_cand_"
+CANDIDATE_ENTITY_PREFIX = "cand_"
+# Stable baseline snapshot accepted by main.read_snapshot (no _snapshot_format
+# marker: partial legacy snapshot shape; keeps candidate/unreviewed status).
+V1_SNAPSHOT_NOTE = "临时候选业务化（未审核）"
 
 # business_category -> (entity_type, ability_kind, item_kind)
 CATEGORY_CONTRACT: dict[str, tuple[str, str | None, str | None]] = {
@@ -249,9 +261,89 @@ def _json_text(value: Any, default: str) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False) if value is not None else default
 
 
-def _ensure_continuity(c: Any, now: str) -> None:
+def ensure_candidate_continuity(c: Any) -> None:
+    """Single authority for the temporary candidate continuity row."""
     c.execute("INSERT OR IGNORE INTO continuities(id,name,kind,parent_id) VALUES(?,?,?,NULL)",
               (CONTINUITY_ID, "临时候选业务资料（未审核）", "legacy_unresolved"))
+
+
+def _ensure_continuity(c: Any, now: str) -> None:
+    ensure_candidate_continuity(c)
+
+
+def ensure_candidate_entity_baseline(c: Any, eid: str, etype: str, name: str,
+                                     now: str | None = None) -> None:
+    """Authoritative candidate-entity baseline contract (Task A owned).
+
+    Every ``cand_%`` entity that uses a first-class entity_type accepted by
+    ``main.check()`` must have the matching dedicated type-table row, a
+    ``candidate`` entity_context and an ``entity_versions`` v1 baseline. No
+    fabricated IDs, no promoted canon status, idempotent on rerun. Used by both
+    Task A definition materialization and Task B reference stubs.
+    """
+    if etype not in ENTITY_TABLE_TYPES:
+        return
+    stamp = now or _now()
+    table = TYPE_TABLE_BY_ENTITY_TYPE[etype]
+    c.execute(f"INSERT OR IGNORE INTO {table}(entity_id) VALUES(?)", (eid,))
+    c.execute("INSERT OR IGNORE INTO entity_context(entity_id,continuity_id,identity_status,created_at) "
+              "VALUES(?,?,?,?)", (eid, CONTINUITY_ID, "candidate", stamp))
+    c.execute("INSERT OR IGNORE INTO entity_versions(entity_id,version_number,snapshot_json,"
+              "change_note,created_at) VALUES(?,?,?,?,?)",
+              (eid, 1, _json_text({"id": eid, "entity_type": etype, "name": name,
+                                   "current_version": 1, "status": "active",
+                                   "source_type": "fanmade", "canon_status": "proposed"}, "{}"),
+               V1_SNAPSHOT_NOTE, stamp))
+
+
+def normalize_candidate_baselines(c: Any) -> dict[str, int]:
+    """Formal replacement for TRAE's temporary startup-check repair.
+
+    1. Drop candidate entity stubs with an entity_type outside the locked
+       four-type contract (e.g. legacy ``item``/``blueprint`` stubs) and their
+       structured dependents; free-text narrative_events are preserved.
+    2. Backfill the dedicated type-table row and entity_versions v1 baseline for
+       every valid ``cand_%`` entity (definitions + Task B reference stubs).
+    3. Normalize candidate-created attribute_definitions.category to a value
+       allowed by ``main.check()`` (``base``/``derived``/``resource``/``special``/``basic``).
+    """
+    now = _now()
+    placeholders = ",".join("?" * len(ENTITY_TABLE_TYPES))
+    bad = [r[0] for r in c.execute(
+        f"SELECT id FROM entities WHERE id LIKE ? AND entity_type NOT IN ({placeholders})",
+        (CANDIDATE_ENTITY_PREFIX + "%", *sorted(ENTITY_TABLE_TYPES))).fetchall()]
+    for eid in bad:
+        pos_ids = [r[0] for r in c.execute(
+            "SELECT id FROM narrative_possessions WHERE definition_id=?", (eid,)).fetchall()]
+        if pos_ids:
+            ph = ",".join("?" * len(pos_ids))
+            c.execute(f"DELETE FROM import_lineage WHERE target_kind='possession' AND target_id IN ({ph})", pos_ids)
+            c.execute(f"DELETE FROM narrative_possessions WHERE id IN ({ph})", pos_ids)
+        acq_ids = [r[0] for r in c.execute(
+            "SELECT id FROM acquisition_events WHERE definition_id=?", (eid,)).fetchall()]
+        if acq_ids:
+            ph = ",".join("?" * len(acq_ids))
+            c.execute(f"DELETE FROM acquisition_sources WHERE acquisition_id IN ({ph})", acq_ids)
+            c.execute(f"DELETE FROM import_lineage WHERE target_kind='acquisition' AND target_id IN ({ph})", acq_ids)
+            c.execute(f"DELETE FROM acquisition_events WHERE id IN ({ph})", acq_ids)
+        c.execute("DELETE FROM import_lineage WHERE target_kind='entity' AND target_id=?", (eid,))
+        c.execute("DELETE FROM entity_versions WHERE entity_id=?", (eid,))
+        c.execute("DELETE FROM entity_context WHERE entity_id=?", (eid,))
+        c.execute("DELETE FROM entities WHERE id=?", (eid,))
+    backfilled = 0
+    for eid, etype, name in c.execute(
+        f"SELECT id, entity_type, name FROM entities WHERE id LIKE ? AND entity_type IN ({placeholders})",
+        (CANDIDATE_ENTITY_PREFIX + "%", *sorted(ENTITY_TABLE_TYPES))).fetchall():
+        ensure_candidate_entity_baseline(c, eid, etype, name, now)
+        backfilled += 1
+    allowed = ",".join("?" * len(ALLOWED_ATTRIBUTE_CATEGORIES))
+    cur = c.execute(
+        f"UPDATE attribute_definitions SET category='base' WHERE id LIKE ? "
+        f"AND category NOT IN ({allowed})",
+        (CANDIDATE_ATTRIBUTE_PREFIX + "%", *sorted(ALLOWED_ATTRIBUTE_CATEGORIES)))
+    return {"invalid_candidate_stubs_removed": len(bad),
+            "candidate_baselines_ensured": backfilled,
+            "attribute_categories_normalized": cur.rowcount}
 
 
 def _write_entity(c: Any, d: dict[str, Any], now: str) -> None:
@@ -278,10 +370,7 @@ def _write_entity(c: Any, d: dict[str, Any], now: str) -> None:
         (eid, d["entity_type"], d["name"], d["description"], "fanmade", "proposed", "active",
          1, _json_text(metadata, "{}"), now, now),
     )
-    c.execute(
-        "INSERT OR IGNORE INTO entity_context(entity_id,continuity_id,identity_status,created_at) "
-        "VALUES(?,?,?,?)", (eid, CONTINUITY_ID, "candidate", now),
-    )
+    ensure_candidate_entity_baseline(c, eid, d["entity_type"], d["name"], now)
     cat = d["business_category"]
     p = d["payload"]
     if cat == "character":
@@ -302,12 +391,6 @@ def _write_entity(c: Any, d: dict[str, Any], now: str) -> None:
                   (eid, "candidate_unclassified", quality))
         c.execute("INSERT OR IGNORE INTO item_definition_context(entity_id,item_kind,restrictions_json) "
                   "VALUES(?,?,?)", (eid, "equipment", "[]"))
-    c.execute("INSERT OR IGNORE INTO entity_versions(entity_id,version_number,snapshot_json,"
-              "change_note,created_at) VALUES(?,?,?,?,?)",
-              (eid, 1, _json_text({"id": eid, "entity_type": d["entity_type"], "name": d["name"],
-                                   "current_version": 1, "status": "active", "source_type": "fanmade",
-                                   "canon_status": "proposed"}, "{}"),
-               "临时候选业务化（未审核）", now))
     for alias in d["aliases"]:
         c.execute("INSERT OR IGNORE INTO entity_aliases(entity_id,alias) VALUES(?,?)", (eid, alias))
     if d["package_sha256"] and d["source_row_sha256"]:
@@ -438,6 +521,7 @@ def materialize(c: Any) -> dict[str, Any]:
         _write_entity(c, d, now)
     source_count, link_count = _write_sources(c, definitions, now)
     relation_count = _write_relations(c, definitions)
+    baseline_stats = normalize_candidate_baselines(c)
     by_category: dict[str, int] = {}
     for d in mapped + candidate_view:
         by_category[d["business_category"]] = by_category.get(d["business_category"], 0) + 1
@@ -462,6 +546,7 @@ def materialize(c: Any) -> dict[str, Any]:
             {k: sum(1 for d in candidate_view if d["business_category"] == k)
              for k in {d["business_category"] for d in candidate_view}}.items())),
         "pending_reasons": dict(sorted(pending_reasons.items())),
+        "baseline_normalization": baseline_stats,
         "materialized_at": now,
     }
     pkg = c.execute("SELECT sha256 FROM staging_packages LIMIT 1").fetchone()

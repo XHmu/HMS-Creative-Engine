@@ -3,6 +3,16 @@
 本文件只记录产品版本形成时的重要成果，不记录每次内部协调、测试或细小修改。
 产品版本采用 `主版本.功能版本.修订版本`，开发中可带 `-dev`；权威当前版本见根目录 `VERSION`，开发基线见 `BASELINE.json`。版本号、Git 分支/提交、任务编号与数据库 Schema 版本彼此独立，不互相替代。日期与提交优先来自可靠 Git 记录及既有交付文档；无法确认之处明确标注“未知”。
 
+## 0.8.2-dev（开发中，未发布）
+
+- 形成日期：2027-01-02（统一集成候选 `dev/data-engine-005-integration`，基于 Source `dev/parallel-001-integration @ 8d39cde`；未经外部 ChatGPT 审查、未集成至 Source、未经 owner 实际验收，未创建 Tag/Release）。本节相对 0.6.0 / 0.8.0-dev / 0.8.1-dev 汇总 HMS-DATA-ENGINE-005 的实际业务化成果；并行任务分支 `dev/codebuddy-data-engine-005` 与 `dev/trae-data-engine-005` 原始提交历史保留供审查。
+- 新增功能（HMS-DATA-ENGINE-005 任务 A，CodeBuddy）：全书 42,606 条候选资料中的 5,801 条定义类资产（entity_candidate / profession_candidate / ability_candidate / item_candidate）经统一规范化入口 `temp_business.normalize_definition` 映射为可浏览、可查询、可追溯的临时候选业务数据；候选修订优先、原始 payload 仅明确兜底，名称按固定字段优先级归一，未映射字段按具体原因保留。严格按固定分类合同区分人物、职业、普通技能、专长、天赋、职业知识、明确特殊能力（skill/ability_kind）、机械图纸、装备、普通物品、消耗品、材料；同名不同类型独立，跨批次同名不自动合并。已建立 3,523 个实际临时实体（全部 `canon_status=proposed`、`identity_status=candidate`、v1 版本快照与 `import_lineage` 追溯），448 条 blueprint/item/consumable/material 以只读候选业务视图承载（不伪造实体），1,830 条未知/含糊/不支持类别保留待确认及原因。复用 `local_id`、`asset_id`、`reference_candidates` 与来源解析机制，仅 `local_unique` 唯一解析建立 3,424 条 `entity_sources` 与 3,793 条 `source_references`，明确 `parent_profession_id` 建立 19 条 `entity_relations`，歧义不建正式关联。扩展 `/api/entities`、`/api/v2/entities`、`/api/v2/catalog/facets` 的 `business_category` 筛选与候选标记，新增 `/api/v2/temp-business/status|materialize|pending|candidate-view`（正式环境材料化返回 403）。
+- 新增功能（HMS-DATA-ENGINE-005 任务 B，TRAE）：Schema 9 候选人物快照、成长事件、获取记录、技能/装备实例映射到现有业务与叙事表；人物业务页可读真实韩萧候选业务记录与 `SNAP-HANXIAO-001` 等原著快照，候选事件/拥有物未审核展示并可追溯原始资产与章节；`frontend/src/CharacterEngine.tsx` 时间线接通候选成长事件与拥有物；`tools/map_candidate_characters.py` 提供隔离库 CLI 映射入口。
+- 统一集成修复：由任务 A 定义映射流程正式产出 `cand_` 候选实体稳定回填契约（`temp_business.ensure_candidate_entity_baseline` / `normalize_candidate_baselines`）：保证一类四类实体具备专属类型表行、`entity_context(candidate)` 与 `entity_versions` v1 基线，移除非法 item/blueprint 候选桩及其结构化依赖（保留自由文本叙事事件），归一化候选属性 category 至 `main.check()` 允许值；任务 B 移除临时修复并统一委派该契约，保持候选/未审核/proposed 状态、幂等、不编造 ID 与原著事实。
+- 数据兼容/迁移说明：正式库仍为 Schema 8（user_version=8），未迁移、未导入、未启动正式服务；临时库 Schema 9（62 表）隔离副本，42,606 条原始资产及 `asset_id`/`local_id`/原始 payload/`source_refs`/来源定位/`source_row_sha256`/历史修订/审核状态完整保留；无授权正式迁移或正式入库。
+- 主要任务与提交：CodeBuddy 阶段 A（`dev/codebuddy-data-engine-005 @ ce48632`）、TRAE 任务 B（`dev/trae-data-engine-005 @ 347d5be`）、本统一集成分支 squash 提交；外部 ChatGPT 审查与 owner 验收均待进行。
+- 已知重要限制：448 条 blueprint/item/consumable/material 为只读候选业务视图而非数据库实体；1,830 条未知/含糊/不支持类别待确认；候选来源证据为 `unverified` 临时候选证据；0.8.0-dev 已知限制（高精度小数、搜索/查看按钮通用交互、界面美化等暂缓事项）继续适用。
+
 ## 0.8.1-dev（开发中，未发布）
 
 - 形成日期：2027-01-02（进行中；HMS-DATA-ENGINE-004-R1 已通过外部 ChatGPT 限定技术审查并快进集成至 Source `dev/parallel-001-integration`，未经 owner 实际验收，未创建 Tag/Release）。本节相对 0.6.0 与 0.8.0-dev 汇总 HMS-DATA-ENGINE-004 的主要新增与修复；并行任务分支 `dev/codebuddy-data-engine-004` 与 `dev/trae-data-engine-004` 原始提交历史保留供审查。

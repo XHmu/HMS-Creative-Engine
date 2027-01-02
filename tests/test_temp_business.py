@@ -235,7 +235,53 @@ class TempBusinessTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["temporary_entities"], 10)
 
-    def test_05_formal_environment_blocked(self):
+    def test_05_baseline_contract_replaces_temporary_repair(self):
+        """Authoritative cand_ baseline contract: drop invalid stubs, backfill
+        dedicated type table + v1 snapshot, normalize candidate attribute category."""
+        with closing(storage.connect(self.db)) as c, c:
+            c.execute("INSERT INTO entities(id,entity_type,name,source_type,canon_status,status,"
+                      "current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                      ("cand_asset_legacy_item", "item", "旧非法桩", "fanmade", "proposed",
+                       "active", 1, "{}", "2027-01-02T00:00:00+00:00", "2027-01-02T00:00:00+00:00"))
+            c.execute("INSERT INTO entity_context(entity_id,continuity_id,identity_status,created_at)"
+                      " VALUES(?,?,?,?)", ("cand_asset_legacy_item", tb.CONTINUITY_ID, "candidate",
+                                          "2027-01-02T00:00:00+00:00"))
+            c.execute("INSERT INTO attribute_definitions(id,key,name,category,data_type,default_value)"
+                      " VALUES(?,?,?,?,?,?)", ("attr_cand_test", "cand_test", "候选属性", "attribute",
+                                              "number", "0"))
+            c.execute("DELETE FROM ability_definition_context WHERE entity_id=?", ("cand_asset_d-skill",))
+            c.execute("DELETE FROM skills WHERE entity_id=?", ("cand_asset_d-skill",))
+            c.execute("DELETE FROM entity_versions WHERE entity_id=?", ("cand_asset_d-skill",))
+            res1 = tb.normalize_candidate_baselines(c)
+            self.assertEqual(res1["invalid_candidate_stubs_removed"], 1)
+            self.assertEqual(res1["attribute_categories_normalized"], 1)
+            self.assertGreater(res1["candidate_baselines_ensured"], 0)
+            res2 = tb.normalize_candidate_baselines(c)
+            self.assertEqual(res2["invalid_candidate_stubs_removed"], 0)
+            self.assertEqual(res2["attribute_categories_normalized"], 0)
+            self.assertEqual(c.execute("SELECT 1 FROM entities WHERE id=?",
+                                       ("cand_asset_legacy_item",)).fetchone(), None)
+            self.assertEqual(c.execute("SELECT category FROM attribute_definitions WHERE id=?",
+                                       ("attr_cand_test",)).fetchone()[0], "base")
+            self.assertEqual(c.execute("SELECT max(version_number) FROM entity_versions WHERE entity_id=?",
+                                       ("cand_asset_d-skill",)).fetchone()[0], 1)
+            self.assertIsNotNone(c.execute("SELECT 1 FROM skills WHERE entity_id=?",
+                                           ("cand_asset_d-skill",)).fetchone())
+            self.assertEqual(c.execute("SELECT canon_status FROM entities WHERE id=?",
+                                       ("cand_asset_d-skill",)).fetchone()[0], "proposed")
+            self.assertEqual(c.execute("SELECT identity_status FROM entity_context WHERE entity_id=?",
+                                       ("cand_asset_d-skill",)).fetchone()[0], "candidate")
+            self.assertEqual(c.execute("PRAGMA foreign_key_check").fetchall(), [])
+        # Task B mapping delegates to the same contract and stays idempotent.
+        from backend.app.services import candidate_character_mapping as ccm
+        with closing(storage.connect(self.db)) as c, c:
+            stats1 = ccm.run_mapping(c)
+        with closing(storage.connect(self.db)) as c, c:
+            stats2 = ccm.run_mapping(c)
+        self.assertEqual(stats1["db_counts"]["fk_violations"], 0)
+        self.assertEqual(stats2["db_counts"], stats1["db_counts"])
+
+    def test_06_formal_environment_blocked(self):
         with patch.dict(os.environ, {"HMS_ENVIRONMENT": "formal"}):
             r = self.client.post("/api/v2/temp-business/materialize")
         self.assertEqual(r.status_code, 403)
