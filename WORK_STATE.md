@@ -1,6 +1,7 @@
 ﻿# WORK_STATE
 
-- `dev/codebuddy-version-001`（HMS-VERSION-001，基于 `0ee1208`）：新增 `VERSION`(0.7.0-dev)、`CHANGELOG.md`、`BASELINE.json`（权威 `dev/parallel-001-integration`@`f76c756`，候选 `0ee1208` 待授权）；config 读 VERSION/Git 标识；health 返回 source_id/dirty/environment；前端统一显示版本与源码标识；新增 `tools/baseline_check.py`，经 `scripts/check-env.ps1 -ExpectedBaseline` 调用；AGENTS/README 固化规则；重建 dist（`index-DOvHb0cE.js`）。未升级版本、未改业务/Schema/正式库。
-- 保全：外部 ChatGPT 修改在 `HMS-Creative-Engine-0.6.0`（linked worktree @`03c7c78`），已备份 `HMS-Temp-Data\HMS-VERSION-001-backups\chatgpt-0.6.0-20270102`（93 文件+全书库+SHA256/MANIFEST）；42,606 库核验一致；0.6.0 测试 24 项通过；正式库 `a68970c4…` 未变。
-- 验证：`test_version_baseline` 8 项；`test_api` 6、`test_environment_entries` 29、`test_launcher_ports` 6、`test_work006_catalog_search` 8、`test_prepare_fullbook_temp` 11 全通过；隔离真实服务 health/前端版本显示通过。
-- 交付：`HMS-VERSION-001-REPORT.md`、`HMS-VERSION-001-RETENTION.md`、审阅包。待外部审查与 owner 集成；未解决：Source 未集成候选、标准临时库被旧 Schema8 占位拦截、正式 Schema9 目录提示、历史副本清理待确认。
+- `dev/codebuddy-data-engine-004`（HMS-DATA-ENGINE-004 阶段 A，基于 `dev/parallel-001-integration`@`b9fbfef`）：重写 `BUSINESS_CATEGORY_EXPR`（main.py）——优先最新候选修订 payload 的 entity_kind/entity_type，其次原始 payload，最后按 kind 家族归类；机械图纸/职业知识/专长/天赋等不再归并进「技能/能力」或泛化候选桶。列表/筛选/统计/详情/检索使用同一表达式；统计查询补最新修订 JOIN；详情接口补 business_category 与 name。
+- 全书库（42,606 资产）只读统计：修正前 ability 530 / entity_candidate 泛化 662 / blueprint 27；修正后 ability 445、specialty 273、profession_knowledge 119、talent 46、blueprint 44、skill 279、equipment 420、robot 88 等，总数不变。三指定资产验证：SKILLENT-200022E06121/3A2FF9D08501→profession_knowledge、6E35C6F583A4→blueprint。
+- 9.3 版本一致性：vite.config.ts 构建时读仓库根 VERSION 注入 `__APP_BUILD_VERSION__`；App.tsx 系统设置显示前端构建版本/后端运行版本/源码标识/环境/Schema，不一致时顶部 role=alert 提示；package.json 版本改 0.0.0（不维护第二套版本号）；dist 重建（`index-BO_iSquF.js`，仅 1 处 0.8.0-dev 注入）。
+- 测试：定向 78 项（schema9 api/v2 http/staging preview/work006/version baseline/data-engine-003/prepare_fullbook_temp）全通过（work006 两断言按新分类语义更新）；UI/环境入口 44 项 1 错误（18082 被外部进程占用，环境冲突非代码回归）、1 跳过。正式库 `a68970c4…`/303,104B/user_version=8 未变。
+- 未解决：主/副职业无统一语义字段（维持 profession 单类）；'ab'/'equipment/item' 等歧义值如实保留；18082 被外部进程占用；第二阶段等待 TRAE 成果集成 0.8.1-dev。分析脚本与报告在 `HMS-Temp-Data/a1_*`、`a2_*`、`a3_*`。

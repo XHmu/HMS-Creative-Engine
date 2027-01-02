@@ -1,0 +1,353 @@
+== 指定资产核查 ==
+--- SKILLENT-200022E06121
+  未找到
+--- SKILLENT-3A2FF9D08501
+  未找到
+--- SKILLENT-6E35C6F583A4
+  未找到
+
+== ability 类资产各分类字段取值分布（全量） ==
+-- entity_kind --
+  None: 366
+  'skill': 16
+  'specialty': 10
+  'blueprint': 6
+  'profession_knowledge': 6
+  'ability': 5
+-- entity_type --
+  None: 289
+  'Ability': 71
+  'Specialty': 21
+  'Skill': 10
+  'Talent': 8
+  'AB': 8
+  'Blueprint': 1
+  'Technology': 1
+-- ability_type --
+  None: 356
+  '专长': 14
+  '技能': 11
+  'Specialty': 5
+  'Technique': 4
+  '图纸技能': 2
+  '专长/人物卡': 2
+  '异能': 2
+  '人物卡技能': 2
+  'Status': 1
+  'Skill': 1
+  'Technology': 1
+  '人物卡': 1
+  '能力': 1
+  '溯源能力': 1
+  '杀伤性技能': 1
+  '自创武道技能': 1
+  '冠位献祭': 1
+  '被动': 1
+  '宇宙宝物技术': 1
+-- category --
+  None: 377
+  'specialty': 9
+  'skill': 7
+  'ability': 6
+  'Specialty': 5
+  'knowledge': 2
+  'Technique': 1
+  'Ability': 1
+  'Item': 1
+-- type --
+  None: 343
+  'ability': 19
+  'specialty': 16
+  'skill': 14
+  'spell': 5
+  'status': 2
+  'technique': 2
+  'talent': 2
+  'domain': 1
+  '种族天赋': 1
+  '成长型专长': 1
+  '武道流派': 1
+  '召唤手段': 1
+  '装备/手段': 1
+-- definition_kind --
+  None: 363
+  'ability': 30
+  'specialty': 6
+  'knowledge': 4
+  'skill': 3
+  'technique': 3
+-- branch --
+  None: 352
+  '机械系': 5
+  '武道': 3
+  '防御': 2
+  '虚空系': 2
+  '武道/气力': 1
+  '武道/械武者': 1
+  '战斗': 1
+  'AI/虚拟': 1
+  '星球机械': 1
+  '机械系/军团': 1
+  '机械系/防御': 1
+  '虚空种族天赋': 1
+  '符文/束缚魔法': 1
+  '神秘学': 1
+  '结界领域/奥术': 1
+  '奥术': 1
+  '召唤/阵地': 1
+  '运气': 1
+  '异能亲和': 1
+  '异能系': 1
+  '机械造物': 1
+  '机械路线': 1
+  '武道/强制控制': 1
+  '精神/思维封印': 1
+  '机动/突进': 1
+  '加速': 1
+  '冲锋霸体': 1
+  '武道/头槌': 1
+  '远程/射速': 1
+  '逆境加成': 1
+  '连击增伤': 1
+  '冥土/灵魂': 1
+  '维度降临': 1
+  '死亡能量/变身': 1
+  '冥土/死亡': 1
+  '异神/多元异能': 1
+  '异神/分身': 1
+  '超神机械师': 1
+  '超神级/信息态': 1
+  '生命/虚拟': 1
+  '信息态/探秘': 1
+  '信息态': 1
+  '武道/武神拳': 1
+  '世界树/树神': 1
+  '机械/主宰降临': 1
+  '空间': 1
+  '欧卢/黄金之环': 1
+  '冥土/奥妮塞露': 1
+  '虚拟技术/械感': 1
+-- audit_status --
+  None: 243
+  'verified_canon': 134
+  'machine_validated': 32
+-- quality --
+  None: 390
+  '特殊专长': 2
+  '模板级': 1
+  '传奇级': 1
+  '未明确': 1
+  'S级潜力异能': 1
+  '转职专长': 1
+  '顶级法术': 1
+  '超A级能力': 1
+  '领域类能力': 1
+  '独门魔法': 1
+  '新法禁术': 1
+  '秘技': 1
+  '高阶奥术': 1
+  '主角型专长': 1
+  '顶级天赋': 1
+  '异神核心能力': 1
+  '金装专长': 1
+  '宇宙宝物技术': 1
+
+== entity_candidate 的 entity_kind / entity_type 分布（全量） ==
+-- entity_kind --
+  None: 5238
+  'character': 29
+  'character_role': 5
+  'identity_or_alias_candidate': 3
+  'organization_or_civilization': 3
+  'team': 2
+  'population_group': 1
+-- entity_type --
+  'Character': 2006
+  'Organization': 605
+  'Location': 423
+  'Equipment': 359
+  'Item': 250
+  'Specialty': 238
+  'Skill': 230
+  'Quest': 147
+  'Ability': 121
+  'Race': 116
+  'Knowledge': 106
+  'Robot': 86
+  'Civilization': 67
+  'Faction': 64
+  'Creature': 61
+  'Technology': 56
+  None: 43
+  'Profession': 43
+  'Technique': 39
+  'Status': 38
+  'Talent': 38
+  'Material': 36
+  'Blueprint': 27
+  'Other': 26
+  'Rule': 20
+  'WorldRule': 5
+  'WorldEvent': 4
+  'Event': 4
+  'Ammunition': 2
+  'Player': 2
+  'MilitaryTech': 2
+  'Media': 2
+  'Instance': 2
+  'Title': 2
+  'Time': 1
+  'NPCMechanism': 1
+  'SkillTeaching': 1
+  'WorldStat': 1
+  'Disease': 1
+  'GameSystem': 1
+  'Term': 1
+  'Alias': 1
+  'History': 1
+  'Milestone': 1
+  'technology': 1
+
+== item 类资产分类字段分布（全量） ==
+-- entity_kind --
+  None: 196
+  'equipment': 28
+  'item': 14
+  'consumable': 4
+  'material': 2
+  'blueprint_or_equipment': 1
+  'robot': 1
+-- entity_type --
+  None: 188
+  'Item': 24
+  'Equipment/Item': 19
+  'ITEM': 6
+  'Equipment': 4
+  'Blueprint': 3
+  'Robot': 1
+  'Technology': 1
+-- item_type --
+  None: 223
+  '人物降临卡': 2
+  '特殊加成装备': 1
+  '机械战兵': 1
+  '恒星科技装置': 1
+  '降临卡': 1
+  '特殊宇宙宝物': 1
+  '奇物胚胎': 1
+  '敌方宇宙宝物': 1
+  '修行设施装置': 1
+  '宇宙宝物/灵魂器械': 1
+  '神器级机械兵刃': 1
+  '宇宙宝物/封印器械': 1
+  '微观信息载体': 1
+  '基因毒素': 1
+  '子体宝物': 1
+  '机械神明合体机体': 1
+  '战略轰炸武器': 1
+  '战略物资': 1
+  '治疗药剂': 1
+  '战略传送装置': 1
+  '最高荣誉勋章': 1
+  '维恩牌收藏套牌': 1
+-- category --
+  None: 215
+  'equipment': 10
+  'item': 7
+  'Equipment': 3
+  'blueprint': 2
+  'Item': 2
+  '机甲/宇宙宝物': 1
+  '披风战袍/宇宙宝物': 1
+  '魔法封印容器': 1
+  '伴生武器/战矛': 1
+  '战略级宇宙宝物': 1
+  '机械载体/使徒兵器候选': 1
+  'Blueprint': 1
+
+== 修订数据结构抽查：staging_asset_revisions 字段 ==
+['asset_id', 'revision', 'candidate_json', 'disposition', 'reason', 'edited_by', 'edited_at']
+['asset_id', 'package_sha256', 'unit', 'kind', 'local_id', 'chapters_json', 'source_refs_json', 'reference_candidates_json', 'locator_json', 'original_payload_json', 'row_sha256']
+
+== ability_candidate 样本 3 条完整 payload ==
+{
+ "asset_id": "a_33f7c451019d50f92e63a95656588d47",
+ "unit": "0001-0050",
+ "kind": "ability_candidate",
+ "local_id": "SKILLENT-A9C2453B0881",
+ "chapters": [],
+ "source_refs": [],
+ "ingest_status": "unreviewed",
+ "locator": {
+  "archive": "HMS-Creative-Engine-历史数据恢复交付包.zip",
+  "member_zip": null,
+  "member": "HMS-Creative-Engine-历史数据恢复交付包/001-050/REVISED/V3-foundation/skill_entity_candidates_v3.jsonl",
+  "line": 1,
+  "row_sha256": "45dd40fd5175e8eef5a5cd909fc729f17f2530a44fed3f41226a153ef43191ee"
+ },
+ "payload": {
+  "entity_id": "SKILLENT-A9C2453B0881",
+  "entity_kind": "ability",
+  "canonical_name": "分身寄生",
+  "source_record_ids": [
+   "B09-001"
+  ],
+  "entity_status": "candidate_not_canonically_approved",
+  "review_status": "candidate"
+ },
+ "reference_candidates": []
+}
+{
+ "asset_id": "a_649e20c5f495b0151ce7c6405fb5bf5a",
+ "unit": "0001-0050",
+ "kind": "ability_candidate",
+ "local_id": "SKILLENT-F13FCA6821E2",
+ "chapters": [],
+ "source_refs": [],
+ "ingest_status": "unreviewed",
+ "locator": {
+  "archive": "HMS-Creative-Engine-历史数据恢复交付包.zip",
+  "member_zip": null,
+  "member": "HMS-Creative-Engine-历史数据恢复交付包/001-050/REVISED/V3-foundation/skill_entity_candidates_v3.jsonl",
+  "line": 2,
+  "row_sha256": "d58f0a6c8232db487f608ac1b62ddbaacb2d806c7b45e8cbbb6566da1d8afca3"
+ },
+ "payload": {
+  "entity_id": "SKILLENT-F13FCA6821E2",
+  "entity_kind": "blueprint",
+  "canonical_name": "云燕滑翔翼",
+  "source_record_ids": [
+   "B01-075"
+  ],
+  "entity_status": "candidate_not_canonically_approved",
+  "review_status": "candidate"
+ },
+ "reference_candidates": []
+}
+{
+ "asset_id": "a_7f51a16e30cc5521e2bb061dbfa4df78",
+ "unit": "0001-0050",
+ "kind": "ability_candidate",
+ "local_id": "SKILLENT-5615909D0EEC",
+ "chapters": [],
+ "source_refs": [],
+ "ingest_status": "unreviewed",
+ "locator": {
+  "archive": "HMS-Creative-Engine-历史数据恢复交付包.zip",
+  "member_zip": null,
+  "member": "HMS-Creative-Engine-历史数据恢复交付包/001-050/REVISED/V3-foundation/skill_entity_candidates_v3.jsonl",
+  "line": 3,
+  "row_sha256": "bfd2ed4fa9df97e3c961864e3f2e5a7d6954912a492de962d865b86ae54be043"
+ },
+ "payload": {
+  "entity_id": "SKILLENT-5615909D0EEC",
+  "entity_kind": "blueprint",
+  "canonical_name": "仿生假肢",
+  "source_record_ids": [
+   "B01-076"
+  ],
+  "entity_status": "candidate_not_canonically_approved",
+  "review_status": "candidate"
+ },
+ "reference_candidates": []
+}

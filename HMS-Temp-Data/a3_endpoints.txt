@@ -1,0 +1,81 @@
+﻿== health: version=0.8.0-dev source=b9fbfef4e4bbc3d380c962363be98f8ff5fc990b-dirty schema=9 mode=temp
+== v2/schema: schema_version=9 catalog_tables=54
+== filter profession_knowledge: total=119 ms=1586
+   hit SKILLENT-200022E06121 name=åºç¡çµç£åç biz=profession_knowledge
+   hit SKILLENT-3A2FF9D08501 name=åºç¡èæçµå­ææ¯ biz=profession_knowledge
+== filter blueprint: total=44
+   hit SKILLENT-6E35C6F583A4 name=è½»è£å¨åè biz=blueprint
+== q=鍩虹鐢电鍘熺悊: total=0 first= biz= name=
+== kind=growth_event chapter=104: total=10
+== pagination page=2: total=5281 page=2 items=50
+== detail SKILLENT-200022E06121: biz= kind=ability_candidate revisions=1 disp=unreviewed
+   original_payload.entity_kind=profession_knowledge
+== detail SKILLENT-3A2FF9D08501: biz= kind=ability_candidate revisions=1 disp=unreviewed
+   original_payload.entity_kind=profession_knowledge
+== detail SKILLENT-6E35C6F583A4: biz= kind=ability_candidate revisions=1 disp=unreviewed
+   original_payload.entity_kind=blueprint
+== facets: ms=1900 staging_total=42606 biz_sum=42606
+   observation: 34076
+   character: 2240
+   growth: 1527
+   organization: 606
+   review: 520
+   ability: 445
+   item: 432
+   location: 423
+   equipment: 420
+   skill: 279
+   specialty: 273
+   legacy: 180
+   quest: 147
+   profession_knowledge: 119
+   race: 116
+   profession: 102
+   robot: 88
+   civilization: 67
+   faction: 64
+   creature: 61
+   technology: 59
+   talent: 46
+   blueprint: 44
+   material: 40
+   technique: 39
+   status: 38
+   other: 26
+   rule: 20
+   equipment/item: 19
+   unknown: 10
+   consumable: 9
+   ab: 8
+   not_equipment_entity: 7
+   character_role: 5
+   worldrule: 5
+   event: 4
+   worldevent: 4
+   equipment_reference: 3
+   identity_or_alias_candidate: 3
+   organization_or_civilization: 3
+   ammunition: 2
+   blueprint_or_equipment: 2
+   instance: 2
+   media: 2
+   militarytech: 2
+   player: 2
+   team: 2
+   title: 2
+   alias: 1
+   disease: 1
+   gamesystem: 1
+   history: 1
+   milestone: 1
+   npcmechanism: 1
+   population_group: 1
+   skillteaching: 1
+   sub_profession: 1
+   term: 1
+   time: 1
+   vehicle: 1
+   worldstat: 1
+== unfiltered list: ms=494 total=42606
+== observations: total=0 items=0
+
