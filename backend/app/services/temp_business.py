@@ -29,10 +29,11 @@ field fallback when the candidate revision omits a key.
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-TRANSFORM_VERSION = "temp-business-1.1"
+TRANSFORM_VERSION = "temp-business-1.2"
 CONTINUITY_ID = "cont_temp_candidates"
 ENTITY_ID_PREFIX = "cand_asset_"
 RUN_ID = "temp-business-definitions-v1"
@@ -296,6 +297,14 @@ def classify_source(candidate: Any, original: Any = None) -> dict[str, str]:
             "source_classification": "canon_explicit" if explicit else "canon_candidate"}
 
 
+def normalize_disposition(value: str | None) -> str:
+    return (value or "unreviewed").strip().lower() or "unreviewed"
+
+
+def is_blocked_disposition(value: str | None) -> bool:
+    return normalize_disposition(value) in BLOCKED_DISPOSITIONS
+
+
 def projection_state(classification: dict[str, str], disposition: str | None) -> dict[str, str]:
     """Map staging review disposition onto entity status/canon status."""
     disp = (disposition or "unreviewed").strip().lower() or "unreviewed"
@@ -312,6 +321,146 @@ def projection_state(classification: dict[str, str], disposition: str | None) ->
     return {"disposition": disp, "status": "active",
             "source_type": classification["source_type"],
             "canon_status": classification["canon_status"]}
+
+
+_TYPE_CONTEXT_TABLES = {
+    "skill": "ability_definition_context",
+    "equipment": "item_definition_context",
+}
+
+
+def _projection_metadata(d: dict[str, Any], state: dict[str, str], projection_status: str,
+                         pending_reason: str | None,
+                         projected_aliases: list[str]) -> dict[str, Any]:
+    return {
+        "candidate": True,
+        "candidate_status": state["disposition"],
+        "projection_status": projection_status,
+        "pending_reason": pending_reason,
+        "asset_id": d["asset_id"],
+        "local_id": d["local_id"],
+        "unit": d["unit"],
+        "staging_kind": d["staging_kind"],
+        "business_category": d["business_category"],
+        "ability_kind": d["ability_kind"],
+        "item_kind": d["item_kind"],
+        "source_revision": d["revision"],
+        "source_row_sha256": d["source_row_sha256"],
+        "first_chapter": d["chapter"],
+        "unmapped_fields": d["unmapped_fields"],
+        "source_type": state["source_type"],
+        "canon_status": state["canon_status"],
+        "source_classification": d["source_classification"],
+        "quality_source": d.get("quality_source"),
+        "projected_aliases": projected_aliases,
+        "transform_version": TRANSFORM_VERSION,
+    }
+
+
+def _refresh_v1_snapshot(c: Any, eid: str, etype: str, name: str, status: str,
+                         state: dict[str, str]) -> None:
+    c.execute(
+        "UPDATE entity_versions SET snapshot_json=? WHERE entity_id=? AND version_number=1 "
+        "AND change_note=?",
+        (_json_text({"id": eid, "entity_type": etype, "name": name,
+                     "current_version": 1, "status": status,
+                     "source_type": state["source_type"],
+                     "canon_status": state["canon_status"]}, "{}"),
+         eid, V1_SNAPSHOT_NOTE))
+
+
+def _remove_business_row(c: Any, eid: str, etype: str | None) -> None:
+    """Remove one business type-table projection row (and its context row)."""
+    if etype not in TYPE_TABLE_BY_ENTITY_TYPE:
+        return
+    context_table = _TYPE_CONTEXT_TABLES.get(etype)
+    if context_table:
+        c.execute(f"DELETE FROM {context_table} WHERE entity_id=?", (eid,))
+    c.execute(f"DELETE FROM {TYPE_TABLE_BY_ENTITY_TYPE[etype]} WHERE entity_id=?", (eid,))
+
+
+def _clear_business_projection(c: Any, eid: str, etype: str | None) -> None:
+    """Clear candidate-managed business fields while keeping the baseline row
+    required by main.check() for the entity's structural entity_type."""
+    if etype == "skill":
+        c.execute("DELETE FROM ability_definition_context WHERE entity_id=?", (eid,))
+        c.execute("UPDATE skills SET skill_category=NULL WHERE entity_id=?", (eid,))
+    elif etype == "equipment":
+        c.execute("DELETE FROM item_definition_context WHERE entity_id=?", (eid,))
+        c.execute("UPDATE equipment SET equipment_type=NULL, quality=NULL WHERE entity_id=?", (eid,))
+    elif etype == "profession":
+        c.execute("UPDATE professions SET profession_category=NULL WHERE entity_id=?", (eid,))
+    elif etype == "character":
+        c.execute("UPDATE character_profiles SET extra_data='{}' WHERE entity_id=?", (eid,))
+
+
+def _conversion_blockers(c: Any, eid: str, old_type: str, new_type: str) -> list[str]:
+    """Reasons an existing type projection cannot be safely converted in place.
+
+    Existing references/typed rows would become contradictory if rebuilt under
+    another business type, so such candidates are archived as pending instead
+    of rewriting references or losing audit/user data.
+    """
+    if old_type == new_type:
+        return []
+
+    def exists(sql: str, args: tuple[Any, ...] = (eid,)) -> bool:
+        try:
+            return c.execute(sql, args).fetchone() is not None
+        except sqlite3.Error:
+            return False
+
+    blockers: list[str] = []
+    if exists("SELECT 1 FROM narrative_possessions WHERE definition_id=?"):
+        blockers.append("narrative_possession_reference")
+    if exists("SELECT 1 FROM acquisition_events WHERE definition_id=?"):
+        blockers.append("acquisition_event_reference")
+    if exists("SELECT 1 FROM possession_observations WHERE definition_id=?"):
+        blockers.append("possession_observation_reference")
+    if old_type == "skill":
+        if exists("SELECT 1 FROM character_skill_instances WHERE definition_id=?"):
+            blockers.append("character_skill_instance_reference")
+        if exists("SELECT 1 FROM skills WHERE entity_id=? AND (skill_rank IS NOT NULL "
+                  "OR max_level IS NOT NULL OR profession_id IS NOT NULL "
+                  "OR acquisition_methods_json NOT IN ('[]','') "
+                  "OR prerequisites_json NOT IN ('{}',''))"):
+            blockers.append("old_business_row_has_extra_data")
+    elif old_type == "equipment":
+        if exists("SELECT 1 FROM character_equipment_instances WHERE definition_id=?"):
+            blockers.append("character_equipment_instance_reference")
+        if exists("SELECT 1 FROM equipment WHERE entity_id=? AND (required_level IS NOT NULL "
+                  "OR durability IS NOT NULL OR attribute_effects_json NOT IN ('[]','') "
+                  "OR special_effects_json NOT IN ('[]',''))"):
+            blockers.append("old_business_row_has_extra_data")
+    elif old_type == "profession":
+        if exists("SELECT 1 FROM character_professions WHERE profession_id=?"):
+            blockers.append("character_profession_reference")
+        if exists("SELECT 1 FROM professions WHERE parent_profession_id=?"):
+            blockers.append("child_profession_reference")
+        if exists("SELECT 1 FROM entity_relations WHERE relation_type='parent_profession' "
+                  "AND (source_entity_id=? OR target_entity_id=?)", (eid, eid)):
+            blockers.append("parent_profession_relation")
+        if exists("SELECT 1 FROM professions WHERE entity_id=? AND (parent_profession_id IS NOT NULL "
+                  "OR base_attributes_json NOT IN ('{}','') "
+                  "OR growth_rules_json NOT IN ('{}','') "
+                  "OR special_traits_json NOT IN ('{}','') "
+                  "OR coalesce(is_advanced,0) NOT IN (0))"):
+            blockers.append("old_business_row_has_extra_data")
+    elif old_type == "character":
+        if exists("SELECT 1 FROM character_snapshots WHERE character_id=?"):
+            blockers.append("character_snapshot_reference")
+        if exists("SELECT 1 FROM growth_events WHERE character_id=?"):
+            blockers.append("growth_event_reference")
+        if exists("SELECT 1 FROM narrative_event_participants WHERE entity_id=?"):
+            blockers.append("narrative_event_participant_reference")
+        if exists("SELECT 1 FROM character_profiles WHERE entity_id=? AND ("
+                  "gender IS NOT NULL OR race_id IS NOT NULL OR birth_date IS NOT NULL "
+                  "OR origin_location_id IS NOT NULL OR faction_id IS NOT NULL "
+                  "OR background IS NOT NULL OR biography IS NOT NULL "
+                  "OR coalesce(personality_json,'{}') NOT IN ('{}','') "
+                  "OR coalesce(appearance_json,'{}') NOT IN ('{}',''))"):
+            blockers.append("old_business_row_has_extra_data")
+    return blockers
 
 
 def classify_category(staging_kind: str | None, candidate: Any,
@@ -347,7 +496,7 @@ def normalize_definition(row: dict[str, Any]) -> dict[str, Any]:
     if not name:
         category, pending_reason = None, "missing_name"
     entity_type, ability_kind, item_kind = CATEGORY_CONTRACT.get(category, (None, None, None))
-    disposition = row.get("disposition") or "unreviewed"
+    disposition = normalize_disposition(row.get("disposition"))
     revision = row.get("revision") or 0
     classification = classify_source(cand, orig)
     quality, quality_source = pick_quality(cand, orig)
@@ -573,8 +722,13 @@ def write_definition_projection(c: Any, d: dict[str, Any], now: str | None = Non
     """Idempotently write one normalized definition into existing business tables.
 
     Returns one of: ``created``, ``updated``, ``unchanged``, ``blocked``,
-    ``preserved_user_edited``. The placeholder row created by the baseline
-    contract is enriched with UPDATE/UPSERT (never blocked by INSERT OR IGNORE).
+    ``retired``, ``candidate_view``, ``pending``, ``preserved_user_edited``.
+    The placeholder row created by the baseline contract is enriched with
+    UPDATE/UPSERT (never blocked by INSERT OR IGNORE). When the latest candidate
+    revision changes business category, safe conversions rewrite entity_type and
+    replace the old type-table/context rows; unsafe or blocked changes archive
+    the old projection with an explicit pending/blocked status instead of
+    leaving contradictory active business types.
     """
     stamp = now or _now()
     eid = d["entity_id"]
@@ -582,92 +736,128 @@ def write_definition_projection(c: Any, d: dict[str, Any], now: str | None = Non
                       "canon_status": d["canon_status"],
                       "source_classification": d["source_classification"]}
     state = projection_state(classification, d.get("disposition"))
-    metadata = {
-        "candidate": True,
-        "candidate_status": state["disposition"],
-        "asset_id": d["asset_id"],
-        "local_id": d["local_id"],
-        "unit": d["unit"],
-        "staging_kind": d["staging_kind"],
-        "business_category": d["business_category"],
-        "ability_kind": d["ability_kind"],
-        "item_kind": d["item_kind"],
-        "source_revision": d["revision"],
-        "source_row_sha256": d["source_row_sha256"],
-        "first_chapter": d["chapter"],
-        "unmapped_fields": d["unmapped_fields"],
-        "source_type": state["source_type"],
-        "canon_status": state["canon_status"],
-        "source_classification": d["source_classification"],
-        "quality_source": d.get("quality_source"),
-        "projected_aliases": sorted(set(d["aliases"])),
-        "transform_version": TRANSFORM_VERSION,
-    }
+    disposition = state["disposition"]
+    blocked = disposition in BLOCKED_DISPOSITIONS
+    declared_type = d.get("entity_type")
+    target_type = declared_type if declared_type in ENTITY_TABLE_TYPES else None
     existing = c.execute(
-        "SELECT id, name, description, source_type, canon_status, status, metadata "
+        "SELECT id, entity_type, name, description, source_type, canon_status, status, metadata "
         "FROM entities WHERE id=?", (eid,)).fetchone()
-    if existing:
+
+    if existing is None:
+        if blocked:
+            return "blocked"
+        if target_type is None:
+            return "candidate_view" if declared_type else "pending"
+        metadata = _projection_metadata(d, state, "active", None, sorted(set(d["aliases"])))
+        c.execute(
+            "INSERT INTO entities(id,entity_type,name,description,source_type,canon_status,"
+            "status,current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (eid, target_type, d["name"], d["description"], state["source_type"],
+             state["canon_status"], "active", 1, _json_text(metadata, "{}"), stamp, stamp))
+        ensure_candidate_entity_baseline(c, eid, target_type, d["name"], stamp,
+                                         source_type=state["source_type"],
+                                         canon_status=state["canon_status"], status="active")
+        outcome = "created"
+        previous_aliases = None
+    else:
         editable, _old_meta = _entity_editable(c, eid)
-        old_meta = {}
+        old_type = _row_get(existing, "entity_type", 1)
+        old_name = _row_get(existing, "name", 2)
+        old_desc = _row_get(existing, "description", 3)
+        old_source_type = _row_get(existing, "source_type", 4)
+        old_canon_status = _row_get(existing, "canon_status", 5)
+        old_status = _row_get(existing, "status", 6)
         try:
-            old_meta = json.loads(_row_get(existing, "metadata", 6) or "{}") or {}
+            old_meta = json.loads(_row_get(existing, "metadata", 7) or "{}") or {}
         except (TypeError, ValueError):
             old_meta = {}
-        # Keep aliases not managed by us out of projected_aliases bookkeeping.
-        previous = old_meta.get("projected_aliases") if isinstance(old_meta, dict) else None
-        if state["disposition"] in BLOCKED_DISPOSITIONS:
-            if not editable:
-                return "preserved_user_edited"
-            # Archive blocked candidates while preserving identity + traceability.
-            metadata["projected_aliases"] = previous if isinstance(previous, list) else sorted(set(d["aliases"]))
+        if not isinstance(old_meta, dict):
+            old_meta = {}
+        previous = old_meta.get("projected_aliases")
+        previous_aliases = previous if isinstance(previous, list) else None
+
+        def retire(projection_status: str, pending_reason: str | None) -> str:
+            aliases = previous_aliases if previous_aliases is not None else sorted(set(d["aliases"]))
+            metadata = _projection_metadata(d, state, projection_status, pending_reason, aliases)
             c.execute(
                 "UPDATE entities SET name=?, description=?, source_type=?, canon_status=?, "
                 "status='archived', metadata=?, updated_at=? WHERE id=? AND current_version=1",
                 (d["name"], d["description"], state["source_type"], state["canon_status"],
                  _json_text(metadata, "{}"), stamp, eid))
-            ensure_candidate_entity_baseline(c, eid, d["entity_type"], d["name"], stamp,
-                                             source_type=state["source_type"],
-                                             canon_status=state["canon_status"], status="archived")
-            return "blocked" if _row_get(existing, "status", 5) != "archived" else "unchanged"
+            _clear_business_projection(c, eid, old_type)
+            _refresh_v1_snapshot(c, eid, old_type, d["name"], "archived", state)
+            changed = (old_name, old_desc, old_source_type, old_canon_status, old_status) != (
+                d["name"], d["description"], state["source_type"], state["canon_status"], "archived") \
+                or old_meta.get("candidate_status") != disposition \
+                or old_meta.get("source_revision") != d["revision"] \
+                or old_meta.get("business_category") != d["business_category"] \
+                or old_meta.get("projection_status") != projection_status \
+                or old_meta.get("pending_reason") != pending_reason
+            if blocked:
+                return "blocked" if changed else "unchanged"
+            return "retired" if changed else "unchanged"
+
+        if blocked or target_type is None:
+            if not editable:
+                return "preserved_user_edited"
+            if blocked:
+                return retire("blocked", None)
+            reason = d.get("pending_reason") or ("no_safe_business_table:" + str(declared_type))
+            return retire("pending_unsafe_conversion", reason)
         if not editable:
             return "preserved_user_edited"
-        old_snapshot = (existing[1], existing[2], existing[3], existing[4], existing[5])
-        new_snapshot = (d["name"], d["description"], state["source_type"],
-                        state["canon_status"], "active")
-        changed = old_snapshot != new_snapshot or old_meta.get("source_revision") != d["revision"] \
-            or old_meta.get("candidate_status") != state["disposition"] \
-            or old_meta.get("business_category") != d["business_category"] \
-            or old_meta.get("source_classification") != d["source_classification"]
-        if changed:
+
+        if old_type != target_type:
+            blockers = _conversion_blockers(c, eid, old_type, target_type)
+            if blockers:
+                return retire("pending_unsafe_conversion",
+                              "unsafe_business_conversion:" + ",".join(blockers))
+            try:
+                _remove_business_row(c, eid, old_type)
+                for other_type in sorted(ENTITY_TABLE_TYPES):
+                    if other_type != target_type:
+                        _remove_business_row(c, eid, other_type)
+            except sqlite3.IntegrityError:
+                return retire("pending_unsafe_conversion",
+                              "unsafe_business_conversion:old_business_row_referenced")
+            metadata = _projection_metadata(d, state, "active", None, sorted(set(d["aliases"])))
             c.execute(
-                "UPDATE entities SET name=?, description=?, source_type=?, canon_status=?, "
-                "status='active', metadata=?, updated_at=? WHERE id=? AND current_version=1",
-                (d["name"], d["description"], state["source_type"], state["canon_status"],
-                 _json_text(metadata, "{}"), stamp, eid))
-        # Refresh the v1 baseline snapshot so source markers match the entity.
-        c.execute(
-            "UPDATE entity_versions SET snapshot_json=? WHERE entity_id=? AND version_number=1 "
-            "AND change_note=?",
-            (_json_text({"id": eid, "entity_type": d["entity_type"], "name": d["name"],
-                         "current_version": 1, "status": "active",
-                         "source_type": state["source_type"],
-                         "canon_status": state["canon_status"]}, "{}"),
-             eid, V1_SNAPSHOT_NOTE))
-        outcome = "updated" if changed else "unchanged"
-        previous_aliases = previous if isinstance(previous, list) else None
-    else:
-        if state["disposition"] in BLOCKED_DISPOSITIONS:
-            return "blocked"
-        c.execute(
-            "INSERT INTO entities(id,entity_type,name,description,source_type,canon_status,"
-            "status,current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (eid, d["entity_type"], d["name"], d["description"], state["source_type"],
-             state["canon_status"], "active", 1, _json_text(metadata, "{}"), stamp, stamp))
-        ensure_candidate_entity_baseline(c, eid, d["entity_type"], d["name"], stamp,
-                                         source_type=state["source_type"],
-                                         canon_status=state["canon_status"], status="active")
-        outcome = "created"
-        previous_aliases = None
+                "UPDATE entities SET entity_type=?, name=?, description=?, source_type=?, "
+                "canon_status=?, status='active', metadata=?, updated_at=? "
+                "WHERE id=? AND current_version=1",
+                (target_type, d["name"], d["description"], state["source_type"],
+                 state["canon_status"], _json_text(metadata, "{}"), stamp, eid))
+            _refresh_v1_snapshot(c, eid, target_type, d["name"], "active", state)
+            outcome = "updated"
+        else:
+            for other_type in sorted(ENTITY_TABLE_TYPES):
+                if other_type == target_type:
+                    continue
+                try:
+                    _remove_business_row(c, eid, other_type)
+                except sqlite3.IntegrityError:
+                    pass
+            metadata = _projection_metadata(d, state, "active", None, sorted(set(d["aliases"])))
+            old_snapshot = (old_name, old_desc, old_source_type, old_canon_status, old_status)
+            new_snapshot = (d["name"], d["description"], state["source_type"],
+                            state["canon_status"], "active")
+            changed = old_snapshot != new_snapshot or old_meta.get("source_revision") != d["revision"] \
+                or old_meta.get("candidate_status") != disposition \
+                or old_meta.get("business_category") != d["business_category"] \
+                or old_meta.get("source_classification") != d["source_classification"] \
+                or old_meta.get("projection_status") != "active" \
+                or old_meta.get("ability_kind") != d["ability_kind"] \
+                or old_meta.get("item_kind") != d["item_kind"]
+            if changed:
+                c.execute(
+                    "UPDATE entities SET name=?, description=?, source_type=?, canon_status=?, "
+                    "status='active', metadata=?, updated_at=? WHERE id=? AND current_version=1",
+                    (d["name"], d["description"], state["source_type"], state["canon_status"],
+                     _json_text(metadata, "{}"), stamp, eid))
+            # Refresh the v1 baseline snapshot so source markers match the entity.
+            _refresh_v1_snapshot(c, eid, target_type, d["name"], "active", state)
+            outcome = "updated" if changed else "unchanged"
 
     editable, _ = _entity_editable(c, eid)
     if not editable:
@@ -794,7 +984,7 @@ def _write_sources(c: Any, definitions: list[dict[str, Any]], now: str) -> tuple
     for d in definitions:
         if d["entity_type"] not in ENTITY_TABLE_TYPES:
             continue
-        if d.get("disposition") in BLOCKED_DISPOSITIONS:
+        if is_blocked_disposition(d.get("disposition")):
             continue
         # Only local_unique corroborated source_refs become valid evidence links.
         unique_candidates = {
@@ -825,7 +1015,7 @@ def _write_relations(c: Any, definitions: list[dict[str, Any]]) -> int:
     for d in definitions:
         if d["entity_type"] not in ENTITY_TABLE_TYPES:
             continue
-        if d.get("disposition") in BLOCKED_DISPOSITIONS:
+        if is_blocked_disposition(d.get("disposition")):
             continue
         p = d["payload"]
         parent = p.get("parent_profession_id") if isinstance(p, dict) else None
@@ -847,18 +1037,25 @@ def materialize(c: Any) -> dict[str, Any]:
     now = _now()
     definitions, _ = load_definitions(c)
     mapped = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES
-              and d.get("disposition") not in BLOCKED_DISPOSITIONS]
-    blocked = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES
-               and d.get("disposition") in BLOCKED_DISPOSITIONS]
+              and not is_blocked_disposition(d.get("disposition"))]
+    blocked = [d for d in definitions if is_blocked_disposition(d.get("disposition"))]
     candidate_view = [d for d in definitions
-                      if d["entity_type"] and d["entity_type"] not in ENTITY_TABLE_TYPES]
-    pending = [d for d in definitions if not d["entity_type"]]
+                      if d["entity_type"] and d["entity_type"] not in ENTITY_TABLE_TYPES
+                      and not is_blocked_disposition(d.get("disposition"))]
+    pending = [d for d in definitions
+               if not d["entity_type"] and not is_blocked_disposition(d.get("disposition"))]
     _ensure_continuity(c, now)
     outcomes: dict[str, int] = {}
     for d in mapped:
         outcome = write_definition_projection(c, d, now)
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
     for d in blocked:
+        outcome = write_definition_projection(c, d, now)
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+    # Non-business categories and pending definitions never create entities, but
+    # an existing projection from an earlier category must exit the active
+    # business scope (archived/pending) when the latest revision changes category.
+    for d in candidate_view + pending:
         outcome = write_definition_projection(c, d, now)
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
     projection_state_counts: dict[str, int] = {}
@@ -881,7 +1078,7 @@ def materialize(c: Any) -> dict[str, Any]:
         pending_reasons[reason] = pending_reasons.get(reason, 0) + 1
     dispositions: dict[str, int] = {}
     for d in definitions:
-        disp = d.get("disposition") or "unreviewed"
+        disp = normalize_disposition(d.get("disposition"))
         dispositions[disp] = dispositions.get(disp, 0) + 1
     source_types: dict[str, int] = {}
     for d in mapped:
@@ -939,10 +1136,14 @@ def materialize(c: Any) -> dict[str, Any]:
 def status(c: Any) -> dict[str, Any]:
     """Read-only summary including pending/unmapped reasons (no writes)."""
     definitions, _ = load_definitions(c)
-    mapped = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES]
+    mapped = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES
+              and not is_blocked_disposition(d.get("disposition"))]
+    blocked = [d for d in definitions if is_blocked_disposition(d.get("disposition"))]
     candidate_view = [d for d in definitions
-                      if d["entity_type"] and d["entity_type"] not in ENTITY_TABLE_TYPES]
-    pending = [d for d in definitions if not d["entity_type"]]
+                      if d["entity_type"] and d["entity_type"] not in ENTITY_TABLE_TYPES
+                      and not is_blocked_disposition(d.get("disposition"))]
+    pending = [d for d in definitions
+               if not d["entity_type"] and not is_blocked_disposition(d.get("disposition"))]
     by_category: dict[str, int] = {}
     pending_reasons: dict[str, int] = {}
     for d in mapped + candidate_view:
@@ -973,6 +1174,7 @@ def status(c: Any) -> dict[str, Any]:
         "transform_version": TRANSFORM_VERSION,
         "raw_candidate_assets": len(definitions),
         "mapped_business_records": len(mapped),
+        "blocked_by_disposition": len(blocked),
         "candidate_view_records": len(candidate_view),
         "temporary_entities": len(ent_ids),
         "valid_associations": links + rels,

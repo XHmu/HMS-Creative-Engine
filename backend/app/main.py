@@ -2115,9 +2115,11 @@ def temp_business_candidate_view(business_category="", q="", limit=50, offset=0)
                 "name":d["name"],"business_category":d["business_category"],
                 "entity_type":d["entity_type"],"item_kind":d["item_kind"],
                 "chapter":d["chapter"],"revision":d["revision"],
-                "source_refs":d["source_refs"],"candidate_status":"unreviewed"}
+                "source_refs":d["source_refs"],
+                "candidate_status":temp_business.normalize_disposition(d.get("disposition"))}
                for d in definitions
                if d["entity_type"] and d["entity_type"] not in temp_business.ENTITY_TABLE_TYPES
+               and not temp_business.is_blocked_disposition(d.get("disposition"))
                and (not business_category or d["business_category"]==business_category)
                and (not q or q in d["name"])]
         off=max(0,offset); lim=min(200,max(1,limit))
