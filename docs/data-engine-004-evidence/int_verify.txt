@@ -1,0 +1,19 @@
+== health: version=0.8.1-dev version_source=VERSION source_id=e30053f1088cb4eb9879660783e7045701b0bbfe-dirty schema=9 mode=temp data_mode=custom
+== dist bundle: index-CFoAT2u_.js versions=['0.8.1-dev'] match_backend=True
+== dist/index.html references bundle: True
+== facets: staging_total=42606 sum=42606 schema=9
+   ability: 445
+   specialty: 273
+   profession_knowledge: 119
+   talent: 46
+   blueprint: 44
+   skill: 279
+   equipment: 420
+   character: 2240
+   profession: 102
+== 基础电磁原理 SKILLENT hits: [('SKILLENT-200022E06121', 'profession_knowledge')]
+== 轻装动力臂 hits: [('SKILLENT-6E35C6F583A4', 'blueprint'), ('SNAP-BALUOTA-008', 'character'), ('SNAP-HANXIAO-005', 'character'), ('SNAP-HANXIAO-048', 'character'), ('CAND-101-150-0098', 'equipment'), ('CAND-C239-003', 'equipment'), ('B01-053', 'observation'), ('B01-077', 'observation'), ('B01-094', 'observation'), ('B02-001', 'observation'), ('B02-003', 'observation'), ('B02-011', 'observation'), ('B02-012', 'observation'), ('B02-013', 'observation'), ('B03-011', 'observation'), ('B03-030', 'observation'), ('B06-006', 'observation'), ('B06-013', 'observation'), ('B06-018', 'observation'), ('B07-002', 'observation'), ('B07-017', 'observation'), ('B07-018', 'observation'), ('B07-024', 'observation'), ('B08-021', 'observation'), ('B09-017', 'observation'), ('B10-027', 'observation'), ('FACT-101-150-0109', 'observation'), ('FACT-C225-007', 'observation'), ('FACT-C231-009', 'observation'), ('FACT-C239-003', 'observation'), ('P051-100-EQ-0038', 'observation'), ('P051-100-EQ-0039', 'observation'), ('P051-100-EQ-0040', 'observation'), ('P051-100-EQ-0041', 'observation'), ('GE-012', 'growth'), ('GE-014', 'growth'), ('GE-016', 'growth'), ('EQENT-40AD0AC58AA6', 'equipment'), ('EQENT-418B3DCF0E91', 'equipment'), ('EQENT-4CA3E3FF953E', 'material'), ('SE-B01-077', 'blueprint'), ('SE-B07-002', 'skill'), ('SE-B07-018', 'profession_knowledge'), ('SE-B10-027', 'unknown'), ('EE-B02-001', 'equipment'), ('EE-B02-013', 'equipment_reference'), ('EE-B03-011', 'equipment_reference'), ('EE-B03-030', 'not_equipment_entity'), ('EE-B06-018', 'material'), ('EE-B07-024', 'equipment')]
+== 韩萧检索: total=9119 kinds={'ability_candidate': 26, 'ability_instance_candidate': 24}
+   top names: ['V2G2-DEF-AB-011', 'V2G2-DEF-AB-012', '减寿权能', '对机械生效性', '神性蜕变·机械', '神性蜕变·虚空']
+== promotion-preview(真实资产): kind=ability_candidate registry_kind=skill mapping_defined=True
+   blockers=['disposition_not_accepted', 'unmapped_field', 'no_source_evidence', 'no_confirmed_target']
