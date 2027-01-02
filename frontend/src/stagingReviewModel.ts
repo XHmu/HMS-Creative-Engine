@@ -10,11 +10,15 @@ export const DISPOSITION: Row = {
 };
 
 export const BUSINESS_CATEGORY_LABELS: Row = {
-  character: '人物', profession: '职业', ability: '技能/能力', equipment: '装备', item: '物品',
-  skill: '技能', growth: '成长/获得', observation: '观察资料', review: '审核问题', legacy: '遗留',
+  character: '人物', profession: '职业', ability: '特殊能力', equipment: '装备', item: '物品',
+  skill: '技能', specialty: '专长', talent: '天赋', profession_knowledge: '职业知识',
+  growth: '成长/获得', observation: '观察资料', review: '审核问题', legacy: '遗留',
   entity_candidate: '候选实体', race: '种族', organization: '组织', faction: '势力',
   civilization: '文明', location: '地点', creature: '生物', technology: '科技',
-  blueprint: '蓝图', quest: '任务', mechanism: '机制', concept: '概念',
+  blueprint: '机械图纸', quest: '任务', mechanism: '机制', concept: '概念',
+  technique: '技法', status: '状态资料', material: '材料', robot: '机械造物',
+  consumable: '消耗品', other: '其他', rule: '规则', worldrule: '世界规则',
+  worldevent: '世界事件', unknown: '未明确',
 };
 
 export const KIND_LABELS: Row = {

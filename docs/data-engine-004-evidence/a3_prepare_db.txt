@@ -1,0 +1,13 @@
+﻿{
+  "database": "D:\\Documents\\HMS-Creative-Engine\\HMS-Temp-Data\\HMS-DATA-ENGINE-004-verify\\hms.db",
+  "action": "built",
+  "state": "created_full_schema9",
+  "description": "已制备全书 Schema 9 临时库",
+  "start_allowed": true,
+  "expected_records": 42606,
+  "schema_version": 9,
+  "staging_assets": 42606,
+  "revisions": 42606,
+  "records": 42606,
+  "integrity_check": "ok"
+}

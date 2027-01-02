@@ -115,10 +115,11 @@ class Work006CatalogSearchTests(unittest.TestCase):
         self.assertEqual(biz.get("profession"), 1)
         self.assertEqual(biz.get("observation"), 2)  # fact_observation + raw_record
         self.assertEqual(biz.get("civilization"), 1)
-        self.assertEqual(biz.get("blueprint"), 1)
-        self.assertEqual(biz.get("entity_candidate"), 1)  # unmapped Specialty falls back
+        self.assertEqual(biz.get("blueprint"), 2)  # entity_candidate Blueprint + item_candidate entity_type Blueprint (图纸是独立业务类别)
+        self.assertEqual(biz.get("specialty"), 1)  # explicit entity_type Specialty is its own business category
         self.assertEqual(biz.get("equipment"), 2)  # existing entity_kind + item entity_type Equipment
-        self.assertEqual(biz.get("item"), 1)  # item entity_type Blueprint falls back to item
+        self.assertFalse(biz.get("item"))  # explicit Blueprint no longer falls back to item
+        self.assertNotIn("entity_candidate", biz)  # explicit semantic fields never land in the generic bucket
         units = {x["key"]: x["count"] for x in body["staging"]["by_unit"]}
         self.assertEqual(units.get("0001-0050"), 2)
         self.assertEqual(units.get("0051-0100"), 2)
@@ -160,11 +161,11 @@ class Work006CatalogSearchTests(unittest.TestCase):
         r = self.client.get("/api/v2/staging/assets", params={"business_category": "civilization"})
         self.assertEqual({it["asset_id"] for it in r.json()["items"]}, {"asset-civ"})
         r = self.client.get("/api/v2/staging/assets", params={"business_category": "blueprint"})
-        self.assertEqual({it["asset_id"] for it in r.json()["items"]}, {"asset-blue"})
+        self.assertEqual({it["asset_id"] for it in r.json()["items"]}, {"asset-blue", "asset-item-other"})
         r = self.client.get("/api/v2/staging/assets", params={"business_category": "equipment"})
         self.assertEqual({it["asset_id"] for it in r.json()["items"]}, {"asset-item", "asset-item-type"})
         r = self.client.get("/api/v2/staging/assets", params={"business_category": "item"})
-        self.assertEqual({it["asset_id"] for it in r.json()["items"]}, {"asset-item-other"})
+        self.assertEqual(r.json()["total"], 0)  # explicit Blueprint stays blueprint, not item
 
     def test_display_name_prefers_candidate_and_canonical_priority(self):
         r = self.client.get("/api/v2/staging/assets", params={"kind": "entity_candidate"})

@@ -61,37 +61,64 @@ def transaction():
         finally: c.close()
 def rows(c,sql,args=()): return [dict(r) for r in c.execute(sql,args)]
 def like_pattern(q): return "%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
-# Maps the technical staging kind (and the inner payload's entity_kind, when
-# present) to a business category so the catalog can offer 人物/职业/技能/装备…
-# filters and counts without re-parsing JSON in the application layer.
-BUSINESS_CATEGORY_EXPR = (
-    "CASE "
-    "WHEN a.kind='entity_candidate' THEN CASE "
-    "WHEN TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),''))<>'' "
-    "THEN TRIM(json_extract(a.original_payload_json,'$.payload.entity_kind')) "
-    "ELSE CASE LOWER(TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_type'),''))) "
-    "WHEN 'character' THEN 'character' WHEN 'profession' THEN 'profession' "
-    "WHEN 'skill' THEN 'skill' WHEN 'ability' THEN 'ability' "
-    "WHEN 'equipment' THEN 'equipment' WHEN 'item' THEN 'item' "
-    "WHEN 'race' THEN 'race' WHEN 'organization' THEN 'organization' "
-    "WHEN 'faction' THEN 'faction' WHEN 'location' THEN 'location' "
-    "WHEN 'creature' THEN 'creature' WHEN 'technology' THEN 'technology' "
-    "WHEN 'quest' THEN 'quest' WHEN 'mechanism' THEN 'mechanism' "
-    "WHEN 'concept' THEN 'concept' WHEN 'civilization' THEN 'civilization' "
-    "WHEN 'blueprint' THEN 'blueprint' ELSE 'entity_candidate' END END "
+# Maps staging assets to a business category so the catalog can offer
+# 人物/职业/技能/装备… filters and counts without re-parsing JSON in the
+# application layer.  Resolution order per asset (uses the same priority for
+# list, filter, facets and stats):
+#   1. payload.entity_kind of the latest candidate revision (edited candidates
+#      keep their corrected values instead of being overwritten by the raw
+#      original), falling back to the original payload's entity_kind;
+#   2. payload.entity_type via the same candidate-then-original rule;
+#   3. the staging kind's own family (ability candidates stay ability-family,
+#      item candidates stay item-family, …).
+# Explicit semantic fields win; compound or unrecognized values pass through
+# verbatim instead of being guessed into a wrong bucket.
+def _staging_payload_field_expr(field):
+    return (
+        "COALESCE("
+        "NULLIF(TRIM(COALESCE(json_extract(r.candidate_json,'$.payload.{f}'),'')),''),"
+        "NULLIF(TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.{f}'),'')),'')"
+        ")"
+    ).format(f=field)
+_EK = _staging_payload_field_expr("entity_kind")
+_ET = _staging_payload_field_expr("entity_type")
+_KIND_FAMILY_EXPR = (
+    "CASE WHEN a.kind='entity_candidate' THEN 'entity_candidate' "
     "WHEN a.kind='profession_candidate' THEN 'profession' "
     "WHEN a.kind IN ('ability_candidate','ability_instance_candidate') THEN 'ability' "
-    "WHEN a.kind IN ('item_candidate','item_instance_candidate') THEN CASE "
-    "WHEN TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_kind'),''))<>'' "
-    "THEN TRIM(json_extract(a.original_payload_json,'$.payload.entity_kind')) "
-    "ELSE CASE LOWER(TRIM(COALESCE(json_extract(a.original_payload_json,'$.payload.entity_type'),''))) "
-    "WHEN 'equipment' THEN 'equipment' WHEN 'item' THEN 'item' ELSE 'item' END END "
+    "WHEN a.kind IN ('item_candidate','item_instance_candidate') THEN 'item' "
     "WHEN a.kind='character_snapshot' THEN 'character' "
     "WHEN a.kind IN ('growth_event','acquisition_candidate') THEN 'growth' "
     "WHEN a.kind IN ('fact_observation','raw_record','source_evidence','mechanism_observation') THEN 'observation' "
     "WHEN a.kind IN ('review_issue','conflict') THEN 'review' "
     "WHEN a.kind LIKE 'legacy_%' THEN 'legacy' "
     "ELSE a.kind END"
+)
+_ENTITY_KIND_MAP = {
+    "character": "character", "profession": "profession", "skill": "skill",
+    "specialty": "specialty", "talent": "talent",
+    "profession_knowledge": "profession_knowledge", "ability": "ability",
+    "blueprint": "blueprint", "equipment": "equipment", "item": "item",
+    "consumable": "consumable", "material": "material", "robot": "robot",
+}
+# Knowledge is the generic entity_type spelling of 职业知识.
+_ENTITY_TYPE_MAP = dict(_ENTITY_KIND_MAP)
+_ENTITY_TYPE_MAP.update({
+    "knowledge": "profession_knowledge", "race": "race", "organization": "organization",
+    "faction": "faction", "location": "location", "creature": "creature",
+    "technology": "technology", "civilization": "civilization", "quest": "quest",
+    "mechanism": "mechanism", "concept": "concept", "technique": "technique",
+    "status": "status", "other": "other",
+})
+_KIND_MAP_SQL = " ".join(f"WHEN '{k}' THEN '{v}'" for k, v in _ENTITY_KIND_MAP.items())
+_TYPE_MAP_SQL = " ".join(f"WHEN '{k}' THEN '{v}'" for k, v in _ENTITY_TYPE_MAP.items())
+BUSINESS_CATEGORY_EXPR = (
+    "CASE "
+    f"WHEN {_EK} IS NOT NULL THEN "
+    f"CASE LOWER({_EK}) {_KIND_MAP_SQL} ELSE {_EK} END "
+    f"WHEN {_ET} IS NOT NULL THEN "
+    f"CASE LOWER({_ET}) {_TYPE_MAP_SQL} ELSE LOWER({_ET}) END "
+    f"ELSE {_KIND_FAMILY_EXPR} END"
 )
 # Shared display-name priority (canonical -> ordinary -> raw), matching the
 # frontend `displayName` resolver in stagingReviewModel.ts.
@@ -1578,10 +1605,11 @@ def get_staging_asset_v2(asset_id):
     with transaction() as c:
         require_schema9(c)
         latest="FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id)"
-        item=one(c,"SELECT a.*,r.revision,r.candidate_json,r.disposition,r.reason "+latest+" WHERE a.asset_id=?",(asset_id,))
+        item=one(c,"SELECT a.*,"+BUSINESS_CATEGORY_EXPR+" AS business_category,r.revision,r.candidate_json,r.disposition,r.reason "+latest+" WHERE a.asset_id=?",(asset_id,))
         if not item: fail("Schema 9 resource missing",404)
         for key in ("chapters_json","source_refs_json","reference_candidates_json","locator_json","original_payload_json","candidate_json"):
             if item.get(key): item[key.removesuffix("_json")]=json.loads(item[key])
+        item["name"]=_asset_display_name(item.get("candidate"), item.get("original_payload"))
         return {"asset":item}
 
 def list_staging_asset_revisions_v2(asset_id):
@@ -1874,7 +1902,7 @@ def catalog_facets_v2():
             out["staging"]["by_disposition"] = [{"key": r["key"], "count": r["count"]} for r in by_disp if r["count"]]
             by_kind = rows(c, "SELECT kind AS key, count(*) AS count FROM staging_assets GROUP BY kind ORDER BY count DESC, key ASC")
             out["staging"]["by_kind"] = [{"key": r["key"], "count": r["count"]} for r in by_kind if r["count"]]
-            by_biz = rows(c, f"SELECT {BUSINESS_CATEGORY_EXPR} AS key, count(*) AS count FROM staging_assets a GROUP BY key ORDER BY count DESC, key ASC")
+            by_biz = rows(c, f"SELECT {BUSINESS_CATEGORY_EXPR} AS key, count(*) AS count FROM staging_assets a LEFT JOIN staging_asset_revisions r ON r.asset_id=a.asset_id AND r.revision=(SELECT max(revision) FROM staging_asset_revisions WHERE asset_id=a.asset_id) GROUP BY key ORDER BY count DESC, key ASC")
             out["staging"]["by_business_category"] = [{"key": r["key"], "count": r["count"]} for r in by_biz if r["count"]]
             by_unit = rows(c, "SELECT unit AS key, count(*) AS count FROM staging_assets WHERE unit IS NOT NULL AND unit<>'' GROUP BY unit ORDER BY count DESC, key ASC LIMIT 200")
             out["staging"]["by_unit"] = [{"key": r["key"], "count": r["count"]} for r in by_unit if r["count"]]

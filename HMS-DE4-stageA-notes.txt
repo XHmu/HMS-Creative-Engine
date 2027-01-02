@@ -1,0 +1,43 @@
+HMS-DATA-ENGINE-004 阶段 A 交付说明（CodeBuddy worker，2027-01-02）
+
+分支：dev/codebuddy-data-engine-004（基于权威分支 origin/dev/parallel-001-integration @ b9fbfef）
+提交：1809edf（分类修正+9.3 版本一致性+测试更新+验证材料）、3be4328（跟踪重建 dist）
+未修改 Source 权威版本记录；产品版本保持 0.8.0-dev，未单独提升版本号（统一 0.8.1-dev 留待第二阶段集成）。
+
+一、任务 A1/A2 业务分类修正
+- 问题确认：旧 BUSINESS_CATEGORY_EXPR 将 ability_candidate/ability_instance_candidate 无条件归为 ability，
+  忽略 payload.entity_kind（如 profession_knowledge/blueprint）；entity_candidate 的未映射 entity_type
+  （Knowledge/Robot/Talent/Technique/Status/Material 等 662 条）落入泛化候选桶。
+- 新逻辑：① 最新候选修订 payload.entity_kind（已编辑候选不被旧原始值覆盖）→ ② 原始 payload.entity_kind
+  → ③ entity_type（候选优先、原始兜底，规范映射表）→ ④ kind 家族默认。歧义/复合值（ab、equipment/item、
+  blueprint_or_equipment 等）如实保留原值，不猜测。列表、筛选、统计、详情、检索共用同一表达式。
+- 全书库前后统计（42,606 条，总数不变）：ability 530→445；entity_candidate 泛化 662→0；新增明确类别
+  specialty 273、profession_knowledge 119、talent 46、technique 39、status 38、material 40、robot 88；
+  blueprint 27→44；skill 230→279；equipment 391→420。三指定资产验证通过。
+- 前端仅补充必要中文标签（stagingReviewModel.ts、Schema9Catalog.tsx），无其他界面改动。
+
+二、任务 A3 后端接口核查
+- 中文名检索、业务分类筛选、章节筛选、分页、候选详情、原始资料、来源证据、候选修订读取全部核查正常。
+- 修复：详情接口补 business_category 与 name（与列表一致）。已知前端交互问题按要求仅记录不修复
+  （搜索不自动执行、部分位置缺开始搜索按钮、部分「查看」按钮无反应等——后端接口侧未发现对应错误）。
+
+三、9.3 版本一致性机制
+- vite.config.ts 构建时读取仓库根 VERSION 注入 __APP_BUILD_VERSION__（单一来源，无第二套版本号；
+  package.json 版本改为中性 0.0.0）；App.tsx 系统设置显示前端构建版本、后端运行版本、源码标识、
+  运行环境、Schema 版本；两端版本不一致时页面顶部 role=alert 明显提示。
+- dist 已重建并跟踪（index-BO_iSquF.js，产物内仅 1 处 0.8.0-dev 注入）。
+
+四、边界与待协调事项
+- 主/副职业：数据中无统一主/副职业语义字段（仅个别 track='副职业'），维持 profession 单一类别，
+  未自行猜测拆分；如需主/副分列建议在集成阶段统一决定。
+- 未直接修改 TRAE 负责的映射服务；未发现需改动共享公共逻辑的场景。
+- 停止条件遵守：等待协调 Bot 第二阶段集成指令，未开始新任务。
+
+五、消耗（Automation\usage-stat\usage.ps1，只读本地日志）
+turn=01a2d617bf27738fb1f4cc3af98cd12b calls=100 input=9,579,782 output=36,451 total=9,616,233
+cached_read=9,406,528 credit=0
+
+六、未解决问题
+1. 18082 端口被外部进程占用（PID 3464），相关 UI 测试 1 项环境性错误。
+2. ability payload 中 entity_type='AB'（8 条）等缩写语义无法判读，按规则如实保留。
+3. 已知前端交互问题清单未修复（任务书要求暂缓）。

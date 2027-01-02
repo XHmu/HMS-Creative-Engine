@@ -1,0 +1,1 @@
+﻿turn=01a2d617bf27738fb1f4cc3af98cd12b calls=100 input=9,579,782 output=36,451 total=9,616,233 cached_read=9,406,528 credit=0

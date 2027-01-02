@@ -1,0 +1,165 @@
+== 旧表达式分布 ==
+  observation: 34076
+  character: 2239
+  growth: 1527
+  entity_candidate: 662
+  organization: 605
+  ability: 530
+  review: 525
+  item: 456
+  location: 423
+  equipment: 391
+  legacy: 279
+  skill: 230
+  quest: 147
+  race: 116
+  profession: 102
+  civilization: 67
+  faction: 64
+  creature: 61
+  technology: 57
+  blueprint: 27
+  character_role: 5
+  consumable: 4
+  organization_or_civilization: 3
+  identity_or_alias_candidate: 3
+  team: 2
+  material: 2
+  robot: 1
+  population_group: 1
+  blueprint_or_equipment: 1
+
+== 新表达式分布（含候选修订优先） ==
+  observation: 34076
+  character: 2240
+  growth: 1527
+  organization: 606
+  review: 520
+  ability: 445
+  item: 432
+  location: 423
+  equipment: 420
+  skill: 279
+  specialty: 273
+  legacy: 180
+  quest: 147
+  profession_knowledge: 119
+  race: 116
+  profession: 102
+  robot: 88
+  civilization: 67
+  faction: 64
+  creature: 61
+  technology: 59
+  talent: 46
+  blueprint: 44
+  material: 40
+  technique: 39
+  status: 38
+  other: 26
+  rule: 20
+  equipment/item: 19
+  unknown: 10
+  consumable: 9
+  ab: 8
+  not_equipment_entity: 7
+  worldrule: 5
+  character_role: 5
+  worldevent: 4
+  event: 4
+  organization_or_civilization: 3
+  identity_or_alias_candidate: 3
+  equipment_reference: 3
+  title: 2
+  team: 2
+  player: 2
+  militarytech: 2
+  media: 2
+  instance: 2
+  blueprint_or_equipment: 2
+  ammunition: 2
+  worldstat: 1
+  vehicle: 1
+  time: 1
+  term: 1
+  sub_profession: 1
+  skillteaching: 1
+  population_group: 1
+  npcmechanism: 1
+  milestone: 1
+  history: 1
+  gamesystem: 1
+  disease: 1
+  alias: 1
+
+== 前后差异（类别 -> 条数变化） ==
+  ab: 0 -> 8
+  ability: 530 -> 445
+  alias: 0 -> 1
+  ammunition: 0 -> 2
+  blueprint: 27 -> 44
+  blueprint_or_equipment: 1 -> 2
+  character: 2239 -> 2240
+  consumable: 4 -> 9
+  disease: 0 -> 1
+  entity_candidate: 662 -> 0
+  equipment: 391 -> 420
+  equipment/item: 0 -> 19
+  equipment_reference: 0 -> 3
+  event: 0 -> 4
+  gamesystem: 0 -> 1
+  history: 0 -> 1
+  instance: 0 -> 2
+  item: 456 -> 432
+  legacy: 279 -> 180
+  material: 2 -> 40
+  media: 0 -> 2
+  milestone: 0 -> 1
+  militarytech: 0 -> 2
+  not_equipment_entity: 0 -> 7
+  npcmechanism: 0 -> 1
+  organization: 605 -> 606
+  other: 0 -> 26
+  player: 0 -> 2
+  profession_knowledge: 0 -> 119
+  review: 525 -> 520
+  robot: 1 -> 88
+  rule: 0 -> 20
+  skill: 230 -> 279
+  skillteaching: 0 -> 1
+  specialty: 0 -> 273
+  status: 0 -> 38
+  sub_profession: 0 -> 1
+  talent: 0 -> 46
+  technique: 0 -> 39
+  technology: 57 -> 59
+  term: 0 -> 1
+  time: 0 -> 1
+  title: 0 -> 2
+  unknown: 0 -> 10
+  vehicle: 0 -> 1
+  worldevent: 0 -> 4
+  worldrule: 0 -> 5
+  worldstat: 0 -> 1
+
+== 总数一致性 ==
+old total: 42606 new total: 42606
+
+== 三个指定资产新分类 ==
+  ('SKILLENT-200022E06121', 'ability_candidate', 'profession_knowledge')
+  ('SKILLENT-3A2FF9D08501', 'ability_candidate', 'profession_knowledge')
+  ('SKILLENT-6E35C6F583A4', 'ability_candidate', 'blueprint')
+
+== 过滤一致性抽查：business_category='blueprint' 列表 ==
+(44,)
+
+== ability 家族细分（新） ==
+  ('ability', 'ability_candidate', 191)
+  ('ability', 'ability_instance_candidate', 131)
+  ('specialty', 'ability_candidate', 31)
+  ('skill', 'ability_candidate', 26)
+  ('ab', 'ability_candidate', 8)
+  ('talent', 'ability_candidate', 8)
+  ('blueprint', 'ability_candidate', 7)
+  ('profession_knowledge', 'ability_candidate', 6)
+  ('technology', 'ability_candidate', 1)

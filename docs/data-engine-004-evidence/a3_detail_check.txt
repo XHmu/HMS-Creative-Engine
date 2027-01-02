@@ -1,0 +1,3 @@
+SKILLENT-200022E06121 biz=profession_knowledge name=基础电磁原理
+SKILLENT-3A2FF9D08501 biz=profession_knowledge name=基础虚拟电子技术
+SKILLENT-6E35C6F583A4 biz=blueprint name=轻装动力臂

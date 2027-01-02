@@ -1,0 +1,24 @@
+== 指定资产核查（按 local_id） ==
+--- SKILLENT-200022E06121
+  asset_id=a_0c0f63de43dcc9d1f23c6a39e60b378c kind=ability_candidate
+  payload.payload: {"entity_id": "SKILLENT-200022E06121", "entity_kind": "profession_knowledge", "canonical_name": "基础电磁原理", "source_record_ids": ["B05-008"], "entity_status": "candidate_not_canonically_approved", "review_status": "candidate"}
+  rev1 disposition=unreviewed reason=001 asset preview
+   candidate: {"entity_id": "SKILLENT-200022E06121", "entity_kind": "profession_knowledge", "canonical_name": "基础电磁原理", "source_record_ids": ["B05-008"], "entity_status": "candidate_not_canonically_approved", "review_status": "candidate"}
+--- SKILLENT-3A2FF9D08501
+  asset_id=a_d3566802ea5a23e5b9d756fe823cc3b7 kind=ability_candidate
+  payload.payload: {"entity_id": "SKILLENT-3A2FF9D08501", "entity_kind": "profession_knowledge", "canonical_name": "基础虚拟电子技术", "source_record_ids": ["B10-007"], "entity_status": "candidate_not_canonically_approved", "review_status": "candidate"}
+  rev1 disposition=unreviewed reason=001 asset preview
+   candidate: {"entity_id": "SKILLENT-3A2FF9D08501", "entity_kind": "profession_knowledge", "canonical_name": "基础虚拟电子技术", "source_record_ids": ["B10-007"], "entity_status": "candidate_not_canonically_approved", "review_status": "candidate"}
+--- SKILLENT-6E35C6F583A4
+  asset_id=a_b5ffd090ae9935d746ce14c39badc9f0 kind=ability_candidate
+  payload.payload: {"entity_id": "SKILLENT-6E35C6F583A4", "entity_kind": "blueprint", "canonical_name": "轻装动力臂", "source_record_ids": ["B01-077"], "entity_status": "candidate_not_canonically_approved", "review_status": "candidate"}
+  rev1 disposition=unreviewed reason=001 asset preview
+   candidate: {"entity_id": "SKILLENT-6E35C6F583A4", "entity_kind": "blueprint", "canonical_name": "轻装动力臂", "source_record_ids": ["B01-077"], "entity_status": "candidate_not_canonically_approved", "review_status": "candidate"}
+
+== 修订分布 ==
+  ('unreviewed', 42606)
+
+== 多修订资产数 ==
+0
+
+== 已编辑候选示例（candidate_json 与 original 不同的 entity_kind） ==
