@@ -78,6 +78,12 @@ class PromotionPreviewApiTests(unittest.TestCase):
                 ("asset-hassrc",    "batch-a", "candidate", "lhs",  {"name":"有来源"},          [{"source_id": None}], []),
                 ("asset-target",    "batch-b", "character", "lt",   {"name":"目标实体","gender":"女"}, [], []),
                 ("asset-b",         "batch-b", "candidate", "lb",   {"name":"B"},               [], []),
+                # technical staging kinds: registry kind must be resolved from
+                # the kind (and payload for entity_candidate), not blocked as
+                # missing_kind_mapping (integration fix, mirrors CLI dry-run)
+                ("asset-tech",      "batch-k", "ability_candidate", "ltech", {"skill_name":"测试技能"}, [], []),
+                ("asset-entity",    "batch-k", "entity_candidate", "lent",  {"payload":{"entity_kind":"character","name":"实体候选"}}, [], []),
+                ("asset-growth",    "batch-k", "growth_event", "lgrow", {"event_type":"skill_learn"}, [], []),
             ]
             # asset-hassrc references a real source
             for row in assets:
@@ -98,6 +104,9 @@ class PromotionPreviewApiTests(unittest.TestCase):
             _insert_rev(db, "asset-hassrc", 1, {"name":"有来源"}, "accepted", "已核验来源")
             _insert_rev(db, "asset-target", 1, {"name":"目标实体","gender":"女"}, "accepted", "已核验目标")
             _insert_rev(db, "asset-b", 1, {"name":"B"}, "accepted", "已核B")
+            _insert_rev(db, "asset-tech", 1, {"skill_name":"测试技能"}, "accepted", "已核验技术类候选")
+            _insert_rev(db, "asset-entity", 1, {"payload":{"entity_kind":"character","name":"实体候选"}}, "accepted", "已核验实体候选")
+            _insert_rev(db, "asset-growth", 1, {"event_type":"skill_learn"}, "accepted", "成长事件走独立通道")
             # confirmed entity resolution for asset-target
             db.execute(
                 "INSERT INTO staging_entity_resolutions(asset_id,revision,role,position,original_label,target_entity_id,status,reason) "
@@ -295,6 +304,26 @@ class PromotionPreviewApiTests(unittest.TestCase):
         self.assertFalse(any(b["category"] == "target_entity" for b in it["blockers"]))
         self.assertTrue(it["diff"]["available"])
         self.assertTrue(any(c["field"] == "name" for c in it["diff"]["changes"]))
+
+    # technical staging kinds resolve to registry kinds in the HTTP preview
+    # (same translation as the CLI dry-run / simulator), so the full-book
+    # technical kinds are not blocked as missing_kind_mapping.
+    def test_technical_kind_resolves_registry_kind(self):
+        body = self._preview(unit="batch-k").json()
+        tech = self._row(body, "asset-tech")
+        self.assertEqual(tech["registry_kind"], "skill")
+        self.assertNotIn("missing_kind_mapping", [b["code"] for b in tech["blockers"]])
+        self.assertTrue(tech["mapping"]["defined"])
+        ent = self._row(body, "asset-entity")
+        self.assertEqual(ent["registry_kind"], "character")
+        self.assertNotIn("missing_kind_mapping", [b["code"] for b in ent["blockers"]])
+        # growth events promote through their own path, not the entity registry
+        growth = self._row(body, "asset-growth")
+        self.assertIsNone(growth["registry_kind"])
+        self.assertIn("missing_kind_mapping", [b["code"] for b in growth["blockers"]])
+        # raw staging kind stays in the output for audit transparency
+        self.assertEqual(tech["kind"], "ability_candidate")
+        self.assertEqual(ent["kind"], "entity_candidate")
 
     def test_summary_counts(self):
         body = self._preview(unit="batch-a").json()

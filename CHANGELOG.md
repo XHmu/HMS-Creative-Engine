@@ -3,6 +3,20 @@
 本文件只记录产品版本形成时的重要成果，不记录每次内部协调、测试或细小修改。
 产品版本采用 `主版本.功能版本.修订版本`，开发中可带 `-dev`；权威当前版本见根目录 `VERSION`，开发基线见 `BASELINE.json`。版本号、Git 分支/提交、任务编号与数据库 Schema 版本彼此独立，不互相替代。日期与提交优先来自可靠 Git 记录及既有交付文档；无法确认之处明确标注“未知”。
 
+## 0.8.1-dev（开发中，未发布）
+
+- 形成日期：2027-01-02（进行中；统一集成候选，未经外部审查、未集成至 Source、未经 owner 实际验收，未创建 Tag/Release）。本节相对 0.6.0 与 0.8.0-dev 汇总 HMS-DATA-ENGINE-004 的主要新增与修复；并行任务分支 `dev/codebuddy-data-engine-004` 与 `dev/trae-data-engine-004` 原始提交历史保留供审查。
+- 新增功能（HMS-DATA-ENGINE-004，集成分支 `dev/data-engine-004-integration`）：
+  - 任务 A（CodeBuddy）：全书资料业务分类修正——`BUSINESS_CATEGORY_EXPR` 按最新候选修订 payload 的 `entity_kind`/`entity_type` 优先解析（已编辑候选不被旧原始值覆盖），机械图纸、职业知识、专长、天赋、技法、材料、机械造物等明确业务类别不再归并进「技能/能力」或泛化候选桶（全书 42,606 条统计：ability 530→445、泛化候选 662→0、专长 273、职业知识 119、天赋 46、蓝图 27→44）；列表/筛选/统计/详情/检索共用同一分类逻辑；同名图纸与装备作为不同类别并存。
+  - 任务 A 后端接口：目录列表/筛选/分页/详情/修订读取核查；详情接口补 `business_category` 与显示名 `name`，与列表一致。
+  - 任务 B（TRAE）：技术类 staging kind 到晋升 registry 业务 kind 的桥接 `promotion_mapping.resolve_registry_kind`（`profession_candidate→profession`、`ability_candidate→skill`、`item_candidate→equipment`、`entity_candidate` 读 payload 语义字段；成长事件/快照等独立通道不映射），CLI dry-run 与 simulator 统一使用。
+  - 9.3 版本一致性：前端构建版本由 vite 构建时从同一份根 `VERSION` 文件注入（`__APP_BUILD_VERSION__`），系统设置显示前端构建版本/后端运行版本/Git 源码标识/运行环境/数据库 Schema 版本，两端版本不一致时页面顶部明显告警；`frontend/package.json` 版本号中性化，不再维护第二套产品版本号。
+- 修复问题：晋升预览 HTTP 入口（`/api/v2/staging/promotion-preview`）直接以原始 `a.kind` 查 registry，导致全书技术类 kind 资产被 `missing_kind_mapping` 阻断——改为先 `resolve_registry_kind(staging_kind, payload)` 再查 registry，并同步对齐 `classify_candidate_fields`/`formal_tables_for_kind`/输出 `registry_kind` 字段，与 CLI dry-run/simulator 一致。
+- 重要行为变化：目录业务分类筛选值新增 specialty/talent/profession_knowledge/technique/status/material/robot 等（前端补充对应中文标签）；`frontend/package.json` version 为中性占位。
+- 数据兼容/迁移说明：正式库仍为 Schema 8（user_version=8），未迁移；临时库 Schema 9。无授权正式迁移或正式入库。
+- 主要任务与提交：CodeBuddy 阶段 A（`1809edf`、`3be4328`、`41be81b`，`dev/codebuddy-data-engine-004`）、TRAE 任务 B（`89e7b84`，`dev/trae-data-engine-004`）、本集成分支 squash 提交。
+- 已知重要限制：0.8.0-dev 已知限制继续适用（staging PATCH 高精度小数静默舍入暂缓修复等）；`entity_type='AB'` 等歧义值如实保留；主/副职业无统一语义字段，维持 profession 单类；用户实际验收尚未进行。
+
 ## 0.8.0-dev（开发中，未发布）
 
 - 形成日期：2027-01-02（进行中；正式版本尚未验收形成，未创建 Tag/Release）。本节相对上一有效产品版本 0.6.0 汇总主要新增与修复。

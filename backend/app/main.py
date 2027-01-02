@@ -1746,15 +1746,19 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
             if reg_error:
                 blockers.append({"category":"mapping","code":"registry_invalid",
                                  "message":"mapping registry 加载失败："+reg_error,"severity":"blocking"})
-                kind_mapping=None
+                kind_mapping=None; registry_kind=None
             else:
-                kind_mapping=promotion_mapping.get_kind_mapping(kind)
+                # 技术类 staging kind（ability_candidate 等）先经 resolve_registry_kind
+                # 翻译为 registry 业务 kind（entity_candidate 读 payload 语义字段），
+                # 再查 registry，与 CLI dry-run/simulator 保持一致；原始 kind 仅留存审计。
+                registry_kind=promotion_mapping.resolve_registry_kind(kind, d["orig"])
+                kind_mapping=promotion_mapping.get_kind_mapping(registry_kind)
                 if kind_mapping is None:
                     blockers.append({"category":"mapping","code":"missing_kind_mapping",
-                                     "message":f"kind={kind!r} 未在 mapping registry 声明，缺少 kind→entity_type 映射（不按名称推断）",
+                                     "message":f"staging kind={kind!r} → registry_kind={registry_kind!r} 未在 mapping registry 声明，缺少 kind→entity_type 映射（不按名称推断）",
                                      "severity":"blocking"})
             cands=d["cand"] if isinstance(d["cand"],dict) else {}
-            _mapped_keys, unmapped_keys = promotion_mapping.classify_candidate_fields(kind, cands)
+            _mapped_keys, unmapped_keys = promotion_mapping.classify_candidate_fields(registry_kind, cands)
             if kind_mapping is not None and unmapped_keys:
                 blockers.append({"category":"mapping","code":"unmapped_field",
                                  "message":"候选含未在字段映射契约中列出的字段："+", ".join(sorted(unmapped_keys)[:5]),
@@ -1791,7 +1795,7 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
             summary_obj={"sha256":hashlib.sha256(raw.encode("utf-8")).hexdigest(),
                          "top_level_keys":list(d["orig"].keys()) if isinstance(d["orig"],dict) else [],
                          "byte_length":len(raw.encode("utf-8"))}
-            ft=promotion_mapping.formal_tables_for_kind(kind)
+            ft=promotion_mapping.formal_tables_for_kind(registry_kind)
             diff={"available":False,"reason":"未解析到目标实体，无法生成 formal 对比","changes":[]}
             if kind_mapping is None:
                 diff={"available":False,"reason":"kind 未在 mapping registry 声明，无法基于字段契约生成 diff","changes":[]}
@@ -1814,7 +1818,7 @@ def promotion_preview_v2(asset_id="", unit="", asset_ids="", expected_revisions=
             decision_codes=promotion_decisions.decision_codes_for_blockers(blockers)
             review_decision=promotion_decisions.review_decision(decision_codes)
             items.append({
-                "asset_id":aid,"unit":r.get("unit"),"kind":kind,"local_id":r.get("local_id"),
+                "asset_id":aid,"unit":r.get("unit"),"kind":kind,"registry_kind":registry_kind,"local_id":r.get("local_id"),
                 "current":{"revision":r["revision"] or 0,"disposition":disp,"reason":reason,
                            "expected_revision_matches":(expected.get(aid)==(r["revision"] or 0)) if expected else None},
                 "eligible":eligible,"blockers":blockers,
