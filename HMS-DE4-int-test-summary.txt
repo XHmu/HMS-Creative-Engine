@@ -1,0 +1,30 @@
+HMS-DATA-ENGINE-004 第二阶段定向测试摘要（2027-01-02，集成分支 dev/data-engine-004-integration）
+
+1. 定向单元/HTTP 测试（unittest，隔离临时 HMS_DATA_DIR，正式库未触碰）：
+   模块：tests.test_promotion_preview_api tests.test_promotion_kind_resolution
+   tests.test_promotion_mapping_registry tests.test_promotion_blocking_http
+   tests.test_promotion_simulator tests.test_schema9_api_routes
+   tests.test_work006_catalog_search tests.test_schema9_v2_http
+   tests.test_staging_preview_api tests.test_version_baseline
+   tests.test_data_engine_003 tests.test_prepare_fullbook_temp
+   tests.test_promote_dry_run tests.test_promotion_gate_e2e
+   结果：Ran 190 tests — OK（全部通过）。
+   新增：tests/test_promotion_preview_api.py 增加 batch-k 夹具（ability_candidate/entity_candidate/growth_event）
+   与 test_technical_kind_resolves_registry_kind——HTTP 预览对技术类 kind 解析 registry_kind
+   （ability_candidate→skill、entity_candidate+entity_kind=character→character、growth_event→None 保持阻断），
+   原始 kind 留存输出供审计。
+
+2. 隔离真实环境验证（HMS-Temp-Data\HMS-DATA-ENGINE-004-int-verify 全书 Schema 9 临时库，42,606 资产，
+   uvicorn 127.0.0.1:18093，未触碰 18082 外部进程与正式服务）：
+   - /api/health（干净树）：version=0.8.1-dev、source_id=7e4ff68…、schema_version=9、mode=temp、dirty=false。
+   - 前端 dist bundle index-CFoAT2u_.js 含且仅含 0.8.1-dev，与后端一致；dist/index.html 引用该 bundle；
+     start.bat/start_temp.bat/preview.bat 无硬编码版本号。
+   - facets：总数 42,606、分类总和一致（ability 445、specialty 273、profession_knowledge 119、talent 46、
+     blueprint 44、skill 279、equipment 420、character 2240、profession 102）。
+   - 三指定资产与同名图纸/装备区分验证通过；韩萧检索命中 9,119 条。
+   - 晋升预览真实资产（ability_candidate）：registry_kind=skill、mapping_defined=True、
+     无 missing_kind_mapping 阻断。
+   证据：docs/data-engine-004-evidence/int_verify.txt（及 int_prepare_db.txt、int_verify.py）。
+
+3. 正式库核查：data\hms.db SHA256=a68970c4c0c2b4080e35231a7d4d67c979b0e448dbd1f9d3d769874b2bb2985d、
+   303,104 B、user_version=8，与基准一致，未发生任何变化。

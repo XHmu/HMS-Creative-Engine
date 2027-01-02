@@ -1,0 +1,49 @@
+HMS-DATA-ENGINE-004 第二阶段（统一集成候选 0.8.1-dev）交付说明
+CodeBuddy worker，2027-01-02，工作区 Development-CodeBuddy
+
+## 一、分支、基线与版本记录
+
+- 集成分支：`dev/data-engine-004-integration`（已普通推送），基于已核实权威基线 `b9fbfef`（Source `dev/parallel-001-integration`）。
+- 提交：`89e51c3`（squash 纳入 CodeBuddy 阶段 A 最终树）、`e30053f`（squash 纳入 TRAE 任务 B + 共享文件修复 + 版本记录 + dist 重建）、`7e4ff68`（集成验证证据入 docs）。
+- 两个任务分支原提交历史保留未改写：`dev/codebuddy-data-engine-004` @ `41be81b`、`dev/trae-data-engine-004` @ `89e7b84`（仅 3 文件：promotion_mapping.py、promote_staging_to_formal.py、test_promotion_kind_resolution.py）。
+- 版本记录：`VERSION`→`0.8.1-dev`（9 字节无 BOM 无换行）；`CHANGELOG.md` 新增 0.8.1-dev 节（相对 0.6.0 与 0.8.0-dev）；`BASELINE.json` development_version=0.8.1-dev、pending_candidates 登记统一集成候选（status=unified_integration_candidate_awaiting_review）。权威基线仍为 `68814cd`/Source `dev/parallel-001-integration`；latest_accepted_product_version 仍 `0.6.0`；未修改 Source 任何记录，未创建 Tag/Release。
+- 状态区分：代码实现完成＝定向测试通过＝统一集成候选形成；外部 ChatGPT 审查、集成至 Source、owner 实际验收均未发生。
+
+## 二、冲突处理结果
+
+`git merge --squash` 两方成果无文件重叠、无冲突：CodeBuddy 改 `backend/app/main.py`+前端+docs，TRAE 改 `promotion_mapping.py`+`promote_staging_to_formal.py`+新测试。双方成果均完整保留。
+
+## 三、共享文件修复（TRAE 提出，本阶段落实）
+
+`/api/v2/staging/promotion-preview`（main.py）原直接以原始 `a.kind` 调 `get_kind_mapping`，全书 42,606 条技术类 kind 资产全部被 `missing_kind_mapping` 阻断。修复：先 `promotion_mapping.resolve_registry_kind(kind, orig)`（TRAE 新增，promotion_mapping.py L380-400）再查 registry，并同步对齐：
+- `classify_candidate_fields(registry_kind, cands)`（原用原始 kind）；
+- `formal_tables_for_kind(registry_kind)`（原用原始 kind，CLI L532 同步修改）；
+- 输出项新增 `registry_kind` 字段（CLI L566 已有），原始 `kind` 保留供审计。
+真实数据验证（42,606 全书库，隔离临时环境 18093）：ability_candidate 资产 `a_0c0f63de…` → registry_kind=skill、mapping_defined=True，blockers 中不再有 missing_kind_mapping（仅剩 disposition_not_accepted/unmapped_field/no_source_evidence/no_confirmed_target 等预期项）。
+
+## 四、验证结果（隔离临时环境，端口 18093，未触碰 18082 外部进程与正式服务）
+
+- 验证库：`HMS-Temp-Data\HMS-DATA-ENGINE-004-int-verify\hms.db`（prepare_fullbook_temp 制备：Schema 9、42,606 资产/修订、integrity ok）。
+- `/api/health`：version=0.8.1-dev（version_source=VERSION）、source_id=`7e4ff68…`（干净树）、schema_version=9、mode=temp、source_dirty=false。
+- 版本一致性：前端 dist bundle `index-CFoAT2u_.js`（427.70 kB）内含且仅含 `0.8.1-dev`，与后端运行版本一致；`dist/index.html` 引用该 bundle；start.bat/start_temp.bat/preview.bat 无硬编码版本（标题动态读 VERSION）。
+- 全书数据：facets 总数 42,606、分类总和一致；ability 445、specialty 273、profession_knowledge 119、talent 46、blueprint 44、skill 279、equipment 420、character 2240、profession 102。
+- 三指定资产：SKILLENT-200022E06121→profession_knowledge、SKILLENT-6E35C6F583A4→blueprint（同名 CAND-101-150-0098→equipment 并存不合并）。
+- 韩萧关联检索：q=韩萧 全书命中 9,119 条（ability_candidate 26、ability_instance_candidate 24 等，payload 内容匹配），显示名正常。
+- 定向测试：14 模块 190 项全部通过（promotion_preview_api、promotion_kind_resolution、promotion_mapping_registry、promotion_blocking_http、promotion_simulator、schema9_api_routes、work006_catalog_search、schema9_v2_http、staging_preview_api、version_baseline、data_engine_003、prepare_fullbook_temp、promote_dry_run、promotion_gate_e2e）。
+- 正式库 `data\hms.db`：SHA256 `a68970c4c0c2b4080e35231a7d4d67c979b0e448dbd1f9d3d769874b2bb2985d`、303,104 B、user_version=8，与基准一致未变。
+
+## 五、审阅包
+
+- `HMS-Temp-Data\HMS-DATA-ENGINE-004-v0.8.1-dev-review-bundle.zip`：未修改的 `tools/package_codex_review_bundle.py --base b9fbfef` 自集成分支生成。
+- `HMS-Temp-Data\HMS-DATA-ENGINE-004-CodeBuddy-review-bundle.zip`：本地临时 squash 分支（仅 CodeBuddy 任务树，不推送、用后删除）同样以 `--base b9fbfef` 生成。
+
+## 六、消耗统计（Automation\usage-stat\usage.ps1，只读本地日志）
+
+`turn=01a2d63091d27c4eb68d1f08fa71f07d calls=48 input=8,642,425 output=12,301 total=8,654,726 cached_read=8,603,200 credit=0`（模型 glm-5.3-flash，免费额度内）
+
+## 七、未解决问题与停止原因
+
+1. TRAE 审阅包中的 CLI `classify_candidate_fields` 对齐已随本分支覆盖；TRAE 分支本身未改写。
+2. 已知暂缓项不变：staging PATCH 高精度小数静默舍入、前端交互优化（搜索自动执行/开始搜索按钮/查看按钮无响应）。
+3. `entity_type='AB'` 等歧义值如实保留；主/副职业无统一语义字段维持 profession 单类。
+4. 停止原因：统一集成候选已形成、定向验证完成、已提交推送；等待外部 ChatGPT 审查、Source 集成授权与 owner 实际验收，不自动开启下一轮任务。
