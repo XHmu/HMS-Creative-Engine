@@ -237,11 +237,19 @@ def pick_explicit_field(candidate: Any, original: Any = None, keys: tuple[str, .
     return None, None
 
 
+_CATEGORY_UNKNOWN = frozenset({
+    "", "未知", "未明确", "未提供", "不明", "unknown", "n/a", "none", "null", "-",
+    "system", "placeholder", "其他",
+})
+
+
 def pick_profession_category(candidate: Any, original: Any = None) -> tuple[str | None, str | None]:
     for key in ("profession_category", "category", "system_type", "profession_branch", "track"):
         value, source = pick_explicit_field(candidate, original, (key,))
-        if isinstance(value, str) and value.strip():
-            return value.strip(), source
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped and stripped.lower() not in _CATEGORY_UNKNOWN and stripped not in _CATEGORY_UNKNOWN:
+                return stripped, source
     return None, None
 
 
