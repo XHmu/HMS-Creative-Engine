@@ -5,7 +5,7 @@
 
 ## 0.8.1-dev（开发中，未发布）
 
-- 形成日期：2027-01-02（进行中；统一集成候选，未经外部审查、未集成至 Source、未经 owner 实际验收，未创建 Tag/Release）。本节相对 0.6.0 与 0.8.0-dev 汇总 HMS-DATA-ENGINE-004 的主要新增与修复；并行任务分支 `dev/codebuddy-data-engine-004` 与 `dev/trae-data-engine-004` 原始提交历史保留供审查。
+- 形成日期：2027-01-02（进行中；HMS-DATA-ENGINE-004-R1 已通过外部 ChatGPT 限定技术审查并快进集成至 Source `dev/parallel-001-integration`，未经 owner 实际验收，未创建 Tag/Release）。本节相对 0.6.0 与 0.8.0-dev 汇总 HMS-DATA-ENGINE-004 的主要新增与修复；并行任务分支 `dev/codebuddy-data-engine-004` 与 `dev/trae-data-engine-004` 原始提交历史保留供审查。
 - 新增功能（HMS-DATA-ENGINE-004，集成分支 `dev/data-engine-004-integration`）：
   - 任务 A（CodeBuddy）：全书资料业务分类修正——`BUSINESS_CATEGORY_EXPR` 按最新候选修订 payload 的 `entity_kind`/`entity_type` 优先解析（已编辑候选不被旧原始值覆盖），机械图纸、职业知识、专长、天赋、技法、材料、机械造物等明确业务类别不再归并进「技能/能力」或泛化候选桶（全书 42,606 条统计：ability 530→445、泛化候选 662→0、专长 273、职业知识 119、天赋 46、蓝图 27→44）；列表/筛选/统计/详情/检索共用同一分类逻辑；同名图纸与装备作为不同类别并存。
   - 任务 A 后端接口：目录列表/筛选/分页/详情/修订读取核查；详情接口补 `business_category` 与显示名 `name`，与列表一致。
