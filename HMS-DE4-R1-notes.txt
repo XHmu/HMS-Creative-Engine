@@ -1,0 +1,94 @@
+# HMS-DATA-ENGINE-004-R1 交付说明（限定收尾）
+
+任务：在 `dev/data-engine-004-integration` 集成候选（0.8.1-dev）上修复外部 ChatGPT
+审查确认的两个业务缺陷，不做架构设计、不启动其他 worker。版本保持 `0.8.1-dev`，
+以 Git SHA 区分本次修订；最新已验收版本仍为 0.6.0。
+
+## 修改原因与内容
+
+任务 A（晋升映射语义修正）：原 `_TECHNICAL_KIND_TO_REGISTRY` 按技术外层 kind
+无条件映射（ability_candidate→skill、item_candidate→equipment），忽略候选 payload
+内明确业务分类，导致轻装动力臂图纸（blueprint）被归并为 skill、瓦尔基里溶液
+（consumable）与泰铂合金（material）被归并为 equipment。
+
+修正：`backend/app/services/promotion_mapping.py` 新增 `registry_semantics`——
+- 映射完全由候选明确业务语义（payload.entity_kind 细分字段优先于 entity_type）决定；
+- 技能/专长/天赋/职业知识共享 skill 定义族并保留明确细分类别（`semantic_subtype`）；
+- blueprint、consumable、material、普通 item、robot 等明确但注册表无法承载的子类型
+  以 `unsupported_semantic_subtype` 阻断并保留候选，不假装完成细分映射；
+- 含糊组合（`blueprint_or_equipment`、`equipment/item`）与 `AB` 等占位值以
+  `ambiguous_semantic_classification` 保持待确认；
+- 仅有技术外层 kind、缺业务语义的候选以 `missing_business_semantics` 阻断，不猜测；
+- 保持仅 character/profession/skill/equipment 四类可正式晋升的设计与 registry 授权
+  范围；无新表、无 Schema 修改、未绕过审批门禁。
+
+任务 B（候选修订优先级修正）：原 `BUSINESS_CATEGORY_EXPR` 的 entity_kind 取值
+COALESCE(候选,原始)，会使原始 `entity_kind` 无条件覆盖最新候选修订的 `entity_type`；
+HTTP 预演与 CLI 只传原始 payload 也忽略最新 candidate_json。
+
+修正：
+- `backend/app/main.py` `BUSINESS_CATEGORY_EXPR` 重排为：最新候选修订明确分类
+  （细分 entity_kind 优先于 entity_type）→ 原始资料明确分类（仅当候选修订未提供）→
+  kind 族兜底；不修改任何原始 payload；
+- HTTP（main.py promotion_preview_v2）与 CLI（tools/promote_staging_to_formal.py
+  _evaluate_candidate）统一改为 `registry_semantics(kind, cand, orig)`：候选修订
+  优先、原始仅兜底；预演输出新增 `semantic` 字段留存语义判定（含阻断原因）供审计。
+
+## 真实样例验证（六项，HTTP 与 CLI 结果一致）
+
+| 资产 | kind | 语义 | registry_kind | 结果 |
+|---|---|---|---|---|
+| 基础电磁原理 | ability_candidate | profession_knowledge | skill | 保留细分 subtype=profession_knowledge |
+| 基础虚拟电子技术 | ability_candidate | profession_knowledge | skill | 同上 |
+| 轻装动力臂图纸 | ability_candidate | blueprint | 阻断 | unsupported_semantic_subtype |
+| 轻装动力臂（十三局实战版） | item_candidate | equipment | equipment | 正确映射 |
+| 瓦尔基里溶液 | item_candidate | consumable | 阻断 | unsupported_semantic_subtype |
+| 泰铂合金 | entity_candidate | Material | 阻断 | unsupported_semantic_subtype（subtype=material） |
+
+目录分类（BUSINESS_CATEGORY_EXPR，HTTP 端点实测）：profession_knowledge /
+blueprint / equipment / consumable / material 均正确；含糊组合原样保留不猜测。
+证据：HMS-DE4-R1-cli-dryrun-six-assets.json（CLI dry-run 报告）、
+HMS-DE4-R1-test-summary.txt（含目录分类优先级 10 项合成用例结果：
+候选修订优先、原始兜底、含糊保留、归一化正确）。
+
+## 测试情况
+
+见 HMS-DE4-R1-test-summary.txt：单元 20 项、晋升链路 93 项（1 跳过，与基线相同）、
+审计/门禁/观察 95 项、目录检索 8 项、目录分类优先级合成 10 项全部通过；
+未重复 77 项外部独立定向测试与全量回归。
+未解决问题：test_schema9_catalog_e2e 9 项中 6 项 Playwright 前端定位失败
+（"临时环境" strict mode 双匹配/等待超时）。后端探针核验同款 e2e 服务器
+/api/health、/api/v2/schema、/api/v2/staging/assets、/api/v2/catalog/facets 全部
+200；该模块不在上一轮定向测试范围，失败与本轮后端修正无因果（前端未改动），
+留待前端专项处理，未擅自改动前端或放宽测试。
+
+## 版本与 Git
+
+- VERSION 保持 0.8.1-dev（未改动）；CHANGELOG.md 0.8.1-dev 节补充 R1 修正内容。
+- 分支 dev/data-engine-004-integration，本修订提交 8d8699d（基于 911d17a），
+  普通推送，无 force push、无回退覆盖。
+- 审阅包：HMS-Temp-Data/HMS-DATA-ENGINE-004-R1-v0.8.1-dev-review-bundle.zip，
+  以未修改 tools/package_codex_review_bundle.py --base b9fbfef 生成
+  （完整候选 squash 差异，与上一轮一致；见 bundle 内 git/diff.patch）。
+
+## 正式库与 Source 未变更证据
+
+- 正式库 data/hms.db：SHA256 a68970c4c0c2b4080e35231a7d4d67c979b0e448dbd1f9d3d769874b2bb2985d、
+  303,104 B、user_version=8（只读核查，与基准一致）。
+- Source 工作区干净（git status 无输出），HEAD b9fbfef 未动。
+- 隔离临时库 HMS-Temp-Data/HMS-DATA-ENGINE-004-int-verify 仅只读连接。
+
+## 消耗统计
+
+glm-5.3-flash，免费模型 credit=0。Automation/usage-stat/usage.ps1
+（-NamePattern 'Development-CodeBuddy__*.log'）：calls=84、input=7,844,686、
+output=41,716、cached_read=7,678,784（统计截至汇报前最后一条模型调用）。
+
+## 未解决问题与移交
+
+1. test_schema9_catalog_e2e 前端 Playwright 失败（见上），留待前端专项。
+2. 既有暂缓项不变：高精度小数保存、前端交互暂缓项、AB 等歧义值如实保留、
+   主/副职业无统一字段维持单类。
+3. 原始提取词汇与正式业务合同的字段映射、来源关联及临时实体建立属下一阶段专项，
+   本轮未实现、不虚报。
+4. 等待最终审查与 owner 集成授权；完成即停止，不自动开始下一轮。

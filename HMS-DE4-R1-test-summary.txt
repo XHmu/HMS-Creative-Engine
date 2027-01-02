@@ -1,0 +1,41 @@
+HMS-DATA-ENGINE-004-R1 定向测试结果（模型 glm-5.3-flash，工作区 Development-CodeBuddy，分支 dev/data-engine-004-integration，HEAD 8d8699d 起算）
+
+1. 单元测试 tests/test_promotion_kind_resolution.py：20 项全部通过
+   （覆盖 blueprint/consumable/material/item 阻断、skill 族共享与细分类别保留、
+   含糊组合阻断、候选修订优先于原始、原始兜底、AB 占位值不屏蔽干净字段、
+   payload 不可变性、业务 kind 透传、非晋升 kind 不映射）。
+2. 晋升链路定向测试：test_promotion_preview_api / test_promotion_simulator /
+   test_promotion_mapping_registry / test_promotion_blocking_http /
+   test_promotion_normalization / test_promotion_gate_e2e：93 项通过、1 项跳过
+   （与修复前基线相同的跳过项；test_technical_kind_resolves_registry_kind 已按
+   R1 语义规则更新夹具：有语义→skill、无语义→missing_business_semantics 阻断、
+   blueprint→unsupported_semantic_subtype 阻断）。
+3. 审计/门禁/观察定向测试：test_staging_preview_api、test_audit_schema002_staging、
+   test_promotion_audits_migration、test_promotion_audit_contract、
+   test_promotion_auth_contract、test_promotion_canon_status、
+   test_promotion_structure_normalization、test_preview_canon_assets_schema002：
+   95 项全部通过。
+4. 目录检索定向测试 test_work006_catalog_search：8 项全部通过。
+5. 目录分类修订优先级合成用例（verify_category_priority_r1.py，10 项，结果记录于
+   交付说明）：全部通过（候选修订 entity_type/entity_kind 优先于原始、原始仅兜底、
+   含糊值原样保留不猜测、大小写归一、kind 族兜底）。
+6. 真实样例（隔离临时库 HMS-DATA-ENGINE-004-int-verify，42,606 资产，只读）：
+   CLI dry-run 与 HTTP /api/v2/staging/promotion-preview 六项结果一致（证据
+   HMS-DE4-R1-cli-dryrun-six-assets.json 及交付说明）——
+   a_0c0f63de…（基础电磁原理，profession_knowledge）→ skill，subtype=profession_knowledge；
+   a_d3566802…（基础虚拟电子技术，profession_knowledge）→ skill，subtype=profession_knowledge；
+   a_b5ffd090…（轻装动力臂图纸，blueprint）→ 阻断 unsupported_semantic_subtype；
+   a_c983f809…（轻装动力臂（十三局实战版），equipment）→ equipment；
+   a_343dba98…（瓦尔基里溶液，consumable）→ 阻断 unsupported_semantic_subtype；
+   a_4becfd1d…（泰铂合金，Material）→ 阻断 unsupported_semantic_subtype（subtype=material）。
+   目录分类六项（HTTP 单资产端点）：profession_knowledge / blueprint / equipment /
+   consumable / material 均正确。
+7. e2e 模块 test_schema9_catalog_e2e：9 项中 3 项通过、6 项 Playwright 前端定位
+   失败（"临时环境"文本 strict mode 双匹配/等待超时，属前端渲染时序问题）。
+   后端探针核验：/api/health、/api/v2/schema、/api/v2/staging/assets、
+   /api/v2/catalog/facets 在同款 e2e 服务器上全部 200；本模块不在上一轮
+   14 模块定向测试范围内，失败与本轮后端修正无因果关系（未修改前端），
+   如实记为未解决问题，未擅自改动前端或测试夹具。
+8. 未重复 77 项外部独立定向测试与全量回归（按任务限定只做直接相关定向验证）。
+9. 正式库未变更：data/hms.db SHA256 a68970c4c0c2b4080e35231a7d4d67c979b0e448dbd1f9d3d769874b2bb2985d、
+   303,104 B、user_version=8；Source 工作区干净（b9fbfef）。

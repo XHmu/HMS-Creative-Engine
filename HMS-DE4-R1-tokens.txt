@@ -1,0 +1,13 @@
+{
+  "model": "glm-5.3-flash",
+  "task": "HMS-DATA-ENGINE-004-R1",
+  "statistic_source": "Automation/usage-stat/usage.ps1 -NamePattern 'Development-CodeBuddy__*.log' (2027-01-02, 本 worker 会话日志，只读统计)",
+  "turn": "01a2d64060787665a7acddadcb1eecfe",
+  "calls": 84,
+  "input_tokens": 7844686,
+  "output_tokens": 41716,
+  "total_tokens": 7886402,
+  "cached_read_tokens": 7678784,
+  "credit": 0,
+  "note": "统计截至汇报前最后一条模型调用；credit=0（免费模型，无积分消耗字段）。"
+}
