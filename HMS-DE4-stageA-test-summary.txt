@@ -1,0 +1,32 @@
+HMS-DATA-ENGINE-004 阶段 A 定向测试摘要（2027-01-02，工作区 Development-CodeBuddy，分支 dev/codebuddy-data-engine-004）
+
+1. 定向单元测试（unittest，隔离临时 HMS_DATA_DIR，正式库未触碰）：
+   - tests.test_schema9_api_routes tests.test_work006_catalog_search tests.test_schema9_v2_http
+     tests.test_staging_preview_api tests.test_version_baseline tests.test_data_engine_003
+     tests.test_prepare_fullbook_temp
+   - 结果：Ran 78 tests — OK（全部通过）。
+   - 说明：test_work006_catalog_search 中 2 处断言按任务 A2 新分类语义更新：
+     (a) item_candidate 且 entity_type=Blueprint 归为 blueprint（旧断言期望回退 item）；
+     (b) entity_type=Specialty 归为 specialty（旧断言期望落入泛化 entity_candidate 桶）。
+     更新依据：任务书「机械图纸具有独立业务语义，不得归并」「正确识别专长等明确业务类别」。
+
+2. UI 与环境入口定向测试：
+   - tests.test_schema9_catalog_ui tests.test_work007_review_workbench_ui
+     tests.test_start_temp_entry tests.test_environment_entries
+   - 结果：Ran 44 tests — 1 error, 1 skipped, 42 passed。
+   - 唯一错误为 RuntimeError「请先释放 18082 端口」：18082 被外部 python 进程（PID 3464，
+     启动于本 worker 会话之前）占用，属环境冲突，非本轮代码回归，未处理该外部进程。
+
+3. 真实全书数据验证（HMS-Temp-Data\HMS-DATA-ENGINE-004-verify 独立临时库，42,606 资产，uvicorn 18099/18098）：
+   - /api/health：version=0.8.0-dev（VERSION 文件），source=b9fbfef…-dirty，schema_version=9。
+   - business_category=profession_knowledge：119 条，命中 SKILLENT-200022E06121（基础电磁原理）、
+     SKILLENT-3A2FF9D08501（基础虚拟电子技术），均为 profession_knowledge。
+   - business_category=blueprint：44 条，命中 SKILLENT-6E35C6F583A4（轻装动力臂）→ blueprint。
+   - 中文名检索「基础电磁原理」18 条、「轻装动力臂」71 条；同名图纸/装备正确区分为不同类别
+     （SKILLENT-6E35C6F583A4=blueprint 与 CAND-101-150-0098=equipment 并存）。
+   - 章节筛选、分页（末页 853 页 6 条）、asset_id/local_id 检索、候选修订读取（42,606×rev1 unreviewed）
+     均正常；facets 统计总和=42,606（约 1.9s）。
+   - 详情接口返回 business_category 与 name（三个指定资产逐一验证）。
+
+4. 正式库核查：data\hms.db SHA256=a68970c4c0c2b4080e35231a7d4d67c979b0e448dbd1f9d3d769874b2bb2985d、
+   303,104 B、user_version=8，与基准一致，未发生任何变化。
