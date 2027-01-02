@@ -1,5 +1,8 @@
 ﻿# TASK_QUEUE（按优先级；每任务 300～600 字）
 
+## HMS-DATA-ENGINE-005 任务 B 人物快照/成长事件/获取记录关联（TRAE，已完成，2027-01-02）
+完成：在隔离 TRAE 临时库（42,606 staging 资产）将 Schema 9 候选人物快照、成长事件、获取与实例记录映射入现有业务/叙事表（character_snapshots+属性、narrative_events、acquisition_events、narrative_possessions、source_references、import_lineage），全部 candidate/unreviewed/proposed 状态，幂等（重跑 *_written=0），未知属性不补 0，不编造 before/after_json，自由文本保留原文与来源；自修复通过启动 check()（回填 cand_ 定义桩类型表+entity_versions v1、剔除非法 item/blueprint 桩、归一化 attribute 类别）→ 0 违规、fk_violations=0。新增 backend/app/services/candidate_character_mapping.py、tools/map_candidate_characters.py、tests/test_data_engine_005_mapping.py（4 项：幂等+FK 清洁、v2 事件、v2 拥有物、v1 快照/时间线，4/4 OK 13.9s）；frontend/src/CharacterEngine.tsx 最小接通候选成长事件/拥有物展示（未审核徽章+来源资产 ID）并修 SnapshotPanel 标量 .map 崩溃；重建 dist。韩萧闭环样例贯通；真实浏览器 8/8 PASS。正式库 data/hms.db SHA256 a68970c4…2bb2985d 未变；未改 VERSION/CHANGELOG/BASELINE/AGENTS 与 CodeBuddy 共享逻辑。审阅包 HMS-Temp-Data\HMS-DATA-ENGINE-005-TRAE-review-bundle.zip（2.50MB/298 文件/SHA256 c57682e8…e5eb885）。停止：待审查与 CodeBuddy 统一集成候选。
+
 ## HMS-VERSION-001 全项目成果一致性核查与统一版本管理（CodeBuddy，已完成实现待审查）
 
 完成：保全外部 ChatGPT 在 `HMS-Creative-Engine-0.6.0` 的 93 个未提交文件与 42,606 条全书临时库（`HMS-Temp-Data\HMS-VERSION-001-backups\chatgpt-0.6.0-20270102`，含 SHA256/MANIFEST）；核查 Source/CodeBuddy/TRAE/Codex/旧 Orca 工作区与历史副本，形成 `HMS-VERSION-001-REPORT.md` 与 `HMS-VERSION-001-RETENTION.md`。在 `dev/codebuddy-version-001` 新增 `VERSION`/`CHANGELOG.md`/`BASELINE.json`、源码标识 health、前端统一版本显示、`tools/baseline_check.py` + `scripts/check-env.ps1 -ExpectedBaseline`、AGENTS/README 规则与定向测试（`test_version_baseline` 8 项等全部通过）；重建 dist。未改业务/Schema/正式库，未升级版本/未建 Tag、未删除历史副本、未合并 Source。待外部 ChatGPT 审查与 owner 集成/清理授权。

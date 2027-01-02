@@ -129,7 +129,7 @@ export function SnapshotPanel({entry,api,attrs,sources,onUse,onChanged}:{entry:R
    </details>}
    {saved.growth_context&&!saved.growth_context.canon&&<details><summary>记录时的职业、技能与装备</summary>
     <p>此处显示保存快照时的实例状态。章节号用于标注面板记录。</p>
-    {Object.entries(saved.growth_context).map(([group,entries])=><div key={group}>
+    {Object.entries(saved.growth_context).filter(([,entries])=>Array.isArray(entries)).map(([group,entries])=><div key={group}>
      <h3>{({professions:'职业',skills:'技能与专长',equipment:'装备'} as Record<string,string>)[group]}</h3>
      {!(entries as Row[]).length?<p>暂无记录</p>:(entries as Row[]).map(x=><p key={x.id}>
       {x.profession_id??x.definition_id} · {x.active?'有效':'已移除'} · {x.path?.map((p:Row)=>p.stage_key+' Lv.'+p.level).join(' → ')??('等级 '+(x.level??'未知'))}
@@ -331,13 +331,36 @@ export function CalculationPanel({id,api,attrs,sources,items,generation,snapshot
  </form></details>
 }
 
-function TimelinePanel({id,api,sources,generation}:{id:string,api:Api,sources:Row[],generation:number}){
+const sourceAssetId=(rowId?:string)=>{const m=rowId?.match(/^cand_(?:ev|snap|pos)_(.+)$/);return m?m[1]:rowId||''}
+const possessionKindLabel=(kind?:string)=>({ability:'能力',item:'物品',equipment:'装备',profession:'职业',skill:'技能'}as Record<string,string>)[kind??'']||kind||'—'
+
+function TimelinePanel({id,api,sources,items,generation}:{id:string,api:Api,sources:Row[],items:Row[],generation:number}){
  const [timeline,setTimeline]=useState<Row|null>(null)
  const [error,setError]=useState('')
- useEffect(()=>{let live=true;setError('');api(prefix(id)+'/timeline').then(value=>{if(live)setTimeline(value)}).catch((err:Error)=>{if(live){setTimeline({snapshots:[],growth_events:[]});setError(err.message)}});return()=>{live=false}},[id,api,generation])
+ const [candEvents,setCandEvents]=useState<{items:Row[];total:number}|null>(null)
+ const [candPos,setCandPos]=useState<{instances:Row[];observations:Row[]}|null>(null)
+ useEffect(()=>{let live=true;setError('');
+  api(prefix(id)+'/timeline').then(value=>{if(live)setTimeline(value)}).catch((err:Error)=>{if(live){setTimeline({snapshots:[],growth_events:[]});setError(err.message)}});
+  api('/v2/characters/'+encodeURIComponent(id)+'/narrative-events?limit=200').then((v:any)=>{if(live)setCandEvents({items:v.items??[],total:v.total??0})}).catch(()=>{if(live)setCandEvents({items:[],total:0})});
+  api('/v2/characters/'+encodeURIComponent(id)+'/narrative-possessions').then((v:any)=>{if(live)setCandPos(v)}).catch(()=>{if(live)setCandPos({instances:[],observations:[]})});
+  return()=>{live=false}},[id,api,generation])
  const source=(sourceId?:string)=>sourceLabel(sources,sourceId)
  const entries=[...(timeline?.snapshots??[]).map((x:Row)=>({...x,_type:'snapshot'})),...(timeline?.growth_events??[]).map((x:Row)=>({...x,_type:'growth'}))].sort((a:Row,b:Row)=>a.chapter-b.chapter||(a.created_at||'').localeCompare(b.created_at||''))
- return <details className="box" open><summary>章节成长时间线</summary>{error?<p role="alert" className="notice error">章节成长时间线加载失败：{error}</p>:entries.length?<div className="tablewrap"><table className="timeline-table"><thead><tr><th>章节</th><th>类型</th><th>来源 / 证据</th><th>变化</th></tr></thead><tbody>{entries.map((x:Row,i)=><tr key={(x.id||x.snapshot_id)+i}><td>第{x.chapter}章</td><td>{x._type==='snapshot'?'人物快照':'成长事件 · '+(events[x.kind]??x.kind)}</td><td>{source(x.source_id)} · {x.evidence||'未提供证据'}</td><td>{x._type==='snapshot'?x.name:<details><summary>查看 before / after</summary><div className="twocol"><pre>{x.before_json}</pre><pre>{x.after_json}</pre></div></details>}</td></tr>)}</tbody></table></div>:<p>暂无章节快照或成长事件记录。</p>}</details>
+ const evs=(candEvents?.items??[]).slice().sort((a:Row,b:Row)=>(a.chapter??0)-(b.chapter??0)||(a.created_at||'').localeCompare(b.created_at||''))
+ const showCand=Boolean(candEvents&&candEvents.total>0)||Boolean(candPos&&(candPos.instances?.length??0)>0)
+ return <details className="box" open><summary>章节成长时间线</summary>{error?<p role="alert" className="notice error">章节成长时间线加载失败：{error}</p>:entries.length?<div className="tablewrap"><table className="timeline-table"><thead><tr><th>章节</th><th>类型</th><th>来源 / 证据</th><th>变化</th></tr></thead><tbody>{entries.map((x:Row,i)=><tr key={(x.id||x.snapshot_id)+i}><td>第{x.chapter}章</td><td>{x._type==='snapshot'?'人物快照':'成长事件 · '+(events[x.kind]??x.kind)}</td><td>{source(x.source_id)} · {x.evidence||'未提供证据'}</td><td>{x._type==='snapshot'?x.name:<details><summary>查看 before / after</summary><div className="twocol"><pre>{x.before_json}</pre><pre>{x.after_json}</pre></div></details>}</td></tr>)}</tbody></table></div>:<p>暂无章节快照或成长事件记录。</p>}
+  {showCand&&<hr/>}
+  {candEvents&&candEvents.total>0&&<details open><summary>候选成长事件（未审核 · 共 {candEvents.total} 条，展示前 {evs.length} 条）</summary>
+   <p className="quality-note">来自 Schema 9 staging 候选资料映射，状态为候选/未审核，不作为已确认原著事实；每行可追溯至原始 staging 资产（ID 后缀）与对应章节证据。</p>
+   <div className="tablewrap"><table className="timeline-table"><thead><tr><th>章节</th><th>事件类别</th><th>描述</th><th>审核状态</th><th>来源资产</th></tr></thead><tbody>
+    {evs.map((x:Row)=><tr key={x.id}><td>{x.chapter!=null?`第${x.chapter}章`:'—'}</td><td>{x.event_kind}</td><td>{x.description||'—'}</td><td>{x.review_status==='unreviewed'?'候选·未审核':x.review_status}</td><td><code>{sourceAssetId(x.id)}</code></td></tr>)}
+   </tbody></table></div></details>}
+  {candPos&&(candPos.instances?.length??0)>0&&<details open><summary>候选拥有物（未审核 · 共 {candPos.instances.length} 条）</summary>
+   <p className="quality-note">可解析到定义实体的候选拥有记录，状态为候选，不代表已确认拥有。</p>
+   <div className="tablewrap"><table><thead><tr><th>定义</th><th>类别</th><th>身份状态</th><th>来源资产</th></tr></thead><tbody>
+    {candPos.instances.map((p:Row)=><tr key={p.id}><td>{label(items,p.definition_id)}</td><td>{possessionKindLabel(p.possession_kind)}</td><td>{p.identity_status==='candidate'?'候选':p.identity_status}</td><td><code>{sourceAssetId(p.id)}</code></td></tr>)}
+   </tbody></table></div></details>}
+ </details>
 }
 
 export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api:Api,items:Row[],sources:Row[]}){
@@ -356,7 +379,7 @@ export default function CharacterEngine({entry,api,items,sources}:{entry:Row,api
    onUse={input=>setSnapshotInputs(current=>[...current.filter(row=>row.attribute_id!==input.attribute_id),input])}
    onChanged={()=>setTimelineVersion(n=>n+1)}/>
   <GrowthPanel id={entry.id} api={api} items={items} sources={sources} onChanged={()=>{setGeneration(n=>n+1);setTimelineVersion(n=>n+1)}}/>
-  <TimelinePanel id={entry.id} api={api} sources={sources} generation={timelineVersion}/>
+  <TimelinePanel id={entry.id} api={api} sources={sources} items={items} generation={timelineVersion}/>
   <CalculationPanel id={entry.id} api={api} attrs={attrs} sources={sources} items={items} generation={generation} snapshotInputs={snapshotInputs}
    onRemoveInput={id=>setSnapshotInputs(current=>current.filter(row=>row.attribute_id!==id))}/>
  </>
