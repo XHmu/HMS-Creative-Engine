@@ -995,6 +995,20 @@ def require_character(c, eid):
     if entity(c, eid)["entity_type"] != "character":
         fail("资料不是人物", 404)
 
+_BLOCKED_CANDIDATE_STATUSES = ("rejected", "duplicate", "unsupported")
+def candidate_entity_blocked(c, eid):
+    try:
+        r = one(c, "SELECT metadata FROM entities WHERE id=?", (eid,))
+    except Exception:
+        return False
+    if not r:
+        return False
+    try:
+        meta = json.loads(r["metadata"] or "{}")
+    except (TypeError, ValueError):
+        meta = {}
+    return isinstance(meta, dict) and meta.get("candidate_status") in _BLOCKED_CANDIDATE_STATUSES
+
 
 def snapshot_values(c, snapshot_id):
     return rows(c, "SELECT * FROM snapshot_attribute_values WHERE snapshot_id = ? ORDER BY attribute_id",
@@ -1005,6 +1019,8 @@ def snapshot_values(c, snapshot_id):
 def list_character_snapshots(eid: str):
     with transaction() as c:
         require_character(c, eid)
+        if candidate_entity_blocked(c, eid):
+            return []
         return rows(c, "SELECT * FROM character_snapshots WHERE character_id = ? ORDER BY chapter DESC, created_at DESC",
                     (eid,))
 
@@ -1013,6 +1029,8 @@ def character_timeline(eid: str):
     """Return immutable snapshots and growth events in chapter order for the character panel."""
     with transaction() as c:
         require_character(c, eid)
+        if candidate_entity_blocked(c, eid):
+            return {"character_id": eid, "snapshots": [], "growth_events": []}
         snapshots = rows(c, "SELECT id, chapter, name, source_id, evidence, created_at FROM character_snapshots WHERE character_id=? ORDER BY chapter, created_at, id", (eid,))
         events = rows(c, "SELECT id, revision, kind, chapter, source_id, evidence, before_json, after_json, created_at FROM growth_events WHERE character_id=? ORDER BY chapter, revision, id", (eid,))
         return {"character_id": eid, "snapshots": snapshots, "growth_events": events}
@@ -1993,8 +2011,13 @@ def list_narrative_events_v2(entity_id, limit=50, offset=0):
         require_schema9(c); lim=min(200,max(1,limit)); off=max(0,offset)
         if not c.execute("SELECT 1 FROM entities WHERE id=?", (entity_id,)).fetchone():
             fail("Schema 9 resource missing",404)
-        total=c.execute("SELECT count(DISTINCT e.id) FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=?",(entity_id,)).fetchone()[0]
-        events=rows(c,"SELECT DISTINCT e.* FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? ORDER BY e.created_at,e.id LIMIT ? OFFSET ?",(entity_id,lim,off))
+        if candidate_entity_blocked(c, entity_id):
+            return {"items": [], "total": 0, "limit": lim, "offset": off}
+        review_filter = ""
+        if any(col["name"] == "review_status" for col in c.execute("PRAGMA table_info(narrative_events)")):
+            review_filter = " AND e.review_status NOT IN ('rejected','superseded')"
+        total=c.execute("SELECT count(DISTINCT e.id) FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=?"+review_filter,(entity_id,)).fetchone()[0]
+        events=rows(c,"SELECT DISTINCT e.* FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=?"+review_filter+" ORDER BY e.created_at,e.id LIMIT ? OFFSET ?",(entity_id,lim,off))
         for event in events: event["participants"]=rows(c,"SELECT entity_id,role FROM narrative_event_participants WHERE event_id=? ORDER BY entity_id",(event["id"],))
         return {"items":events,"total":total,"limit":lim,"offset":off}
 
@@ -2003,7 +2026,9 @@ def list_narrative_possessions_v2(character_id):
         require_schema9(c)
         if not c.execute("SELECT 1 FROM entities WHERE id=? AND entity_type='character'", (character_id,)).fetchone():
             fail("Schema 9 resource missing",404)
-        instances=rows(c,"SELECT * FROM narrative_possessions WHERE character_id=? ORDER BY id",(character_id,)); observations=rows(c,"SELECT * FROM possession_observations WHERE character_id=? ORDER BY id",(character_id,)); return {"instances":instances,"observations":observations}
+        if candidate_entity_blocked(c, character_id):
+            return {"instances":[],"observations":[]}
+        instances=rows(c,"SELECT p.* FROM narrative_possessions p JOIN entities d ON d.id=p.definition_id WHERE p.character_id=? AND NOT (d.id LIKE 'cand_%' AND d.status='archived') ORDER BY p.id",(character_id,)); observations=rows(c,"SELECT * FROM possession_observations WHERE character_id=? ORDER BY id",(character_id,)); return {"instances":instances,"observations":observations}
 
 
 

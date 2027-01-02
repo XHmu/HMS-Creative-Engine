@@ -28,7 +28,9 @@ SHOT_DIR = ROOT.parent / "HMS-Temp-Data" / "HMS-DATA-ENGINE-005-integration-veri
 CHROMIUM = os.environ.get("CHROMIUM_PATH") or (
     r"C:\Users\XHmu\AppData\Local\ms-playwright\chromium-1260\chrome-win64\chrome.exe")
 PORT = 18122
-HANXIAO_EID = "cand_asset_a_6cfaedb65695641b9ba8924c47ca9c4c"
+HANXIAO_QUERY = (
+    "SELECT id FROM entities WHERE entity_type='character' AND name='韩萧' "
+    "AND json_extract(metadata,'$.source')='snapshot_resolution' ORDER BY id LIMIT 1")
 
 
 def _port_free(port):
@@ -83,6 +85,11 @@ class DataEngine005IntegrationE2E(unittest.TestCase):
         if cli.returncode != 0:
             raise RuntimeError(f"Task B CLI failed: {cli.stdout[-1000:]} {cli.stderr[-1000:]}")
         cls.task_b = cli.stdout
+        with sqlite3.connect(f"file:{cls.db}?mode=ro", uri=True) as c:
+            row = c.execute(HANXIAO_QUERY).fetchone()
+            if not row:
+                raise RuntimeError("韩萧 snapshot-resolved candidate entity missing")
+            cls.hanxiao_eid = row[0]
 
     @classmethod
     def tearDownClass(cls):
@@ -110,15 +117,15 @@ class DataEngine005IntegrationE2E(unittest.TestCase):
         know = _http(self.base, "/api/v2/entities?business_category=profession_knowledge&limit=5")["items"]
         self.assertTrue(all(x["ability_kind"] == "knowledge" and x["canon_status"] == "proposed" for x in know))
         # 韩萧 real candidate record, snapshot, events, possessions, provenance.
-        han = _http(self.base, f"/api/entities/{HANXIAO_EID}")
+        han = _http(self.base, f"/api/entities/{self.hanxiao_eid}")
         self.assertEqual(han["name"], "韩萧")
         self.assertEqual(han["canon_status"], "proposed")
-        self.assertEqual(han["candidate_status"], "unreviewed")
-        snaps = _http(self.base, f"/api/characters/{HANXIAO_EID}/snapshots")
+        self.assertEqual(han["source_type"], "canon")
+        snaps = _http(self.base, f"/api/characters/{self.hanxiao_eid}/snapshots")
         self.assertTrue(any(s["name"] == "SNAP-HANXIAO-001" for s in snaps))
-        events = _http(self.base, f"/api/v2/characters/{HANXIAO_EID}/narrative-events?limit=200")
+        events = _http(self.base, f"/api/v2/characters/{self.hanxiao_eid}/narrative-events?limit=200")
         self.assertGreater(events["total"], 0)
-        pos = _http(self.base, f"/api/v2/characters/{HANXIAO_EID}/narrative-possessions")
+        pos = _http(self.base, f"/api/v2/characters/{self.hanxiao_eid}/narrative-possessions")
         self.assertGreater(len(pos["instances"]), 0)
         with sqlite3.connect(f"file:{self.db}?mode=ro", uri=True) as c:
             self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0], "ok")
@@ -127,21 +134,21 @@ class DataEngine005IntegrationE2E(unittest.TestCase):
             # 韩萧's own candidate asset carries no source_refs; traceability is the
             # import_lineage row back to the original staging asset + chapter evidence
             # on the snapshot / narrative events mapped by Task B.
-            self.assertGreater(c.execute("SELECT count(*) FROM import_lineage WHERE target_id=?", (HANXIAO_EID,)).fetchone()[0], 0)
+            self.assertGreater(c.execute("SELECT count(*) FROM import_lineage WHERE target_id=?", (self.hanxiao_eid,)).fetchone()[0], 0)
             self.assertGreater(c.execute("SELECT count(*) FROM entity_sources WHERE entity_id LIKE 'cand_%'").fetchone()[0], 0)
-            snap = c.execute("SELECT chapter,evidence FROM character_snapshots WHERE character_id=? AND name='SNAP-HANXIAO-001'", (HANXIAO_EID,)).fetchone()
+            snap = c.execute("SELECT chapter,evidence FROM character_snapshots WHERE character_id=? AND name='SNAP-HANXIAO-001'", (self.hanxiao_eid,)).fetchone()
             self.assertIsNotNone(snap)
             self.assertEqual(snap[0], 1)
-            self.assertGreater(c.execute("SELECT count(*) FROM character_snapshots WHERE character_id=?", (HANXIAO_EID,)).fetchone()[0], 0)
+            self.assertGreater(c.execute("SELECT count(*) FROM character_snapshots WHERE character_id=?", (self.hanxiao_eid,)).fetchone()[0], 0)
             # Explicit possession/event references resolve to real candidate definition entities.
-            poss = c.execute("SELECT definition_id FROM narrative_possessions WHERE character_id=?", (HANXIAO_EID,)).fetchall()
+            poss = c.execute("SELECT definition_id FROM narrative_possessions WHERE character_id=?", (self.hanxiao_eid,)).fetchall()
             self.assertGreater(len(poss), 0)
             for (definition_id,) in poss:
                 row = c.execute("SELECT id,canon_status FROM entities WHERE id=?", (definition_id,)).fetchone()
                 self.assertIsNotNone(row, definition_id)
                 self.assertEqual(row[1], "proposed")
-            self.assertGreater(c.execute("SELECT count(*) FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? AND e.chapter IS NOT NULL", (HANXIAO_EID,)).fetchone()[0], 0)
-            self.assertEqual(c.execute("SELECT count(*) FROM growth_events WHERE character_id=?", (HANXIAO_EID,)).fetchone()[0], 0)
+            self.assertGreater(c.execute("SELECT count(*) FROM narrative_events e JOIN narrative_event_participants p ON p.event_id=e.id WHERE p.entity_id=? AND e.chapter IS NOT NULL", (self.hanxiao_eid,)).fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT count(*) FROM growth_events WHERE character_id=?", (self.hanxiao_eid,)).fetchone()[0], 0)
             self.assertEqual(c.execute("SELECT review_status FROM narrative_events WHERE review_status='unreviewed' LIMIT 1").fetchone()[0], "unreviewed")
             self.assertGreater(c.execute("SELECT count(*) FROM source_references").fetchone()[0], 3700)
 
@@ -160,7 +167,7 @@ class DataEngine005IntegrationE2E(unittest.TestCase):
                 # Open 韩萧 candidate entity directly from the 全部资料 list.
                 page.get_by_role("button", name="全部资料").click()
                 page.get_by_placeholder("搜索名称、别名或简介").fill("韩萧")
-                row = page.locator("section.box table tbody tr").filter(has_text=HANXIAO_EID)
+                row = page.locator("section.box table tbody tr").filter(has_text=self.hanxiao_eid)
                 row.get_by_role("button", name="查看 / 编辑").first.click()
                 banner = page.get_by_text("临时候选业务资料")
                 banner.wait_for(state="visible", timeout=15000)
@@ -171,8 +178,8 @@ class DataEngine005IntegrationE2E(unittest.TestCase):
                 main_text = page.locator("main").inner_text()
                 self.assertIn("候选拥有物", main_text)
                 self.assertIn("SNAP-HANXIAO-001", main_text)
-                self.assertIn("时空剪切器", main_text)
-                self.assertIn("万魂源流", main_text)
+                self.assertIn("天生械灵", main_text)
+                self.assertIn("皇者机甲", main_text)
                 page.screenshot(path=str(SHOT_DIR / "hanxiao-detail.png"), full_page=True)
                 # Schema 9 catalog facets and category labels.
                 page.get_by_role("button", name="Schema 9 目录").click()

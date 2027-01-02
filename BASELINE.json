@@ -2,7 +2,7 @@
   "schema": 1,
   "authoritative_workspace": "Source",
   "authoritative_branch": "dev/parallel-001-integration",
-  "confirmed_baseline_commit": "f339da13a0362705cca674a61135a69ea73efec",
+  "confirmed_baseline_commit": "8d39cde722bdaa710a5b467c3d503ad061c19c84",
   "latest_accepted_product_version": "0.6.0",
   "development_version": "0.8.2-dev",
   "pending_candidates": [
@@ -12,8 +12,8 @@
       "branch": "dev/data-engine-005-integration",
       "squashed_from": ["dev/codebuddy-data-engine-005", "dev/trae-data-engine-005"],
       "base": "8d39cde722bdaa710a5b467c3d503ad061c19c84",
-      "status": "unified_integration_candidate_awaiting_review",
-      "note": "统一集成候选：未经外部 ChatGPT 审查、未集成至 Source、未经 owner 实际验收；HEAD 以 Git 查询为准。"
+      "status": "r1_fix_candidate_awaiting_review",
+      "note": "HMS-DATA-ENGINE-005-R1 限定修复候选：针对外部 ChatGPT 确认缺陷 A-F 修复并完成隔离真实全书验证；未经外部 ChatGPT 复审、未集成至 Source、未经 owner 实际验收；HEAD 以 Git 查询为准。"
     }
   ],
   "schema_requirements": {
@@ -22,6 +22,6 @@
     "formal_schema9_upgrade_authorized": false,
     "note": "正式库 data/hms.db 保持 Schema 8（user_version=8，28 表），未经 owner 书面批准不得迁移；临时库要求 Schema 9（62 表，含 staging 资产与修订）。"
   },
-  "baseline_updated_at": "2027-01-02",
-  "notes": "confirmed_baseline_commit 指向已快进集成至 Source 的产品源码提交（HMS-DATA-ENGINE-004-R1 最终候选 f339da1），沿用既有约定不因 BASELINE.json 自身提交循环更新；实际分支/HEAD 以 Git 查询和 scripts/check-env.ps1 输出为准。产品版本唯一来源为仓库根目录 VERSION 文件。本轮 HMS-DATA-ENGINE-004-R1（0.8.1-dev，dev/data-engine-004-integration）已通过外部 ChatGPT 独立源码审查、真实资产验证与 20 项定向测试，经 owner 授权以 git merge --ff-only 快进集成至 dev/parallel-001-integration，待集成候选清零；该版本为开发基线，未经 owner 实际验收，最新用户实际验收版本仍为 0.6.0，正式库 Schema 8 未迁移，未创建 Tag/Release。本轮 HMS-DATA-ENGINE-005（0.8.2-dev，dev/data-engine-005-integration）形成统一集成候选，待外部审查与 owner 授权集成；权威基线仍为 Source dev/parallel-001-integration，latest_accepted_product_version 仍 0.6.0。"
+  "baseline_updated_at": "2027-01-03",
+  "notes": "confirmed_baseline_commit 指向 Source dev/parallel-001-integration 已核实权威基线 8d39cde（HMS-DATA-ENGINE-004-R1 集成后的开发基线，0.8.1-dev），权威工作区 Source 保持未修改；实际分支/HEAD 以 Git 查询和 scripts/check-env.ps1 输出为准。产品版本唯一来源为仓库根目录 VERSION 文件。HMS-DATA-ENGINE-004-R1（0.8.1-dev）已快进集成至 Source；最新用户实际验收产品版本仍为 0.6.0，正式库 Schema 8 未迁移，未创建 Tag/Release。本轮 HMS-DATA-ENGINE-005（0.8.2-dev，dev/data-engine-005-integration）在统一集成候选基础上完成 R1 限定修复（任务 A-F）与真实 42,606 条全书资产隔离验证，仍为开发候选，待外部 ChatGPT 复审与 owner 授权集成；权威记录仍指向 Source 8d39cde，latest_accepted_product_version 仍 0.6.0 不改写。"
 }

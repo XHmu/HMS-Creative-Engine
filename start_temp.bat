@@ -22,6 +22,9 @@ if errorlevel 1 (
 echo Checking temporary full-book Schema 9 library...
 ".venv\Scripts\python.exe" tools\prepare_fullbook_temp.py --output "%HMS_DATA_DIR%\hms.db"
 if errorlevel 1 goto fail
+echo Preparing temporary business projection...
+".venv\Scripts\python.exe" tools\prepare_temp_business.py --db "%HMS_DATA_DIR%\hms.db"
+if errorlevel 1 goto fail
 if not exist "frontend\dist\index.html" (
   echo Frontend build missing. Run npm.cmd --prefix frontend run build.
   goto fail

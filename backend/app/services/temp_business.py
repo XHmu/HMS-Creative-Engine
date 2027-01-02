@@ -2,9 +2,10 @@
 
 Pure normalization + idempotent materialization into the EXISTING Schema 9
 business tables. No new tables, no schema changes, no formal promotion:
-every created entity keeps ``canon_status='proposed'`` and
-``entity_context.identity_status='candidate'``, and stays traceable to its
-original staging asset through ``import_lineage`` and ``metadata``.
+every created entity keeps ``canon_status='proposed'`` (unless its latest
+review disposition is ``accepted``) and ``entity_context.identity_status=
+'candidate'``, and stays traceable to its original staging asset through
+``import_lineage`` and ``metadata``.
 
 The mapping contract is fixed:
   人物=character · 职业=profession · 普通技能=skill(ability_kind=skill)
@@ -13,6 +14,17 @@ The mapping contract is fixed:
   普通物品=item(other) · 消耗品=item(consumable) · 材料=item(material)
 Unknown / ambiguous / unsupported categories are NEVER guessed into an
 entity; they stay as pending candidate assets with explicit reasons.
+
+Source provenance and review state are kept separate (HMS-DATA-ENGINE-005-R1):
+``source_type`` records where the data comes from (canon / derived / fanmade /
+modified) while ``canon_status`` and ``staging_asset_revisions.disposition``
+record review state. An unreviewed candidate extracted from the original book
+is therefore ``source_type='canon'`` + ``canon_status='proposed'``, never
+mislabeled as fan-made merely because it has not been reviewed yet.
+
+The latest ``candidate_json`` revision always drives business mapping; the
+immutable ``original_payload_json`` is retained as evidence and only used as a
+field fallback when the candidate revision omits a key.
 """
 from __future__ import annotations
 
@@ -20,7 +32,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-TRANSFORM_VERSION = "temp-business-1.0"
+TRANSFORM_VERSION = "temp-business-1.1"
 CONTINUITY_ID = "cont_temp_candidates"
 ENTITY_ID_PREFIX = "cand_asset_"
 RUN_ID = "temp-business-definitions-v1"
@@ -41,6 +53,8 @@ TYPE_TABLE_BY_ENTITY_TYPE = {
 ALLOWED_ATTRIBUTE_CATEGORIES = frozenset({"base", "derived", "resource", "special", "basic"})
 CANDIDATE_ATTRIBUTE_PREFIX = "attr_cand_"
 CANDIDATE_ENTITY_PREFIX = "cand_"
+# Staging dispositions that must not remain an active business projection.
+BLOCKED_DISPOSITIONS = frozenset({"rejected", "duplicate", "unsupported"})
 # Stable baseline snapshot accepted by main.read_snapshot (no _snapshot_format
 # marker: partial legacy snapshot shape; keeps candidate/unreviewed status).
 V1_SNAPSHOT_NOTE = "临时候选业务化（未审核）"
@@ -77,6 +91,9 @@ _DESC_KEYS = ("description", "summary", "advancement_conditions", "notes", "evid
 _EXPLICIT_CLASS_KEYS = ("entity_kind", "entity_type")
 _JSON_FIELDS = ("chapters_json", "source_refs_json", "reference_candidates_json",
                 "locator_json", "original_payload_json", "candidate_json")
+_QUALITY_UNKNOWN = frozenset({
+    "", "未知", "未明确", "未提供", "不明", "unknown", "n/a", "none", "null", "-",
+})
 
 
 def _now() -> str:
@@ -103,6 +120,19 @@ def _scopes(payload: Any) -> list[dict[str, Any]]:
         out.append(inner)
     out.append(payload)
     return [s for s in out if isinstance(s, dict)]
+
+
+def merged_scope(candidate: Any, original: Any = None) -> dict[str, Any]:
+    """Merge original payload with the latest candidate revision (candidate wins).
+
+    Outer staging envelope keys have lower priority than an embedded ``payload``
+    scope; the original payload is used only as a fallback for omitted keys.
+    """
+    merged: dict[str, Any] = {}
+    for payload in (original, candidate):
+        for scope in reversed(_scopes(payload)):
+            merged.update(scope)
+    return merged
 
 
 def pick_name(candidate: Any, original: Any = None) -> str:
@@ -142,21 +172,77 @@ def pick_aliases(candidate: Any, original: Any = None) -> list[str]:
 
 
 def pick_first_chapter(chapters: Any, payload: Any = None) -> int | None:
+    if isinstance(payload, dict):
+        for scope in _scopes(payload):
+            for key in ("first_seen_chapter", "first_appearance_chapter", "chapter_number",
+                        "source_chapter", "chapter_first", "chapter"):
+                value = scope.get(key)
+                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                    return value
+                if isinstance(value, str) and value.strip().isdigit():
+                    return int(value.strip())
     if isinstance(chapters, list):
         for ch in chapters:
             if isinstance(ch, int) and not isinstance(ch, bool) and ch > 0:
                 return ch
             if isinstance(ch, str) and ch.strip().isdigit():
                 return int(ch.strip())
-    for scope in _scopes(payload):
-        for key in ("first_seen_chapter", "first_appearance_chapter", "chapter_number",
-                    "source_chapter", "chapter_first"):
-            value = scope.get(key)
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                return value
-            if isinstance(value, str) and value.strip().isdigit():
-                return int(value.strip())
     return None
+
+
+def _clean_text(value: Any) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped and stripped.lower() not in _QUALITY_UNKNOWN and stripped not in _QUALITY_UNKNOWN:
+            return stripped
+    return None
+
+
+def pick_quality(candidate: Any, original: Any = None) -> tuple[str | None, str | None]:
+    """Return an explicitly provided equipment quality without inventing one."""
+    ambiguous = None
+    for payload in (candidate, original):
+        for scope in _scopes(payload):
+            quality = _clean_text(scope.get("quality"))
+            if quality:
+                return quality, "quality"
+            values = scope.get("quality_values")
+            if isinstance(values, list):
+                cleaned = [_clean_text(v) for v in values]
+                unique = sorted({v for v in cleaned if v})
+                if len(unique) == 1:
+                    return unique[0], "quality_values"
+                if len(unique) > 1 and ambiguous is None:
+                    ambiguous = "quality_values_ambiguous:" + "/".join(unique)
+            elif isinstance(values, str):
+                quality = _clean_text(values)
+                if quality:
+                    return quality, "quality_values"
+            lower = _clean_text(scope.get("quality_lower"))
+            upper = _clean_text(scope.get("quality_upper"))
+            if lower and upper and lower == upper:
+                return lower, "quality_range_equal"
+    return None, ambiguous
+
+
+def pick_explicit_field(candidate: Any, original: Any = None, keys: tuple[str, ...] = ()) -> tuple[Any, str | None]:
+    for payload in (candidate, original):
+        for scope in _scopes(payload):
+            for key in keys:
+                value = scope.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip(), key
+                if isinstance(value, int) and not isinstance(value, bool):
+                    return value, key
+    return None, None
+
+
+def pick_profession_category(candidate: Any, original: Any = None) -> tuple[str | None, str | None]:
+    for key in ("profession_category", "category", "system_type", "profession_branch", "track"):
+        value, source = pick_explicit_field(candidate, original, (key,))
+        if isinstance(value, str) and value.strip():
+            return value.strip(), source
+    return None, None
 
 
 def _classification_token(candidate: Any, original: Any) -> tuple[str | None, str]:
@@ -168,6 +254,56 @@ def _classification_token(candidate: Any, original: Any) -> tuple[str | None, st
                 if isinstance(raw, str) and raw.strip():
                     return raw.strip().lower(), label
     return None, "none"
+
+
+def classify_source(candidate: Any, original: Any = None) -> dict[str, str]:
+    """Separate data provenance (source_type) from review status (canon_status).
+
+    Existing product enums are reused: source_type in canon/derived/fanmade/
+    modified; canon_status keeps proposed for unreviewed candidates (never
+    promoted to verified without an accepted review disposition).
+    """
+    markers: list[str] = []
+    for payload in (candidate, original):
+        for scope in _scopes(payload):
+            for key in ("source_type", "audit_status", "verification_status",
+                        "confidence", "source_classification"):
+                value = scope.get(key)
+                if isinstance(value, str) and value.strip():
+                    markers.append(value.strip().lower())
+    joined = " ".join(markers)
+    if any(token in joined for token in ("fan_work", "fanmade", "fan-made", "fanon", "同人", "二创")):
+        return {"source_type": "fanmade", "canon_status": "proposed",
+                "source_classification": "fanmade"}
+    if any(token in joined for token in ("modified", "改写", "改编")):
+        return {"source_type": "modified", "canon_status": "proposed",
+                "source_classification": "modified"}
+    if any(token in joined for token in ("canon_derived", "derived", "inferred",
+                                          "inference", "推断", "推测")):
+        return {"source_type": "derived", "canon_status": "inferred",
+                "source_classification": "canon_derived"}
+    explicit = any("canon_explicit" in marker or marker == "verified_canon"
+                   for marker in markers)
+    return {"source_type": "canon", "canon_status": "proposed",
+            "source_classification": "canon_explicit" if explicit else "canon_candidate"}
+
+
+def projection_state(classification: dict[str, str], disposition: str | None) -> dict[str, str]:
+    """Map staging review disposition onto entity status/canon status."""
+    disp = (disposition or "unreviewed").strip().lower() or "unreviewed"
+    if disp in BLOCKED_DISPOSITIONS:
+        return {"disposition": disp, "status": "archived",
+                "source_type": classification["source_type"],
+                "canon_status": classification["canon_status"]}
+    if disp == "accepted":
+        canon = classification["canon_status"]
+        if classification["source_type"] == "canon":
+            canon = "verified"
+        return {"disposition": disp, "status": "active",
+                "source_type": classification["source_type"], "canon_status": canon}
+    return {"disposition": disp, "status": "active",
+            "source_type": classification["source_type"],
+            "canon_status": classification["canon_status"]}
 
 
 def classify_category(staging_kind: str | None, candidate: Any,
@@ -197,16 +333,25 @@ def normalize_definition(row: dict[str, Any]) -> dict[str, Any]:
     source_refs = _as_json(row.get("source_refs_json"), [])
     reference_candidates = _as_json(row.get("reference_candidates_json"), [])
     locator = _as_json(row.get("locator_json"), {})
-    payload_scope = _scopes(cand)[0] if _scopes(cand) else {}
+    scope = merged_scope(cand, orig)
     name = pick_name(cand, orig)
     category, pending_reason = classify_category(row.get("kind"), cand, orig)
     if not name:
         category, pending_reason = None, "missing_name"
     entity_type, ability_kind, item_kind = CATEGORY_CONTRACT.get(category, (None, None, None))
+    disposition = row.get("disposition") or "unreviewed"
+    revision = row.get("revision") or 0
+    classification = classify_source(cand, orig)
+    quality, quality_source = pick_quality(cand, orig)
+    profession_category, profession_category_source = pick_profession_category(cand, orig)
+    equipment_type, equipment_type_source = pick_explicit_field(
+        cand, orig, ("equipment_type", "equipment_type_raw"))
+    max_level, max_level_source = pick_explicit_field(cand, orig, ("max_level",))
+    if not (isinstance(max_level, int) and not isinstance(max_level, bool) and max_level >= 0):
+        max_level, max_level_source = None, None
     # Explicit fields that have no safe business-column destination are retained
     # with a reason rather than dropped or coerced into a formula.
     unmapped: dict[str, str] = {}
-    scope = payload_scope if isinstance(payload_scope, dict) else {}
     for key, value in scope.items():
         if isinstance(value, (dict, list)) and key not in {"aliases", "effects", "quality_values",
                                                           "restrictions", "learn_conditions",
@@ -216,12 +361,14 @@ def normalize_definition(row: dict[str, Any]) -> dict[str, Any]:
                                                 "type", "category", "source_category"}:
             # Description text and source descriptors are never turned into formulas.
             unmapped[key] = "descriptor_retained_not_calculated"
+    if quality_source and quality_source.startswith("quality_values_ambiguous"):
+        unmapped["quality"] = quality_source
     return {
         "asset_id": row["asset_id"],
         "local_id": row.get("local_id"),
         "unit": row.get("unit"),
         "staging_kind": row.get("kind"),
-        "revision": row.get("revision") or 0,
+        "revision": revision,
         "package_sha256": row.get("package_sha256"),
         "source_row_sha256": row.get("row_sha256"),
         "locator": locator if isinstance(locator, dict) else {},
@@ -229,12 +376,21 @@ def normalize_definition(row: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "description": pick_description(cand, orig),
         "aliases": pick_aliases(cand, orig),
-        "chapter": pick_first_chapter(chapters, cand) or pick_first_chapter([], orig),
+        "chapter": pick_first_chapter(chapters, merged_scope(cand, orig)) or pick_first_chapter(chapters, orig),
         "chapters": chapters if isinstance(chapters, list) else [],
         "business_category": category,
         "entity_type": entity_type,
         "ability_kind": ability_kind,
         "item_kind": item_kind,
+        "quality": quality if entity_type == "equipment" else None,
+        "quality_source": quality_source if entity_type == "equipment" else None,
+        "profession_category": profession_category if entity_type == "profession" else None,
+        "profession_category_source": profession_category_source if entity_type == "profession" else None,
+        "equipment_type": equipment_type if entity_type == "equipment" and isinstance(equipment_type, str) else None,
+        "max_level": max_level if entity_type == "profession" else None,
+        "source_type": classification["source_type"],
+        "canon_status": classification["canon_status"],
+        "source_classification": classification["source_classification"],
         "source_refs": source_refs if isinstance(source_refs, list) else [],
         "reference_candidates": reference_candidates if isinstance(reference_candidates, list) else [],
         "pending_reason": pending_reason,
@@ -242,7 +398,8 @@ def normalize_definition(row: dict[str, Any]) -> dict[str, Any]:
         "payload": scope,
         "candidate": cand,
         "original": orig,
-        "disposition": row.get("disposition") or "unreviewed",
+        "disposition": disposition,
+        "revision_reason": row.get("reason"),
     }
 
 
@@ -272,7 +429,10 @@ def _ensure_continuity(c: Any, now: str) -> None:
 
 
 def ensure_candidate_entity_baseline(c: Any, eid: str, etype: str, name: str,
-                                     now: str | None = None) -> None:
+                                     now: str | None = None, *,
+                                     source_type: str = "canon",
+                                     canon_status: str = "proposed",
+                                     status: str = "active") -> None:
     """Authoritative candidate-entity baseline contract (Task A owned).
 
     Every ``cand_%`` entity that uses a first-class entity_type accepted by
@@ -291,8 +451,8 @@ def ensure_candidate_entity_baseline(c: Any, eid: str, etype: str, name: str,
     c.execute("INSERT OR IGNORE INTO entity_versions(entity_id,version_number,snapshot_json,"
               "change_note,created_at) VALUES(?,?,?,?,?)",
               (eid, 1, _json_text({"id": eid, "entity_type": etype, "name": name,
-                                   "current_version": 1, "status": "active",
-                                   "source_type": "fanmade", "canon_status": "proposed"}, "{}"),
+                                   "current_version": 1, "status": status,
+                                   "source_type": source_type, "canon_status": canon_status}, "{}"),
                V1_SNAPSHOT_NOTE, stamp))
 
 
@@ -306,6 +466,8 @@ def normalize_candidate_baselines(c: Any) -> dict[str, int]:
        every valid ``cand_%`` entity (definitions + Task B reference stubs).
     3. Normalize candidate-created attribute_definitions.category to a value
        allowed by ``main.check()`` (``base``/``derived``/``resource``/``special``/``basic``).
+    4. Remove duplicate candidate entity_aliases rows (entity_aliases has no
+       natural unique constraint, so repeated mapping must be de-duplicated).
     """
     now = _now()
     placeholders = ",".join("?" * len(ENTITY_TABLE_TYPES))
@@ -341,16 +503,80 @@ def normalize_candidate_baselines(c: Any) -> dict[str, int]:
         f"UPDATE attribute_definitions SET category='base' WHERE id LIKE ? "
         f"AND category NOT IN ({allowed})",
         (CANDIDATE_ATTRIBUTE_PREFIX + "%", *sorted(ALLOWED_ATTRIBUTE_CATEGORIES)))
+    duplicate_aliases = c.execute(
+        "SELECT count(*) FROM entity_aliases WHERE entity_id LIKE ? AND id NOT IN "
+        "(SELECT min(id) FROM entity_aliases GROUP BY entity_id, alias)",
+        (CANDIDATE_ENTITY_PREFIX + "%",)).fetchone()[0]
+    if duplicate_aliases:
+        c.execute(
+            "DELETE FROM entity_aliases WHERE entity_id LIKE ? AND id NOT IN "
+            "(SELECT min(id) FROM entity_aliases GROUP BY entity_id, alias)",
+            (CANDIDATE_ENTITY_PREFIX + "%",))
     return {"invalid_candidate_stubs_removed": len(bad),
             "candidate_baselines_ensured": backfilled,
-            "attribute_categories_normalized": cur.rowcount}
+            "attribute_categories_normalized": cur.rowcount,
+            "duplicate_aliases_removed": duplicate_aliases}
 
 
-def _write_entity(c: Any, d: dict[str, Any], now: str) -> None:
+def _row_get(row: Any, key: str, index: int = 0) -> Any:
+    try:
+        return row[key]
+    except (TypeError, KeyError, IndexError):
+        return row[index] if row is not None else None
+
+
+def _entity_editable(c: Any, eid: str) -> tuple[bool, dict[str, Any] | None]:
+    """Return (editable, metadata). User-edited entities are never overwritten."""
+    row = c.execute("SELECT current_version, metadata FROM entities WHERE id=?", (eid,)).fetchone()
+    if not row:
+        return True, None
+    try:
+        meta = json.loads(_row_get(row, "metadata", 1) or "{}")
+    except (TypeError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    version = _row_get(row, "current_version", 0) or 1
+    if version > 1 or meta.get("user_edited") or meta.get("manual_edit"):
+        return False, meta
+    return True, meta
+
+
+def _character_extra_data(d: dict[str, Any]) -> str:
+    p = d["payload"] if isinstance(d["payload"], dict) else {}
+    extra: dict[str, Any] = {
+        "candidate_source_asset_id": d["asset_id"],
+        "source_revision": d["revision"],
+        "business_category": d["business_category"],
+        "source_type": d["source_type"],
+        "source_classification": d["source_classification"],
+    }
+    if d.get("aliases"):
+        extra["aliases"] = d["aliases"]
+    if d.get("chapter"):
+        extra["first_chapter"] = d["chapter"]
+    for key in ("notes", "source_evidence_ids", "evidences", "confidence", "audit_status"):
+        if key in p and p[key] not in (None, "", [], {}):
+            extra[key] = p[key]
+    return _json_text(extra, "{}")
+
+
+def write_definition_projection(c: Any, d: dict[str, Any], now: str | None = None) -> str:
+    """Idempotently write one normalized definition into existing business tables.
+
+    Returns one of: ``created``, ``updated``, ``unchanged``, ``blocked``,
+    ``preserved_user_edited``. The placeholder row created by the baseline
+    contract is enriched with UPDATE/UPSERT (never blocked by INSERT OR IGNORE).
+    """
+    stamp = now or _now()
     eid = d["entity_id"]
+    classification = {"source_type": d["source_type"],
+                      "canon_status": d["canon_status"],
+                      "source_classification": d["source_classification"]}
+    state = projection_state(classification, d.get("disposition"))
     metadata = {
         "candidate": True,
-        "candidate_status": "unreviewed",
+        "candidate_status": state["disposition"],
         "asset_id": d["asset_id"],
         "local_id": d["local_id"],
         "unit": d["unit"],
@@ -362,45 +588,141 @@ def _write_entity(c: Any, d: dict[str, Any], now: str) -> None:
         "source_row_sha256": d["source_row_sha256"],
         "first_chapter": d["chapter"],
         "unmapped_fields": d["unmapped_fields"],
+        "source_type": state["source_type"],
+        "canon_status": state["canon_status"],
+        "source_classification": d["source_classification"],
+        "quality_source": d.get("quality_source"),
+        "projected_aliases": sorted(set(d["aliases"])),
         "transform_version": TRANSFORM_VERSION,
     }
-    c.execute(
-        "INSERT OR IGNORE INTO entities(id,entity_type,name,description,source_type,canon_status,"
-        "status,current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (eid, d["entity_type"], d["name"], d["description"], "fanmade", "proposed", "active",
-         1, _json_text(metadata, "{}"), now, now),
-    )
-    ensure_candidate_entity_baseline(c, eid, d["entity_type"], d["name"], now)
+    existing = c.execute(
+        "SELECT id, name, description, source_type, canon_status, status, metadata "
+        "FROM entities WHERE id=?", (eid,)).fetchone()
+    if existing:
+        editable, _old_meta = _entity_editable(c, eid)
+        old_meta = {}
+        try:
+            old_meta = json.loads(_row_get(existing, "metadata", 6) or "{}") or {}
+        except (TypeError, ValueError):
+            old_meta = {}
+        # Keep aliases not managed by us out of projected_aliases bookkeeping.
+        previous = old_meta.get("projected_aliases") if isinstance(old_meta, dict) else None
+        if state["disposition"] in BLOCKED_DISPOSITIONS:
+            if not editable:
+                return "preserved_user_edited"
+            # Archive blocked candidates while preserving identity + traceability.
+            metadata["projected_aliases"] = previous if isinstance(previous, list) else sorted(set(d["aliases"]))
+            c.execute(
+                "UPDATE entities SET name=?, description=?, source_type=?, canon_status=?, "
+                "status='archived', metadata=?, updated_at=? WHERE id=? AND current_version=1",
+                (d["name"], d["description"], state["source_type"], state["canon_status"],
+                 _json_text(metadata, "{}"), stamp, eid))
+            ensure_candidate_entity_baseline(c, eid, d["entity_type"], d["name"], stamp,
+                                             source_type=state["source_type"],
+                                             canon_status=state["canon_status"], status="archived")
+            return "blocked" if _row_get(existing, "status", 5) != "archived" else "unchanged"
+        if not editable:
+            return "preserved_user_edited"
+        old_snapshot = (existing[1], existing[2], existing[3], existing[4], existing[5])
+        new_snapshot = (d["name"], d["description"], state["source_type"],
+                        state["canon_status"], "active")
+        changed = old_snapshot != new_snapshot or old_meta.get("source_revision") != d["revision"] \
+            or old_meta.get("candidate_status") != state["disposition"] \
+            or old_meta.get("business_category") != d["business_category"] \
+            or old_meta.get("source_classification") != d["source_classification"]
+        if changed:
+            c.execute(
+                "UPDATE entities SET name=?, description=?, source_type=?, canon_status=?, "
+                "status='active', metadata=?, updated_at=? WHERE id=? AND current_version=1",
+                (d["name"], d["description"], state["source_type"], state["canon_status"],
+                 _json_text(metadata, "{}"), stamp, eid))
+        # Refresh the v1 baseline snapshot so source markers match the entity.
+        c.execute(
+            "UPDATE entity_versions SET snapshot_json=? WHERE entity_id=? AND version_number=1 "
+            "AND change_note=?",
+            (_json_text({"id": eid, "entity_type": d["entity_type"], "name": d["name"],
+                         "current_version": 1, "status": "active",
+                         "source_type": state["source_type"],
+                         "canon_status": state["canon_status"]}, "{}"),
+             eid, V1_SNAPSHOT_NOTE))
+        outcome = "updated" if changed else "unchanged"
+        previous_aliases = previous if isinstance(previous, list) else None
+    else:
+        if state["disposition"] in BLOCKED_DISPOSITIONS:
+            return "blocked"
+        c.execute(
+            "INSERT INTO entities(id,entity_type,name,description,source_type,canon_status,"
+            "status,current_version,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (eid, d["entity_type"], d["name"], d["description"], state["source_type"],
+             state["canon_status"], "active", 1, _json_text(metadata, "{}"), stamp, stamp))
+        ensure_candidate_entity_baseline(c, eid, d["entity_type"], d["name"], stamp,
+                                         source_type=state["source_type"],
+                                         canon_status=state["canon_status"], status="active")
+        outcome = "created"
+        previous_aliases = None
+
+    editable, _ = _entity_editable(c, eid)
+    if not editable:
+        return "preserved_user_edited"
     cat = d["business_category"]
-    p = d["payload"]
-    if cat == "character":
-        c.execute("INSERT OR IGNORE INTO character_profiles(entity_id,extra_data) VALUES(?,?)",
-                  (eid, _json_text({"candidate_source_asset_id": d["asset_id"]}, "{}")))
-    elif cat == "profession":
-        c.execute("INSERT OR IGNORE INTO professions(entity_id,profession_category) VALUES(?,?)",
-                  (eid, "candidate_unclassified"))
+    if d["entity_type"] == "character":
+        extra = _character_extra_data(d)
+        cur = c.execute("UPDATE character_profiles SET extra_data=? WHERE entity_id=?", (extra, eid))
+        if cur.rowcount == 0:
+            c.execute("INSERT INTO character_profiles(entity_id,extra_data) VALUES(?,?)", (eid, extra))
+    elif d["entity_type"] == "profession":
+        cur = c.execute(
+            "UPDATE professions SET profession_category=? WHERE entity_id=?",
+            (d.get("profession_category"), eid))
+        if cur.rowcount == 0:
+            c.execute("INSERT INTO professions(entity_id,profession_category) VALUES(?,?)",
+                      (eid, d.get("profession_category")))
     elif d["entity_type"] == "skill":
-        c.execute("INSERT OR IGNORE INTO skills(entity_id,skill_category) VALUES(?,?)",
-                  (eid, d["ability_kind"]))
-        c.execute("INSERT OR IGNORE INTO ability_definition_context"
-                  "(entity_id,ability_kind,activation_kind,lifecycle,restrictions_json) "
-                  "VALUES(?,?,?,?,?)", (eid, d["ability_kind"], "unknown", "unknown", "[]"))
+        cur = c.execute("UPDATE skills SET skill_category=? WHERE entity_id=?",
+                        (d["ability_kind"], eid))
+        if cur.rowcount == 0:
+            c.execute("INSERT INTO skills(entity_id,skill_category) VALUES(?,?)",
+                      (eid, d["ability_kind"]))
+        c.execute(
+            "INSERT INTO ability_definition_context(entity_id,ability_kind,activation_kind,"
+            "lifecycle,restrictions_json) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(entity_id) DO UPDATE SET ability_kind=excluded.ability_kind",
+            (eid, d["ability_kind"], "unknown", "unknown", "[]"))
     elif d["entity_type"] == "equipment":
-        quality = p.get("quality") if isinstance(p.get("quality"), str) else None
-        c.execute("INSERT OR IGNORE INTO equipment(entity_id,equipment_type,quality) VALUES(?,?,?)",
-                  (eid, "candidate_unclassified", quality))
-        c.execute("INSERT OR IGNORE INTO item_definition_context(entity_id,item_kind,restrictions_json) "
-                  "VALUES(?,?,?)", (eid, "equipment", "[]"))
-    for alias in d["aliases"]:
-        c.execute("INSERT OR IGNORE INTO entity_aliases(entity_id,alias) VALUES(?,?)", (eid, alias))
+        cur = c.execute(
+            "UPDATE equipment SET equipment_type=?, quality=? WHERE entity_id=?",
+            (d.get("equipment_type"), d.get("quality"), eid))
+        if cur.rowcount == 0:
+            c.execute("INSERT INTO equipment(entity_id,equipment_type,quality) VALUES(?,?,?)",
+                      (eid, d.get("equipment_type"), d.get("quality")))
+        c.execute(
+            "INSERT INTO item_definition_context(entity_id,item_kind,restrictions_json) "
+            "VALUES(?,?,?) ON CONFLICT(entity_id) DO UPDATE SET item_kind='equipment'",
+            (eid, "equipment", "[]"))
+    new_aliases = sorted(set(d["aliases"]))
+    if previous_aliases is not None:
+        stale = set(previous_aliases) - set(new_aliases)
+        for alias in stale:
+            if isinstance(alias, str) and alias.strip():
+                c.execute("DELETE FROM entity_aliases WHERE entity_id=? AND alias=?", (eid, alias))
+    for alias in new_aliases:
+        if not alias:
+            continue
+        if not c.execute("SELECT 1 FROM entity_aliases WHERE entity_id=? AND alias=?",
+                         (eid, alias)).fetchone():
+            c.execute("INSERT INTO entity_aliases(entity_id,alias) VALUES(?,?)", (eid, alias))
     if d["package_sha256"] and d["source_row_sha256"]:
         c.execute(
             "INSERT OR IGNORE INTO import_lineage(target_kind,target_id,target_revision,asset_id,"
             "package_sha256,source_row_sha256,source_locator_json,transform_version,created_at) "
             "VALUES(?,?,?,?,?,?,?,?,?)",
-            ("entity", eid, 1, d["asset_id"], d["package_sha256"], d["source_row_sha256"],
-             _json_text(d["locator"], "{}"), TRANSFORM_VERSION, now),
-        )
+            ("entity", eid, d["revision"] or 1, d["asset_id"], d["package_sha256"],
+             d["source_row_sha256"], _json_text(d["locator"], "{}"), TRANSFORM_VERSION, stamp))
+    return outcome
+
+
+def _write_entity(c: Any, d: dict[str, Any], now: str) -> None:
+    write_definition_projection(c, d, now)
 
 
 def _write_sources(c: Any, definitions: list[dict[str, Any]], now: str) -> tuple[int, int]:
@@ -464,6 +786,8 @@ def _write_sources(c: Any, definitions: list[dict[str, Any]], now: str) -> tuple
     for d in definitions:
         if d["entity_type"] not in ENTITY_TABLE_TYPES:
             continue
+        if d.get("disposition") in BLOCKED_DISPOSITIONS:
+            continue
         # Only local_unique corroborated source_refs become valid evidence links.
         unique_candidates = {
             rc.get("source_id") for rc in d["reference_candidates"]
@@ -493,6 +817,8 @@ def _write_relations(c: Any, definitions: list[dict[str, Any]]) -> int:
     for d in definitions:
         if d["entity_type"] not in ENTITY_TABLE_TYPES:
             continue
+        if d.get("disposition") in BLOCKED_DISPOSITIONS:
+            continue
         p = d["payload"]
         parent = p.get("parent_profession_id") if isinstance(p, dict) else None
         if isinstance(parent, str) and parent in by_local and by_local[parent] != d["entity_id"]:
@@ -512,13 +838,29 @@ def materialize(c: Any) -> dict[str, Any]:
     """Idempotently materialize definition candidates into existing Schema 9 tables."""
     now = _now()
     definitions, _ = load_definitions(c)
-    mapped = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES]
+    mapped = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES
+              and d.get("disposition") not in BLOCKED_DISPOSITIONS]
+    blocked = [d for d in definitions if d["entity_type"] in ENTITY_TABLE_TYPES
+               and d.get("disposition") in BLOCKED_DISPOSITIONS]
     candidate_view = [d for d in definitions
                       if d["entity_type"] and d["entity_type"] not in ENTITY_TABLE_TYPES]
     pending = [d for d in definitions if not d["entity_type"]]
     _ensure_continuity(c, now)
+    outcomes: dict[str, int] = {}
     for d in mapped:
-        _write_entity(c, d, now)
+        outcome = write_definition_projection(c, d, now)
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+    for d in blocked:
+        outcome = write_definition_projection(c, d, now)
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+    projection_state_counts: dict[str, int] = {}
+    for row in c.execute(
+            "SELECT status, json_extract(metadata,'$.candidate_status') AS cand_status, count(*) "
+            "FROM entities WHERE id LIKE ? GROUP BY 1,2",
+            (ENTITY_ID_PREFIX + "%",)):
+        key = f"{row[0]}:{row[1] or 'unreviewed'}"
+        projection_state_counts[key] = row[2]
+    projection_state_counts = dict(sorted(projection_state_counts.items()))
     source_count, link_count = _write_sources(c, definitions, now)
     relation_count = _write_relations(c, definitions)
     baseline_stats = normalize_candidate_baselines(c)
@@ -529,10 +871,33 @@ def materialize(c: Any) -> dict[str, Any]:
     for d in pending:
         reason = d["pending_reason"] or "unknown"
         pending_reasons[reason] = pending_reasons.get(reason, 0) + 1
+    dispositions: dict[str, int] = {}
+    for d in definitions:
+        disp = d.get("disposition") or "unreviewed"
+        dispositions[disp] = dispositions.get(disp, 0) + 1
+    source_types: dict[str, int] = {}
+    for d in mapped:
+        st = d["source_type"]
+        source_types[st] = source_types.get(st, 0) + 1
+    field_stats = {
+        "skill_categories_written": c.execute(
+            "SELECT count(*) FROM skills WHERE entity_id LIKE ? AND skill_category IS NOT NULL",
+            (ENTITY_ID_PREFIX + "%",)).fetchone()[0],
+        "equipment_quality_written": c.execute(
+            "SELECT count(*) FROM equipment WHERE entity_id LIKE ? AND quality IS NOT NULL",
+            (ENTITY_ID_PREFIX + "%",)).fetchone()[0],
+        "profession_categories_written": c.execute(
+            "SELECT count(*) FROM professions WHERE entity_id LIKE ? AND profession_category IS NOT NULL",
+            (ENTITY_ID_PREFIX + "%",)).fetchone()[0],
+        "character_extra_data_written": c.execute(
+            "SELECT count(*) FROM character_profiles WHERE entity_id LIKE ? AND extra_data IS NOT NULL "
+            "AND extra_data <> '{}'", (ENTITY_ID_PREFIX + "%",)).fetchone()[0],
+    }
     summary = {
         "transform_version": TRANSFORM_VERSION,
         "raw_candidate_assets": len(definitions),
         "mapped_business_records": len(mapped),
+        "blocked_by_disposition": len(blocked),
         "candidate_view_records": len(candidate_view),
         "temporary_entities": c.execute("SELECT count(*) FROM entities WHERE id LIKE ?",
                                         (ENTITY_ID_PREFIX + "%",)).fetchone()[0],
@@ -546,6 +911,10 @@ def materialize(c: Any) -> dict[str, Any]:
             {k: sum(1 for d in candidate_view if d["business_category"] == k)
              for k in {d["business_category"] for d in candidate_view}}.items())),
         "pending_reasons": dict(sorted(pending_reasons.items())),
+        "by_disposition": dict(sorted(dispositions.items())),
+        "source_type_counts": dict(sorted(source_types.items())),
+        "projection_state": projection_state_counts,
+        "field_stats": field_stats,
         "baseline_normalization": baseline_stats,
         "materialized_at": now,
     }
@@ -554,8 +923,8 @@ def materialize(c: Any) -> dict[str, Any]:
               "started_at,finished_at,summary_json) VALUES(?,?,?,?,?,?,?)",
               (RUN_ID, pkg["sha256"] if pkg else "0" * 64, TRANSFORM_VERSION, "succeeded",
                now, now, _json_text(summary, "{}")))
-    c.execute("UPDATE staging_import_runs SET summary_json=?, finished_at=? WHERE id=?",
-              (_json_text(summary, "{}"), now, RUN_ID))
+    c.execute("UPDATE staging_import_runs SET summary_json=?, finished_at=?, transform_version=? WHERE id=?",
+              (_json_text(summary, "{}"), now, TRANSFORM_VERSION, RUN_ID))
     return summary
 
 
@@ -580,6 +949,18 @@ def status(c: Any) -> dict[str, Any]:
                       (ENTITY_ID_PREFIX + "%",)).fetchone()[0] if "entity_sources" in actual else 0
     rels = c.execute("SELECT count(*) FROM entity_relations WHERE source_entity_id LIKE ?",
                      (ENTITY_ID_PREFIX + "%",)).fetchone()[0] if "entity_relations" in actual else 0
+    projection = None
+    if "staging_import_runs" in actual:
+        run = c.execute("SELECT transform_version, summary_json, finished_at FROM staging_import_runs "
+                        "WHERE id=?", ("temp-business-projection-v2",)).fetchone()
+        if run:
+            try:
+                meta = json.loads(run["summary_json"] or "{}")
+            except (TypeError, ValueError):
+                meta = {}
+            projection = {"transform_version": run["transform_version"],
+                          "source_digest": meta.get("source_digest"),
+                          "applied_at": run["finished_at"]}
     return {
         "transform_version": TRANSFORM_VERSION,
         "raw_candidate_assets": len(definitions),
@@ -597,4 +978,5 @@ def status(c: Any) -> dict[str, Any]:
             {k: sum(1 for d in candidate_view if d["business_category"] == k)
              for k in {d["business_category"] for d in candidate_view}}.items())),
         "pending_reasons": dict(sorted(pending_reasons.items())),
+        "projection": projection,
     }
