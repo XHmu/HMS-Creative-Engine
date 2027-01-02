@@ -1,5 +1,8 @@
 ﻿# TASK_QUEUE（按优先级；每任务 300～600 字）
 
+## HMS-DATA-ENGINE-005-FINAL 限定收尾与 0.8.2-dev 权威版本交付（CodeBuddy，已完成，2027-01-03）
+完成：修复候选跨业务类别变更后旧业务投影未同步（安全转换同步实体类型/业务表/上下文/元数据与 v1 快照；不可安全转换与 rejected/duplicate/unsupported 归档并保留明确待处理状态、用户编辑、引用与审核历史；只读候选视图过滤 blocked 并显示真实审核状态；前端候选提示同步真实状态；无 Schema 变更）。新增 `tests/test_data_engine_005_final_cross_category.py` 4 项通过与 R1/temp_business/人物映射/全书隔离集成定向验证通过；外部复现案例 A/B 全书副本前后对照通过。经授权快进合入 Source `dev/parallel-001-integration`（产品源码提交 `265aafc`，VERSION 0.8.2-dev，CHANGELOG/BASELINE 已更新，pending_candidates=[]）；真实 42,606 条临时库备份后经 `start_temp.bat` 增量投影与浏览器验证通过（3,586 实体、204 快照、韩萧 109、资产/修订完整保留）；正式库未变。审阅包 `HMS-Temp-Data\HMS-DATA-ENGINE-005-FINAL-v0.8.2-dev-review-bundle.zip`。停止：等待用户实际使用验收，不自动开启下一轮。
+
 ## HMS-DATA-ENGINE-005 任务 B 人物快照/成长事件/获取记录关联（TRAE，已完成，2027-01-02）
 完成：在隔离 TRAE 临时库（42,606 staging 资产）将 Schema 9 候选人物快照、成长事件、获取与实例记录映射入现有业务/叙事表（character_snapshots+属性、narrative_events、acquisition_events、narrative_possessions、source_references、import_lineage），全部 candidate/unreviewed/proposed 状态，幂等（重跑 *_written=0），未知属性不补 0，不编造 before/after_json，自由文本保留原文与来源；自修复通过启动 check()（回填 cand_ 定义桩类型表+entity_versions v1、剔除非法 item/blueprint 桩、归一化 attribute 类别）→ 0 违规、fk_violations=0。新增 backend/app/services/candidate_character_mapping.py、tools/map_candidate_characters.py、tests/test_data_engine_005_mapping.py（4 项：幂等+FK 清洁、v2 事件、v2 拥有物、v1 快照/时间线，4/4 OK 13.9s）；frontend/src/CharacterEngine.tsx 最小接通候选成长事件/拥有物展示（未审核徽章+来源资产 ID）并修 SnapshotPanel 标量 .map 崩溃；重建 dist。韩萧闭环样例贯通；真实浏览器 8/8 PASS。正式库 data/hms.db SHA256 a68970c4…2bb2985d 未变；未改 VERSION/CHANGELOG/BASELINE/AGENTS 与 CodeBuddy 共享逻辑。审阅包 HMS-Temp-Data\HMS-DATA-ENGINE-005-TRAE-review-bundle.zip（2.50MB/298 文件/SHA256 c57682e8…e5eb885）。停止：待审查与 CodeBuddy 统一集成候选。
 
