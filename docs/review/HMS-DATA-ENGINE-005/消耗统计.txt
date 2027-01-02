@@ -1,0 +1,6 @@
+HMS-DATA-ENGINE-005 任务A 模型/Tokens/积分消耗
+模型: hy4.1-flash（协调 Bot 指派，免费；未切收费模型，无 429）
+统计来源: Automation\usage-stat\usage.ps1 -NamePattern 'Development-CodeBuddy__*.log'
+usage.ps1 最新一轮: turn=01a2d69f6a657e0e8507fb55b9c134c6 calls=151 input=21,070,152 output=60,067 total=21,130,219 cached_read=20,873,216 credit=0
+本会话 hy4.1-flash 累计（日志中 202 次调用，随统计时刻增长）: input≈24,280,205 output≈75,634 cached_read 占绝大多数，credit=0
+说明: 同日志早前含 glm-5.3-flash 调用（前一次 429 停用的 worker，非本轮）；本轮全部使用 hy4.1-flash，积分消耗 0。

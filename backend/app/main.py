@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, BaseModel, Field, ConfigDict
 from backend.app.core.config import PROJECT_ROOT, VERSION, SOURCE_REVISION, SOURCE_DIRTY, SOURCE_ID, resolve_data_dir, require_prepared_database
-from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions, environment as env_service
+from backend.app.services import canon_import, character_calculation, character_growth, character_snapshots, character_state, growth_import, mechanics, profession_routes, secondary_professions, ability_import, storage, promotion_mapping, promotion_decisions, environment as env_service, temp_business
 from contextlib import closing
 from typing import Literal
 SNAPSHOT_FORMAT=1
@@ -167,6 +167,21 @@ def _asset_display_name(payload, original=None):
 def one(c,sql,args=()):
     r=c.execute(sql,args).fetchone()
     return dict(r) if r else None
+# Derived business category for entities: candidate metadata wins, plain entities
+# fall back to entity_type (so formal-environment rows behave identically).
+_ENTITY_BUSINESS_CATEGORY_EXPR = (
+    "COALESCE(NULLIF(json_extract(e.metadata,'$.business_category'),''),e.entity_type)"
+)
+def _decorate_candidate_entity(r):
+    try: meta=json.loads(r.get("metadata") or "{}")
+    except (TypeError,ValueError): meta={}
+    if meta.get("candidate"):
+        r["business_category"]=meta.get("business_category")
+        r["ability_kind"]=meta.get("ability_kind")
+        r["item_kind"]=meta.get("item_kind")
+        r["candidate_asset_id"]=meta.get("asset_id")
+        r["candidate_status"]=meta.get("candidate_status")
+    return r
 def entity(c,eid):
     r=one(c,"SELECT * FROM entities WHERE id=?",(eid,))
     if not r: fail("资料不存在",404)
@@ -188,7 +203,7 @@ def snapshot(c,eid):
     r["provenance"]=rows(c,"SELECT field_path,source_id,evidence_type,notes FROM field_provenance WHERE entity_id=? ORDER BY id",(eid,))
     r["relations"]=rows(c,"SELECT target_entity_id,relation_type,direction,metadata FROM entity_relations WHERE source_entity_id=? ORDER BY id",(eid,))
     r["revision_token"]=REVISION_EPOCH
-    return r
+    return _decorate_candidate_entity(r)
 def record(c,eid,note):
     s=snapshot(c,eid)
     s.pop("revision_token",None)
@@ -510,9 +525,10 @@ def staging_audit_report(kind: str = "", disposition: str = "", q: str = "", bat
     if not preview.get("available"): return preview
     return {"report_type":"schema002-staging-audit","read_only":True,"generated_at":now(),"filters":{"kind":kind,"disposition":disposition,"q":q,"batch":batch,"reason":reason,"issue_severity":issue_severity,"issue_status":issue_status,"issue_batch":issue_batch},"audit_summary":preview.get("audit_summary"),"status_counts":preview.get("status_counts",{}),"kind_counts":preview.get("kind_counts",{}),"batch_counts":preview.get("batch_counts",{}),"conflict_reasons":preview.get("conflict_reasons",[]),"issue_status_counts":preview.get("issue_status_counts",{}),"issues":preview.get("issues",[])}
 @app.get("/api/entities")
-def listing(q:str="",entity_type:str="",include_archived:bool=False):
+def listing(q:str="",entity_type:str="",include_archived:bool=False,business_category:str=""):
     with transaction() as c:
-        return rows(c,"SELECT * FROM entities e WHERE (? OR e.status='active') AND (?='' OR e.entity_type=?) AND (?='' OR instr(e.name,?)>0 OR instr(coalesce(e.description,''),?)>0 OR EXISTS(SELECT 1 FROM entity_aliases a WHERE a.entity_id=e.id AND instr(a.alias,?)>0)) ORDER BY e.updated_at DESC",(include_archived,entity_type,entity_type,q,q,q,q))
+        items=rows(c,"SELECT * FROM entities e WHERE (? OR e.status='active') AND (?='' OR e.entity_type=?) AND (?='' OR "+_ENTITY_BUSINESS_CATEGORY_EXPR+"=?) AND (?='' OR instr(e.name,?)>0 OR instr(coalesce(e.description,''),?)>0 OR EXISTS(SELECT 1 FROM entity_aliases a WHERE a.entity_id=e.id AND instr(a.alias,?)>0)) ORDER BY e.updated_at DESC",(include_archived,entity_type,entity_type,business_category,business_category,q,q,q,q))
+        return [_decorate_candidate_entity(x) for x in items]
 @app.get("/api/entities/{eid}")
 def get(eid:str):
     with transaction() as c: return snapshot(c,eid)
@@ -1887,6 +1903,8 @@ def catalog_facets_v2():
         out["entities"]["total"] = c.execute("SELECT count(*) FROM entities").fetchone()[0]
         by_type = rows(c, "SELECT entity_type AS key, count(*) AS count FROM entities GROUP BY entity_type ORDER BY count DESC, key ASC")
         out["entities"]["by_type"] = [{"key": r["key"], "count": r["count"]} for r in by_type if r["count"]]
+        by_biz = rows(c, "SELECT "+_ENTITY_BUSINESS_CATEGORY_EXPR+" AS key, count(*) AS count FROM entities e GROUP BY key ORDER BY count DESC, key ASC")
+        out["entities"]["by_business_category"] = [{"key": r["key"], "count": r["count"]} for r in by_biz if r["count"]]
         by_cont = rows(c, """
             SELECT COALESCE(x.continuity_id, '__none__') AS id,
                    COALESCE(k.name, '未归属') AS name,
@@ -1929,18 +1947,19 @@ def catalog_facets_v2():
         out["observations"]["by_review_status"] = [{"key": r["key"], "count": r["count"]} for r in by_rs if r["count"]]
         return out
 
-def list_entities_v2(continuity_id="", entity_type="", identity_status="", q="", limit=50, offset=0):
+def list_entities_v2(continuity_id="", entity_type="", identity_status="", q="", limit=50, offset=0, business_category=""):
     limit=int(limit); offset=int(offset)
     with transaction() as c:
         require_schema9(c); where=[]; args=[]
         if continuity_id: where.append("x.continuity_id=?"); args.append(continuity_id)
         if entity_type: where.append("e.entity_type=?"); args.append(entity_type)
         if identity_status: where.append("x.identity_status=?"); args.append(identity_status)
+        if business_category: where.append(_ENTITY_BUSINESS_CATEGORY_EXPR+"=?"); args.append(business_category)
         if q: where.append("(e.id LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\')"); args.extend([like_pattern(q)]*2)
         clause=" WHERE "+" AND ".join(where) if where else ""
         total=c.execute("SELECT count(*) FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause,args).fetchone()[0]; lim=min(200,max(1,limit)); off=max(0,offset)
         items=rows(c,"SELECT e.*,x.continuity_id,x.identity_status FROM entities e LEFT JOIN entity_context x ON x.entity_id=e.id"+clause+" ORDER BY e.id LIMIT ? OFFSET ?",args+[lim,off])
-        return {"items":items,"total":total,"limit":lim,"offset":off}
+        return {"items":[_decorate_candidate_entity(x) for x in items],"total":total,"limit":lim,"offset":off}
 
 def list_entity_relations_v2(entity_id):
     with transaction() as c:
@@ -2034,3 +2053,53 @@ app.add_api_route("/api/v2/staging/assets/{asset_id}", patch_staging_asset_v2, m
 app.add_api_route("/api/v2/staging/assets/{asset_id}/revisions", list_staging_asset_revisions_v2, methods=["GET"])
 app.add_api_route("/api/v2/staging/promotion-preview", promotion_preview_v2, methods=["GET"])
 app.add_api_route("/api/v2/catalog/facets", catalog_facets_v2, methods=["GET"])
+
+def temp_business_status():
+    """Read-only counts of definition normalization and temporary business entities."""
+    with transaction() as c:
+        require_schema9(c)
+        return temp_business.status(c)
+
+def temp_business_materialize():
+    """Idempotent temporary business-ization; temp environment only, never promotes."""
+    if runtime_environment() != "temp": fail("正式环境禁止创建临时候选业务实体",403)
+    with transaction() as c:
+        require_schema9(c)
+        return temp_business.materialize(c)
+
+def temp_business_pending(limit=50, offset=0):
+    """Pending / unmapped definition assets with concrete reasons (read-only)."""
+    limit=int(limit); offset=int(offset)
+    with transaction() as c:
+        require_schema9(c)
+        definitions,_=temp_business.load_definitions(c)
+        pending=[{"asset_id":d["asset_id"],"local_id":d["local_id"],"unit":d["unit"],
+                  "staging_kind":d["staging_kind"],"name":d["name"],"revision":d["revision"],
+                  "pending_reason":d["pending_reason"],"unmapped_fields":d["unmapped_fields"]}
+                 for d in definitions if not d["entity_type"]]
+        off=max(0,offset); lim=min(200,max(1,limit))
+        return {"items":pending[off:off+lim],"total":len(pending),"limit":lim,"offset":off}
+
+def temp_business_candidate_view(business_category="", q="", limit=50, offset=0):
+    """Read-only candidate business view for contracted categories without a safe entity table."""
+    limit=int(limit); offset=int(offset)
+    with transaction() as c:
+        require_schema9(c)
+        definitions,_=temp_business.load_definitions(c)
+        items=[{"asset_id":d["asset_id"],"local_id":d["local_id"],"unit":d["unit"],
+                "name":d["name"],"business_category":d["business_category"],
+                "entity_type":d["entity_type"],"item_kind":d["item_kind"],
+                "chapter":d["chapter"],"revision":d["revision"],
+                "source_refs":d["source_refs"],"candidate_status":"unreviewed"}
+               for d in definitions
+               if d["entity_type"] and d["entity_type"] not in temp_business.ENTITY_TABLE_TYPES
+               and (not business_category or d["business_category"]==business_category)
+               and (not q or q in d["name"])]
+        off=max(0,offset); lim=min(200,max(1,limit))
+        return {"items":items[off:off+lim],"total":len(items),"limit":lim,"offset":off,
+                "read_only":True,"note":"只读候选业务视图，未创建正式或临时数据库实体"}
+
+app.add_api_route("/api/v2/temp-business/status", temp_business_status, methods=["GET"])
+app.add_api_route("/api/v2/temp-business/materialize", temp_business_materialize, methods=["POST"])
+app.add_api_route("/api/v2/temp-business/pending", temp_business_pending, methods=["GET"])
+app.add_api_route("/api/v2/temp-business/candidate-view", temp_business_candidate_view, methods=["GET"])

@@ -1,0 +1,36 @@
+HMS-DATA-ENGINE-005 任务A 定向测试与回归结果
+日期: 2027-01-02
+Python: .venv/Scripts/python.exe (3.12.10)
+
+[新增定向]
+python -B -m unittest tests.test_temp_business -v
+  test_01_normalization_name_priority_and_contract ... ok
+  test_02_materialize_idempotent_status_and_trace ... ok
+  test_03_contract_categories_and_no_formal_promotion ... ok
+  test_04_query_surfaces_and_pending ... ok
+  test_05_formal_environment_blocked ... ok
+  Ran 5 tests ... OK
+
+[真实浏览器业务闭环]
+python -B -m unittest tests.test_temp_business_browser_e2e -v
+  test_real_browser_candidate_business_loop ... ok
+  Ran 1 test ... OK (隔离端口 18118, Chromium, 42,606 资产隔离副本)
+
+[后端模块回归]
+python -B -m unittest tests.test_temp_business tests.test_schema9_v2_http
+  tests.test_schema9_api_routes tests.test_promotion_preview_api
+  tests.test_promotion_blocking_http tests.test_promotion_kind_resolution
+  tests.test_staging_preview_api
+  Ran 98 tests ... OK
+
+[前端构建]
+npm --prefix frontend run build ... OK (index-BbLBmUbJ.js)
+
+[既有环境相关失败，非本轮改动]
+- tests.test_api 2 项: 硬编码 0.8.0-dev != 当前 VERSION 0.8.1-dev
+- tests.test_version_baseline 1 项: BASELINE.json 记录分支名而非 40 位 SHA
+- tests.test_schema9_catalog_ui: 依赖被外部 python PID 3464 占用的 18082 端口，按任务书未操作该进程
+
+[数据库校验]
+- 隔离副本物化重复两次统计完全一致；integrity_check=ok；foreign_key_check=[]
+- 正式库 data/hms.db 未写入、未迁移、未启动正式服务
